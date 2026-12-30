@@ -1,0 +1,396 @@
+namespace hatpeg
+
+/// Which links a rule covers: a host (with its subdomains), optionally one port and a path prefix.
+@derive(Eq, Show)
+pub struct LinkPattern {
+    pub host: str
+    pub port: Option<u16> = .None
+    /// Path prefix such as `/fernhill-studio`; empty covers every path. Lowercase on code hosts, whose
+    /// owner names ignore case; elsewhere case matters.
+    pub path: str = ""
+}
+
+/// Reads what a person types or pastes: `github.com`, `*.github.com`, `localhost:3000`,
+/// `github.com/fernhill-studio`, or a whole web address (its query and fragment are ignored).
+pub fn LinkPattern.parse(text: str) -> Option<LinkPattern> {
+    let typed = text.trim()
+    let scheme_probe = ascii_lower(typed)
+    let full = if scheme_probe.starts_with("http://") || scheme_probe.starts_with("https://") {
+        typed.clone()
+    } else if before_any(typed, "/?#").ends_with(":") && typed.contains("://") {
+        return .None
+    } else if typed.starts_with("*.") {
+        "https://${typed[2u64..]}"
+    } else {
+        "https://${typed}"
+    }
+    let .Some(link) = WebLink.parse(full) else { return .None }
+    let authority = before_any(full[link.scheme.len() + 3u64..].clone(), "/?#\\")
+    // `user@host` would silently match a different site than the text suggests, and a `*` anywhere
+    // else suggests a wildcard that does not exist.
+    if authority.contains("@") || authority.contains("*") || link.path.contains("*") {
+        return .None
+    }
+    let host = without_trailing_dot(link.host)
+    if host.is_empty() {
+        return .None
+    }
+    // URL parsing drops a scheme's usual port, but one that was typed still limits the rule.
+    let port: Option<u16> = if names_port(authority) { .Some(link.effective_port()) } else { .None }
+    let path = without_trailing_slashes(comparable_path(host, link.path))
+    .Some(LinkPattern { host: move host, port, path: move path })
+}
+
+priv fn before_any(text: str, stops: str) -> str {
+    for i in 0..text.len() {
+        for j in 0..stops.len() {
+            if text.byte(i) == stops.byte(j) {
+                return text[0u64..i].clone()
+            }
+        }
+    }
+    text.clone()
+}
+
+/// Whether `host:port` text ends in a port. Colons inside an IPv6 host sit before its `]`.
+priv fn names_port(authority: str) -> bool {
+    let i = authority.len()
+    while i > 0u64 {
+        let b = authority.byte(i - 1u64)
+        if b == 58u8 {
+            return i < authority.len()
+        }
+        if b < 48u8 || b > 57u8 {
+            return false
+        }
+        i -= 1u64
+    }
+    false
+}
+
+priv fn is_code_host(host: str) -> bool {
+    host == "github.com" || host == "gitlab.com" || host == "bitbucket.org"
+}
+
+priv fn comparable_path(host: str, path: str) -> str {
+    if is_code_host(host) { ascii_lower(path) } else { path.clone() }
+}
+
+pub fn LinkPattern.text(p: LinkPattern) -> str {
+    let host = if p.host.contains(":") && !p.host.starts_with("[") { "[${p.host}]" } else { p.host.clone() }
+    match p.port {
+        .Some(port) => "${host}:${port}${p.path}"
+        .None => "${host}${p.path}"
+    }
+}
+
+priv fn without_trailing_dot(host: str) -> str {
+    if host.ends_with(".") { host[0u64..host.len() - 1u64].clone() } else { host.clone() }
+}
+
+priv fn without_trailing_slashes(path: str) -> str {
+    let end = path.len()
+    while end > 0u64 && path.byte(end - 1u64) == 47u8 {
+        end -= 1u64
+    }
+    path[0u64..end].clone()
+}
+
+pub fn LinkPattern.matches(p: LinkPattern, link: WebLink) -> bool {
+    let host = without_trailing_dot(link.host)
+    // A one-word host such as `localhost` or `com` never stands for every name under it.
+    let covers_host = host == p.host || (p.host.contains(".") && host.ends_with(".${p.host}"))
+    if !covers_host {
+        return false
+    }
+    if p.port is .Some(want) {
+        if link.effective_port() != want {
+            return false
+        }
+    }
+    if p.path.is_empty() {
+        return true
+    }
+    let path = comparable_path(p.host, link.path)
+    path == p.path || path.starts_with("${p.path}/")
+}
+
+/// Whether `a` is narrower than `b`: longer host first, then a port, then a longer path.
+priv fn more_specific(a: LinkPattern, b: LinkPattern) -> bool {
+    if a.host.len() != b.host.len() {
+        return a.host.len() > b.host.len()
+    }
+    if a.port.is_some() != b.port.is_some() {
+        return a.port.is_some()
+    }
+    a.path.len() > b.path.len()
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Rule {
+    /// Site, as `LinkPattern.text` writes it. Empty covers every site, and then `app` is needed.
+    @std.Json(omit_empty)
+    pub pattern: str = ""
+    /// Bundle ID of the app the link was clicked in. Empty means any app.
+    @std.Json(omit_empty)
+    pub app: str = ""
+    /// `BrowserProfile.id` of where matching links open.
+    pub target: str
+}
+
+/// What a rule covers. Two rules never share one.
+@derive(Eq, Show)
+pub struct RuleKey {
+    pub site: Option<LinkPattern> = .None
+    pub app: str = ""
+}
+
+pub fn Rule.key(rule: Rule) -> Option<RuleKey> {
+    if rule.pattern.is_empty() {
+        return if rule.app.is_empty() { .None } else { .Some(RuleKey { app: rule.app.clone() }) }
+    }
+    let .Some(site) = LinkPattern.parse(rule.pattern) else { return .None }
+    .Some(RuleKey { site: .Some(move site), app: rule.app.clone() })
+}
+
+/// Whether the link fits. An unknown app never fits a rule that names one.
+pub fn RuleKey.covers(key: RuleKey, link: WebLink, app: Option<str>) -> bool {
+    if !key.app.is_empty() && app != .Some(key.app.clone()) {
+        return false
+    }
+    match key.site {
+        .Some(site) => site.matches(link)
+        .None => !key.app.is_empty()
+    }
+}
+
+/// The most exact site wins; for the same site, the rule that also names an app.
+priv fn beats(a: RuleKey, b: RuleKey) -> bool {
+    match (a.site.clone(), b.site.clone()) {
+        (.Some(x), .Some(y)) => more_specific(x, y) || (!more_specific(y, x) && !a.app.is_empty() && b.app.is_empty())
+        (.Some(_), .None) => true
+        _ => false
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RuleBook {
+    pub rules: Vec<Rule> = []
+}
+
+/// The rule that decides where `link` opens, whatever the order in the file.
+pub fn RuleBook.find(book: RuleBook, link: WebLink, app: Option<str>) -> Option<Rule> {
+    let best: Option<(RuleKey, Rule)> = .None
+    for rule in book.rules {
+        let .Some(key) = rule.key() else { continue }
+        if !key.covers(link, app) {
+            continue
+        }
+        let wins = match best {
+            .Some((current, _)) => beats(key, current)
+            .None => true
+        }
+        if wins {
+            best = .Some((move key, rule.clone()))
+        }
+    }
+    match move best {
+        .Some((_, rule)) => .Some(move rule)
+        .None => .None
+    }
+}
+
+pub fn RuleBook.without(book: RuleBook, key: RuleKey) -> RuleBook {
+    let kept: Vec<Rule> = []
+    for rule in book.rules {
+        if rule.key() != .Some(key.clone()) {
+            kept.push(rule.clone())
+        }
+    }
+    RuleBook { rules: move kept }
+}
+
+/// Adds a rule, or changes where the existing rule for the same site and app opens, in place.
+pub fn RuleBook.with(book: RuleBook, key: RuleKey, target: str) -> RuleBook {
+    let pattern = match key.site { .Some(site) => site.text(), .None => "" }
+    let added = Rule { pattern: move pattern, app: key.app.clone(), target: target.clone() }
+    let next: Vec<Rule> = []
+    let replaced = false
+    for rule in book.rules {
+        if rule.key() != .Some(key.clone()) {
+            next.push(rule.clone())
+        } else if !replaced {
+            replaced = true
+            next.push(added.clone())
+        }
+    }
+    if !replaced {
+        next.push(move added)
+    }
+    RuleBook { rules: move next }
+}
+
+/// Sites where people often use several accounts, so the app is the better first suggestion.
+priv fn is_shared_site(host: str) -> bool {
+    for shared in ["docs.google.com", "drive.google.com", "mail.google.com", "calendar.google.com", "meet.google.com", "accounts.google.com", "login.microsoftonline.com", "teams.microsoft.com", "outlook.office.com"] {
+        if host == shared {
+            return true
+        }
+    }
+    false
+}
+
+priv fn LinkPattern.reads_back(p: LinkPattern) -> bool {
+    LinkPattern.parse(p.text()) == .Some(p.clone())
+}
+
+/// What "Always" offers for a link, best first. Leaves out anything that would not read back from
+/// the rules file as the same rule.
+pub fn suggested_rules(link: WebLink, source: Option<str>) -> Vec<RuleKey> {
+    let app: Option<str> = if source == .Some("") { .None } else { source.clone() }
+    let host = without_trailing_dot(link.host)
+    let site = if host.starts_with("www.") && host[4u64..].contains(".") { host[4u64..].clone() } else { move host }
+    let whole = LinkPattern { host: site.clone(), port: link.port }
+    if site == "localhost" || site == "127.0.0.1" || site == "::1" || site == "[::1]" {
+        let out: Vec<RuleKey> = [RuleKey { site: .Some(LinkPattern { host: site.clone() }) }]
+        if link.port.is_some() {
+            out.push(RuleKey { site: .Some(move whole) })
+        }
+        return out
+    }
+    let owner: Option<LinkPattern> = .None
+    if is_code_host(site) {
+        let parts = ascii_lower(link.path).split("/")
+        if parts.len() >= 2u64 && !parts[1].is_empty() {
+            let narrow = LinkPattern { host: site.clone(), port: link.port, path: "/${parts[1]}" }
+            if narrow.reads_back() {
+                owner = .Some(move narrow)
+            }
+        }
+    }
+    if !whole.reads_back() {
+        return if app is .Some(id) { [RuleKey { app: id.clone() }] } else { [] }
+    }
+    let first = owner ?? whole.clone()
+    let out: Vec<RuleKey> = [RuleKey { site: .Some(first.clone()) }]
+    if app is .Some(id) {
+        let from_app = RuleKey { site: .Some(first.clone()), app: id.clone() }
+        if is_shared_site(site) {
+            out = [move from_app, RuleKey { site: .Some(first.clone()) }]
+        } else {
+            out.push(move from_app)
+        }
+    }
+    if first != whole {
+        out.push(RuleKey { site: .Some(move whole) })
+    }
+    if app is .Some(id) {
+        out.push(RuleKey { app: id.clone() })
+    }
+    out
+}
+
+/// The rules file has a mistake. It is never overwritten in that state, because people edit it by
+/// hand. `line` is where reading stopped, if known.
+@derive(Copy, Eq, Show)
+pub struct RulesUnreadable {
+    pub line: Option<u64> = .None
+}
+
+/// Decodes a rules file. Refuses what the next save would drop, such as a misspelled field, and
+/// rules that could never match, because skipping one would send its links elsewhere.
+priv fn read_rules(raw: str) -> RuleBook fails { std.json.Bad, std.Malformed } {
+    let bytes: [u8] = std.bytes.of_str(raw)
+    let doc = std.json.Cursor.new(bytes)
+    let _ = doc.field("rules")?
+    let book = std.json.decode<RuleBook>(raw)?
+    let fields = doc
+    let index = 0u64
+    let keys: Vec<RuleKey> = []
+    while fields.next_field()? is .Some(field) {
+        if !field.key_eq("rules") {
+            fail std.Malformed { at: field.value.offset() }
+        }
+        let items = field.value
+        while items.next_elem()? is .Some(item) {
+            if index >= book.rules.len() {
+                fail std.Malformed { at: item.offset() }
+            }
+            let .Some(key) = book.rules[index].key() else { fail std.Malformed { at: item.offset() } }
+            // Two rules for the same links: the order in the file must not decide between them.
+            if keys.contains(key) {
+                fail std.Malformed { at: item.offset() }
+            }
+            keys.push(move key)
+            index += 1u64
+            let parts = item
+            while parts.next_field()? is .Some(part) {
+                if !part.key_eq("pattern") && !part.key_eq("target") && !part.key_eq("app") {
+                    fail std.Malformed { at: part.value.offset() }
+                }
+            }
+        }
+    }
+    book
+}
+
+priv fn line_at(raw: str, at: u64) -> u64 {
+    let line = 1u64
+    for i in 0..std.num.min(at, raw.len()) {
+        if raw.byte(i) == 10u8 {
+            line += 1u64
+        }
+    }
+    line
+}
+
+priv fn encode_rules(book: RuleBook) -> str {
+    let compact = std.json.encode(book)
+    let pretty = std.json.format_pretty(compact) catch { std.json.Bad { .. } => compact.clone() }
+    "${pretty}\n"
+}
+
+/// Reads the rules and keeps a copy of the last readable version for `restore_rules`.
+pub fn load_rules(dir: str) -> RuleBook needs { std.sys.Fs } fails { RulesUnreadable } {
+    let path = std.path.join(dir, "rules.json")
+    let present = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => fail RulesUnreadable {} }
+    if !present {
+        return RuleBook {}
+    }
+    let raw = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => fail RulesUnreadable {}
+    }
+    let book = read_rules(raw) catch {
+        std.json.Bad { at, .. } => fail RulesUnreadable { line: .Some(line_at(raw, at)) }
+        std.Malformed { at } => fail RulesUnreadable { line: .Some(line_at(raw, at)) }
+    }
+    keep_good_copy(dir, raw)
+    book
+}
+
+priv fn keep_good_copy(dir: str, body: str) needs { std.sys.Fs } {
+    let good = std.path.join(dir, "rules-last-good.json")
+    let known: Option<str> = try std.sys.Fs.read_text(good)
+    if known != .Some(body.clone()) {
+        // Only a convenience: failing to keep the copy must not stop the rules from working.
+        save_file(good, body) catch { std.sys.IoError { .. } => {} }
+    }
+}
+
+/// Refuses to write rules that `load_rules` would then refuse to read.
+priv fn save_rules(dir: str, book: RuleBook) needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let body = encode_rules(book)
+    let _ = read_rules(body)?
+    save_file(std.path.join(dir, "rules.json"), body)?
+    keep_good_copy(dir, body)
+}
+
+/// Puts the last readable rules back, keeping a copy of the damaged file. The damaged file stays in
+/// place until the good one replaces it, so a crash never leaves Hatpeg without rules.
+pub fn restore_rules(dir: str, now: i64) needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let good = std.sys.Fs.read_text(std.path.join(dir, "rules-last-good.json"))?
+    let _ = read_rules(good)?
+    let path = std.path.join(dir, "rules.json")
+    std.sys.Fs.write(std.path.join(dir, "rules-damaged-${now}.json"), std.sys.Fs.read(path)?)?
+    save_file(path, good)?
+}

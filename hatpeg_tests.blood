@@ -1,0 +1,571 @@
+namespace hatpeg
+
+// Everything here runs the real files, rules and profile folders in a temporary folder. Only
+// starting a browser is replaced, by a stand-in that records what it was asked to open.
+
+priv const EDGE: str = "com.microsoft.edgemac"
+priv const SAFARI: str = "com.apple.Safari"
+priv const OWN: str = "app.example.Hatpeg"
+priv const SLACK: str = "com.tinyspeck.slackmacgap"
+priv const WORK: str = "com.google.Chrome/Default"
+priv const HOME: str = "com.google.Chrome/Profile 1"
+priv const LAB: str = "com.microsoft.edgemac/Default"
+priv const NOW: i64 = 1_800_000_000
+
+priv service Stand {
+    fn install(ids: Vec<str>)
+    fn fail_for(browser_id: str)
+    fn opened() -> Vec<str>
+    /// The waiting file as it was on disk while each browser was starting.
+    fn on_disk() -> Vec<str>
+}
+
+priv layer BrowserHost.Stand(dir: str): BrowserHost, Stand needs { std.sys.Fs } {
+    let ids: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([CHROME_ID, EDGE])
+    let broken: std.sync.Mutex<str> = std.sync.Mutex.new("")
+    let log: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+    let disk: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+
+    fn installed(chromium: [Browser]) -> Vec<Browser> {
+        let found: Vec<Browser> = []
+        for b in chromium {
+            if (ids.with { have => have.contains(b.id) }) {
+                found.push(b.clone())
+            }
+        }
+        with_other_browsers(move found, chromium, OWN, "${SAFARI}\tSafari\n${OWN}\tHatpeg\ncompany.thebrowser.Browser\tArc\n")
+    }
+
+    fn launch(profile: BrowserProfile, link: WebLink) fails { LaunchError } {
+        let saved = std.sys.Fs.read_text(std.path.join(dir, "waiting.json")) catch { _ => "nothing saved" }
+        disk.with { mut all => all.push(saved.clone()) }
+        if (broken.with { b => b == profile.browser.id }) {
+            fail LaunchError { message: "did not start" }
+        }
+        let entry = "${profile.id()} ${link.url}"
+        log.with { mut all => all.push(entry.clone()) }
+    }
+
+    fn install(want: Vec<str>) { ids.with { mut have => have = want.clone() } }
+    fn fail_for(browser_id: str) { broken.with { mut b => b = browser_id.clone() } }
+    fn opened() -> Vec<str> { log.with { all => all.clone() } }
+    fn on_disk() -> Vec<str> { disk.with { all => all.clone() } }
+}
+
+priv fn add_profile(root: str, folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.path.join(root, folder)
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text(std.path.join(dir, "Preferences"), "{}")?
+}
+
+/// Chrome with Fernhill and Personal, Edge with Tidewater. Returns Hatpeg's folder.
+priv fn a_mac(base: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let chrome = std.path.join(base, "Google/Chrome")
+    let edge = std.path.join(base, "Microsoft Edge")
+    add_profile(chrome, "Default")?
+    add_profile(chrome, "Profile 1")?
+    add_profile(edge, "Default")?
+    std.sys.write_text(std.path.join(chrome, "Local State"), "{\"profile\":{\"info_cache\":{\"Default\":{\"name\":\"Fernhill\"},\"Profile 1\":{\"name\":\"Personal\"}}}}")?
+    std.sys.write_text(std.path.join(edge, "Local State"), "{\"profile\":{\"info_cache\":{\"Default\":{\"name\":\"Tidewater\"}}}}")?
+    std.path.join(base, "Hatpeg")
+}
+
+priv fn chmod(mode: str, path: str) needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/chmod")
+    std.sys.arg(mut cmd, mode)
+    std.sys.arg(mut cmd, path)
+    let done: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    assert done.is_some()
+}
+
+priv fn link(url: str) -> WebLink {
+    let .Some(parsed) = WebLink.parse(url) else {
+        assert false
+        return WebLink { url: "", scheme: "", host: "" }
+    }
+    parsed
+}
+
+priv fn from(app: str, url: str) -> Vec<Arrival> { [Arrival { link: link(url), app: app.clone() }] }
+
+priv fn site(pattern: str, app: str) -> RuleKey {
+    if pattern.is_empty() { RuleKey { app: app.clone() } } else { RuleKey { site: LinkPattern.parse(pattern), app: app.clone() } }
+}
+
+priv fn urls(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in d.waiting {
+        out.push(w.url.clone())
+    }
+    out
+}
+
+test "only web addresses are links, and each browser gets the exact address and profile" {
+    for bad in ["", "javascript:alert(1)", "file:///etc/passwd", "mailto:a@example.com", "https://", "https:example.com", "https:///example.com", "--incognito", "relative/path", "https://example.com/has space"] {
+        assert WebLink.parse(bad) is .None
+    }
+    let url = "https://example.com/path?q=a%20b&next=--incognito#fragment"
+    let chrome = Browser { id: CHROME_ID, name: "Chrome", root: "/x" }
+    let cmd = open_command(BrowserProfile { browser: chrome, directory: "Profile 1", name: "Work" }, link(url))
+    assert cmd.program == "/usr/bin/open"
+    assert cmd.args == ["-n", "-b", CHROME_ID, "--args", "--profile-directory=Profile 1", "--ignore-profile-directory-if-not-exists", url.clone()]
+    let safari = open_command(BrowserProfile { browser: Browser.app(SAFARI, "Safari"), directory: "", name: "Safari" }, link(url))
+    assert safari.args == ["-b", SAFARI, url]
+}
+
+test "a rule covers its site and nothing that only looks like it" {
+    let table = [
+        ("github.com", "http://GitHub.com/a/b?q=1#x", true)
+        ("github.com", "https://gist.github.com/x", true)
+        ("github.com", "https://github.com./x", true)
+        ("*.github.com", "https://gist.github.com/x", true)
+        ("https://github.com/fernhill-studio/?tab=x", "https://github.com/Fernhill-Studio/site", true)
+        ("github.com", "https://evilgithub.com/", false)
+        ("github.com", "https://github.com.evil.com/", false)
+        ("github.com", "https://evil.com/github.com", false)
+        ("github.com", "https://github.com@evil.com/", false)
+        ("github.com", "https://evil.com\\.github.com/", false)
+        ("gist.github.com", "https://github.com/", false)
+        ("github.com/fernhill-studio", "https://github.com/fernhill-studio?tab=repositories", true)
+        ("github.com/fernhill-studio", "https://github.com/fernhill-studio-evil/x", false)
+        ("github.com/fernhill-studio", "https://github.com/fernhill-studio/../evil", false)
+        ("github.com/fernhill-studio", "https://github.com/fernhill-studio/%2e%2e/evil", false)
+        ("example.org/Team", "https://example.org/team/doc", false)
+        ("localhost:3000", "http://localhost:3000/app", true)
+        ("localhost:3000", "http://localhost:8080/app", false)
+        ("localhost", "http://localhost:8080/app", true)
+        ("example.org:443", "http://example.org:8080/a", false)
+        ("[::1]:3000", "http://[::1]:3000/a", true)
+        ("com", "https://example.com/", false)
+    ]
+    for (pattern, url, want) in table {
+        let .Some(p) = LinkPattern.parse(pattern) else { assert false; return }
+        std.test.assert_eq("${pattern} against ${url}", p.matches(link(url)), want)
+        assert LinkPattern.parse(p.text()) == .Some(p.clone())
+    }
+    for bad in ["", "   ", "has space.com", "git*hub.com", "user@github.com", "file:///etc", "ftp://example.org"] {
+        assert LinkPattern.parse(bad) is .None
+    }
+}
+
+test "the most exact site wins, then the app, in any order, and the two never replace each other" {
+    let anywhere = Rule { pattern: "docs.google.com", target: "any" }
+    let slack = Rule { pattern: "docs.google.com", app: SLACK, target: "slack" }
+    let wide = Rule { pattern: "google.com", app: SLACK, target: "wide" }
+    let app_only = Rule { app: SLACK, target: "app" }
+    let books = [
+        RuleBook { rules: [anywhere.clone(), slack.clone(), wide.clone(), app_only.clone()] }
+        RuleBook { rules: [app_only.clone(), wide.clone(), slack.clone(), anywhere.clone()] }
+    ]
+    let doc = link("https://docs.google.com/document/d/1")
+    for book in books {
+        assert book.find(doc, .Some(SLACK)) == .Some(slack.clone())
+        assert book.find(doc, .Some("com.apple.mail")) == .Some(anywhere.clone())
+        assert book.find(doc, .None) == .Some(anywhere.clone())
+        assert book.find(link("https://mail.google.com/"), .Some(SLACK)) == .Some(wide.clone())
+        assert book.find(link("https://example.org/"), .Some(SLACK)) == .Some(app_only.clone())
+        assert book.find(link("https://example.org/"), .None) is .None
+    }
+    let changed = books[0].with(site("docs.google.com", SLACK), "new")
+    assert changed.rules == [anywhere.clone(), Rule { pattern: "docs.google.com", app: SLACK, target: "new" }, wide.clone(), app_only.clone()]
+    assert changed.without(site("docs.google.com", "")).rules.len() == 3u64
+    assert changed.without(site("", SLACK)).find(link("https://example.org/"), .Some(SLACK)) is .None
+}
+
+test "Always offers the likeliest rule first, and every offer covers its own link" {
+    let table = [
+        ("https://www.figma.com/design/Qm4", SLACK, "figma.com|figma.com+app|+app")
+        ("https://github.com/Fernhill-Studio/site", SLACK, "github.com/fernhill-studio|github.com/fernhill-studio+app|github.com|+app")
+        ("https://docs.google.com/document/d/1", SLACK, "docs.google.com+app|docs.google.com|+app")
+        ("https://docs.google.com/document/d/1", "", "docs.google.com")
+        ("http://localhost:53187/x", SLACK, "localhost|localhost:53187")
+        ("http://[::1]:3000/x", "", "[::1]|[::1]:3000")
+        ("https://github.com/*/x", "", "github.com")
+        ("https://example.org:8443/x", "", "example.org:8443")
+        ("http://www.internal/page", "", "www.internal")
+        ("https://a*b.example.com/x", "", "")
+        ("https://a*b.example.com/x", SLACK, "+app")
+    ]
+    for (url, app, want) in table {
+        let source: Option<str> = if app.is_empty() { .None } else { .Some(app.clone()) }
+        let got = ""
+        for key in suggested_rules(link(url), source) {
+            assert key.covers(link(url), source)
+            assert RuleBook {}.with(key, WORK).find(link(url), source).is_some()
+            if !got.is_empty() { got.push("|") }
+            if key.site is .Some(s) { got.push(s.text()) }
+            if !key.app.is_empty() { got.push("+app") }
+        }
+        std.test.assert_eq(url, got, want)
+        assert suggested_rules(link(url), .Some("")) == suggested_rules(link(url), .None)
+    }
+}
+
+test "a link is on disk before a browser starts, and a restart opens nothing by itself" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        provide { BrowserHost.Stand(dir) } {
+            let d = Desk.start(dir, NOW)
+            d.save_rule(site("figma.com", ""), WORK)?
+            d.receive([
+                Arrival { link: link("https://figma.com/a"), app: SLACK }
+                Arrival { link: link("https://example.org/same"), app: SLACK }
+                Arrival { link: link("https://example.org/same"), app: SLACK, ask: true }
+            ], NOW)
+            assert Stand.opened() == ["${WORK} https://figma.com/a"]
+            // Had the app died while the browser was starting, all three would still be there.
+            let on_disk = std.json.decode<SavedWaiting>(Stand.on_disk()[0])?
+            let kept: Vec<str> = []
+            for w in on_disk.links {
+                kept.push("${w.url} ${w.app} ${w.ask}")
+            }
+            assert kept == ["https://figma.com/a ${SLACK} false", "https://example.org/same ${SLACK} false", "https://example.org/same ${SLACK} true"]
+
+            // The app dies here. The same rule exists, yet nothing opens on return.
+            d.save_rule(site("example.org", ""), HOME)?
+            assert Stand.opened().len() == 2u64
+            let back = Desk.start(dir, NOW + 60)
+            assert Stand.opened().len() == 2u64
+            assert urls(back) == ["https://example.org/same"]
+            assert back.waiting[0].later && back.waiting[0].ask && back.waiting[0].app == SLACK
+
+            // Not even when the next link follows the rule that also fits an old one.
+            back.receive(from("", "https://example.org/kept"), NOW + 60)
+            assert Stand.opened().len() == 3u64
+            Stand.fail_for(CHROME_ID)
+            back.receive(from("", "https://example.org/kept"), NOW + 60)
+            Stand.fail_for("")
+            back = Desk.start(dir, NOW + 60)
+            back.receive(from("", "https://figma.com/b"), NOW + 60)
+            back.save_rule(site("example.org", ""), WORK)?
+            assert Stand.opened().len() == 4u64 && urls(back) == ["https://example.org/same", "https://example.org/kept"]
+            back.waiting = back.waiting.filter { w => w.ask }
+
+            // Two links with one address stay two.
+            back.receive([Arrival { link: link("https://example.org/same"), ask: true }], NOW + 61)
+            assert back.pick(back.waiting[0].id, LAB, .None) is .Opened
+            assert urls(back).len() == 1u64 && !back.waiting[0].later
+
+            let info = std.sys.Fs.stat(std.path.join(dir, "waiting.json"))?
+            assert info.mode % 512u16 == 384u16
+            assert std.sys.Fs.stat(dir)?.mode % 512u16 == 448u16
+        }
+    }
+}
+
+test "links not opened wait a day, and no rule opens a put-off one" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        provide { BrowserHost.Stand(dir) } {
+            let d = Desk.start(dir, NOW)
+            d.receive(from(SLACK, "https://figma.com/old"), NOW)
+            d.put_off_all()
+            d.receive([Arrival { link: link("https://figma.com/one") }, Arrival { link: link("https://figma.com/two") }], NOW + 100)
+            assert d.pick(d.waiting[1].id, WORK, .Some(site("figma.com", ""))) is .Opened
+            assert Stand.opened() == ["${WORK} https://figma.com/one", "${WORK} https://figma.com/two"]
+            assert urls(d) == ["https://figma.com/old"]
+            assert d.recent[0].why is .Rule { .. } && d.recent[1].why is .Picked
+
+            assert Desk.start(dir, NOW + KEEP_SECONDS - 1).waiting.len() == 1u64
+            // A clock set back does not lose it; a day later it goes.
+            assert Desk.start(dir, NOW - 5_000).waiting.len() == 1u64
+            assert Desk.start(dir, NOW + KEEP_SECONDS).waiting.is_empty()
+            assert Desk.start(dir, NOW).waiting.is_empty()
+
+            // Nor does a clock that was ahead keep one for longer.
+            d.waiting = []
+            d.receive([Arrival { link: link("https://b.example/"), ask: true }], NOW + 1_000_000)
+            assert Desk.start(dir, NOW).waiting.len() == 1u64
+            assert Desk.start(dir, NOW + KEEP_SECONDS).waiting.is_empty()
+
+            // A link still being asked goes too: it may hold a sign-in secret.
+            d.waiting = []
+            d.receive([Arrival { link: link("https://b.example/"), ask: true }], NOW)
+            d.expire(NOW + KEEP_SECONDS)
+            assert d.waiting.is_empty()
+        }
+    }
+}
+
+test "a new default, rule or link never opens another link that is being asked" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        provide { BrowserHost.Stand(dir) } {
+            let d = Desk.start(dir, NOW)
+            d.receive(from("", "https://a.example/"), NOW)
+            d.set_default(LAB)?
+            d.save_rule(site("b.example", ""), WORK)?
+            assert Stand.opened().is_empty()
+            d.receive(from("", "https://c.example/"), NOW)
+            assert Stand.opened() == ["${LAB} https://c.example/"]
+            assert urls(d) == ["https://a.example/"]
+
+            // Nor does a rule written into the file by hand, when another rule is saved.
+            std.sys.write_text(std.path.join(dir, "rules.json"), "{\"rules\":[{\"pattern\":\"a.example\",\"target\":\"${WORK}\"}]}")?
+            d.save_rule(site("b.example", ""), WORK)?
+            assert urls(d) == ["https://a.example/"]
+        }
+    }
+}
+
+test "a browser that does not start keeps only its own link, and is not retried by itself" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        provide { BrowserHost.Stand(dir) } {
+            let d = Desk.start(dir, NOW)
+            d.save_rule(site("a.example", ""), WORK)?
+            d.save_rule(site("b.example", ""), LAB)?
+            Stand.fail_for(CHROME_ID)
+            d.receive([Arrival { link: link("https://a.example/") }, Arrival { link: link("https://b.example/") }], NOW)
+            assert Stand.opened() == ["${LAB} https://b.example/"]
+            assert urls(d) == ["https://a.example/"]
+            assert d.decide_waiting(d.waiting[0]) == .Ask { why: .DidNotOpen }
+            Stand.fail_for("")
+            d.receive(from("", "https://b.example/2"), NOW)
+            assert Stand.opened().len() == 2u64
+            assert d.pick(d.waiting[0].id, WORK, .None) is .Opened
+            assert d.waiting.is_empty()
+        }
+    }
+}
+
+test "numbers stay put when profiles come, go, hide, get blocked or are used" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        let chrome = std.path.join(base, "Google/Chrome")
+        provide { BrowserHost.Stand(dir) } {
+            let d = Desk.start(dir, NOW)
+            assert d.catalog.number(WORK) == .Some(1u64) && d.catalog.number(HOME) == .Some(2u64)
+            assert d.catalog.number(LAB) == .Some(3u64) && d.catalog.number(SAFARI) == .Some(4u64)
+
+            d.receive(from("", "https://example.org/"), NOW)
+            assert d.pick(d.waiting[0].id, SAFARI, .None) is .Opened
+            add_profile(chrome, "Profile 2")?
+            std.sys.Fs.remove_tree(std.path.join(chrome, "Profile 1"))?
+            d.refresh_profiles(NOW)
+            let .Some(gone) = d.catalog.find(HOME) else { assert false; return }
+            assert gone.state is .Gone && gone.profile.name == "Personal"
+            assert d.catalog.number(LAB) == .Some(3u64) && d.catalog.number(SAFARI) == .Some(4u64)
+            assert d.catalog.number("${CHROME_ID}/Profile 2") == .Some(5u64)
+
+            // Blocked: same names, same numbers, and rules still open there.
+            d.save_rule(site("figma.com", ""), WORK)?
+            chmod("000", chrome)
+            let blocked = Desk.start(dir, NOW)
+            chmod("700", chrome)
+            let .Some(work) = blocked.catalog.find(WORK) else { assert false; return }
+            // A deleted profile stays deleted, or its links would open in another one.
+            let .Some(still) = blocked.catalog.find(HOME) else { assert false; return }
+            assert still.state is .Gone
+            assert work.state is .Blocked && work.profile.name == "Fernhill" && blocked.catalog.number(LAB) == .Some(3u64)
+            blocked.receive(from("", "https://figma.com/"), NOW)
+            assert Stand.opened().contains("${WORK} https://figma.com/")
+
+            let sorted = Desk.start(dir, NOW)
+            sorted.reorder(LAB, 0u64)
+            let again = Desk.start(dir, NOW)
+            assert again.catalog.number(LAB) == .Some(1u64) && again.catalog.number(WORK) == .Some(2u64)
+            assert again.catalog.number(SAFARI) == .Some(3u64)
+            again.hide(WORK, true)
+            assert again.catalog.number(WORK) is .None && again.catalog.number(SAFARI) == .Some(2u64)
+
+            // Places are counted among the numbered ones, and hidden ones go last.
+            again.reorder(SAFARI, 0u64)
+            again.reorder(SAFARI, 1u64)
+            assert again.catalog.number(LAB) == .Some(1u64) && again.catalog.number(SAFARI) == .Some(2u64)
+            again.hide(WORK, false)
+            assert again.catalog.number(WORK) == .Some(4u64)
+
+            // An order that cannot be read is not replaced either.
+            let order = std.path.join(dir, "profiles.json")
+            let before = std.sys.Fs.read_text(order)?
+            chmod("000", order)
+            let unread = Desk.start(dir, NOW)
+            unread.hide(LAB, true)
+            unread.reorder(SAFARI, 0u64)
+            chmod("600", order)
+            assert unread.problems.contains(.OrderNotSaved)
+            unread.refresh_profiles(NOW)
+            unread.hide(LAB, false)
+            assert unread.problems.is_empty()
+            assert std.sys.Fs.read_text(order)? == before
+        }
+    }
+}
+
+test "a browser blocked from the start is one choice until its profiles can be read" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        let chrome = std.path.join(base, "Google/Chrome")
+        provide { BrowserHost.Stand(dir) } {
+            chmod("000", chrome)
+            let d = Desk.start(dir, NOW)
+            assert d.catalog.number(CHROME_ID) == .Some(1u64) && d.catalog.number(LAB) == .Some(2u64)
+            // A rule for a profile nobody could see is blocked, not missing.
+            d.save_rule(site("figma.com", ""), WORK)?
+            assert d.decide(link("https://figma.com/"), .None) is .Ask { why: .RuleTarget { state: .Blocked, .. } }
+            assert d.catalog.slots[0].state is .Blocked && Desk.start(dir, NOW).catalog.slots[0].state is .Blocked
+            Stand.install([EDGE])
+            d.refresh_profiles(NOW)
+            assert d.decide(link("https://figma.com/"), .None) is .Ask { why: .RuleTarget { state: .BrowserGone, .. } }
+            Stand.install([CHROME_ID, EDGE])
+            chmod("700", chrome)
+            d.refresh_profiles(NOW)
+            assert d.catalog.number(WORK) == .Some(1u64) && d.catalog.number(LAB) == .Some(2u64)
+            assert d.catalog.number(CHROME_ID) is .None && d.catalog.number(HOME) == .Some(4u64)
+        }
+    }
+}
+
+test "each reason to ask is told apart, and nothing wider takes over" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        provide { BrowserHost.Stand(dir) } {
+            let d = Desk.start(dir, NOW)
+            let page = link("https://team.example.org/")
+            assert d.decide(page, .None) == .Ask { why: .NoRule }
+            d.set_default(HOME)?
+            assert d.decide(page, .None) is .Open { why: .Default, .. }
+            d.save_rule(site("example.org", ""), LAB)?
+            d.save_rule(site("team.example.org", ""), "${CHROME_ID}/Profile 7")?
+            assert d.decide(page, .None) is .Ask { why: .RuleTarget { state: .Gone, .. } }
+            Stand.install([CHROME_ID])
+            d.refresh_profiles(NOW)
+            assert d.decide(link("https://example.org/"), .None) is .Ask { why: .RuleTarget { state: .BrowserGone, .. } }
+
+            d.save_rule(site("example.org", ""), WORK)?
+            d.receive([Arrival { link: link("https://example.org/"), ask: true }], NOW)
+            assert d.decide_waiting(d.waiting[0]) is .Ask { why: .Forced { target, .. } } && target == WORK
+            assert Stand.opened().is_empty()
+
+            // One place to go: no question.
+            Stand.install([])
+            std.sys.Fs.remove(std.path.join(dir, "settings.json"))?
+            std.sys.Fs.remove(std.path.join(dir, "rules.json"))?
+            d.refresh_profiles(NOW)
+            assert d.decide(page, .None) is .Open { why: .OnlyChoice, .. }
+        }
+    }
+}
+
+test "damaged files are never overwritten, and the last good rules come back" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        provide { BrowserHost.Stand(dir) } {
+            let rules = std.path.join(dir, "rules.json")
+            let settings = std.path.join(dir, "settings.json")
+            let d = Desk.start(dir, NOW)
+            d.set_default(HOME)?
+            // A file from today's app has no app field and still loads.
+            std.sys.write_text(rules, "{ \"rules\" : [ { \"target\": \"${WORK}\", \"pattern\": \"a.example\" } ] }")?
+            assert load_rules(dir)?.rules == [Rule { pattern: "a.example", target: WORK }]
+
+            for bad in [
+                "{\"rule\":[]}"
+                "{}"
+                "{\"rules\":[],\"rule\":[]}"
+                "{\"rules\":[{\"pattern\":\"a.example\",\"target\":\"x\",\"note\":\"y\"}]}"
+                "{\"rules\":[{\"pattern\":\"git*hub.com\",\"target\":\"x\"}]}"
+                "{\"rules\":[{\"target\":\"x\"}]}"
+                "{\"rules\":[{\"pattern\":\"a.exa"
+                "{\"rules\":[{\"pattern\":\"b.example\",\"target\":\"x\"},{\"pattern\":\"B.EXAMPLE\",\"target\":\"y\"}]}"
+            ] {
+                std.sys.write_text(rules, bad)?
+                d.receive(from("", "https://b.example/"), NOW)
+                let n = d.waiting.len() - 1u64
+                assert d.decide_waiting(d.waiting[n]) is .Ask { why: .RulesUnreadable { .. } }
+                assert d.pick(d.waiting[n].id, LAB, .Some(site("b.example", ""))) is .RuleNotSaved
+                assert std.sys.Fs.read_text(rules)? == bad
+            }
+            std.sys.write_text(rules, "{\n  \"rules\": [\n    { \"pattern\": \"a.example\", \"targt\": \"x\" }\n  ]\n}\n")?
+            assert (try load_rules(dir)) == .Err(RulesUnreadable { line: .Some(3u64) })
+            // A rule just saved is in the copy, even if nothing read the file since.
+            restore_rules(dir, NOW)?
+            d.save_rule(site("fresh.example", ""), WORK)?
+            assert std.sys.Fs.read_text(std.path.join(dir, "rules-last-good.json"))?.contains("fresh.example")
+            d.remove_rule(site("fresh.example", ""))?
+            std.sys.write_text(rules, "{\"rules\":[{\"targt\":\"x\"}]}")?
+
+            // A copy that is damaged too is not put back.
+            let good = std.path.join(dir, "rules-last-good.json")
+            let copy = std.sys.Fs.read_text(good)?
+            std.sys.write_text(good, "{\"rules\":")?
+            let refused: Option<()> = try restore_rules(dir, NOW)
+            assert refused is .None && std.sys.Fs.read_text(rules)?.contains("targt")
+            std.sys.write_text(good, copy)?
+            restore_rules(dir, NOW)?
+            assert load_rules(dir)?.rules == [Rule { pattern: "a.example", target: WORK }]
+            assert std.sys.Fs.read_text(std.path.join(dir, "rules-damaged-${NOW}.json"))?.contains("targt")
+
+            // A rule that covers nothing would make the file unreadable.
+            let empty: Option<()> = try d.save_rule(RuleKey {}, LAB)
+            assert empty is .None && load_rules(dir)?.rules.len() == 1u64
+
+            std.sys.write_text(settings, "{\"default_target\":")?
+            d.receive(from("", "https://c.example/"), NOW)
+            assert d.decide_waiting(d.waiting[0]) == .Ask { why: .SettingsUnreadable }
+            assert d.pick(d.waiting[0].id, LAB, .None) is .Opened
+            assert std.sys.Fs.read_text(settings)? == "{\"default_target\":"
+
+            // Hatpeg's own files are moved aside, and it carries on.
+            std.sys.write_text(std.path.join(dir, "waiting.json"), "{\"links\":[{\"id\":1")?
+            std.sys.write_text(std.path.join(dir, "profiles.json"), "[]")?
+            let back = Desk.start(dir, NOW)
+            assert back.problems == [.MovedAside { name: "waiting" }, .MovedAside { name: "profiles" }]
+            assert std.sys.Fs.read_text(std.path.join(dir, "waiting-damaged-${NOW}.json"))? == "{\"links\":[{\"id\":1"
+            assert std.sys.Fs.read_text(std.path.join(dir, "profiles-damaged-${NOW}.json"))? == "[]"
+
+            // Two links that share a number in the file are still two links.
+            let twice = "\"app\":\"\",\"arrived\":${NOW},\"ask\":true,\"later\":false,\"failed\":false"
+            std.sys.write_text(std.path.join(dir, "waiting.json"), "{\"links\":[{\"id\":7,\"url\":\"https://one.example/\",${twice}},{\"id\":7,\"url\":\"https://two.example/\",${twice}}]}")?
+            let both = Desk.start(dir, NOW)
+            assert both.pick(both.waiting[0].id, LAB, .None) is .Opened
+            assert urls(both) == ["https://two.example/"]
+        }
+    }
+}
+
+test "when nothing can be saved, links still open and the problem is reported until it is over" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        provide { BrowserHost.Stand(dir) } {
+            let d = Desk.start(dir, NOW)
+            chmod("500", dir)
+            d.receive([Arrival { link: link("https://a.example/") }, Arrival { link: link("https://b.example/") }], NOW)
+            assert d.problems == [.WaitingNotSaved] && d.waiting.len() == 2u64
+            assert d.pick(d.waiting[0].id, WORK, .Some(site("a.example", ""))) is .RuleNotSaved
+            assert Stand.opened() == ["${WORK} https://a.example/"]
+            chmod("700", dir)
+            d.put_off_all()
+            assert !d.problems.contains(.WaitingNotSaved)
+            assert urls(Desk.start(dir, NOW)) == ["https://b.example/"]
+        }
+    }
+}

@@ -1,0 +1,71 @@
+namespace hatpeg
+
+@derive(Eq, Show)
+pub struct WebLink {
+    pub url: str
+    pub scheme: str
+    pub host: str
+    pub port: Option<u16> = .None
+    /// Normalized path: starts with `/`, with dot segments and backslashes already resolved.
+    pub path: str = "/"
+}
+
+/// The port the browser connects to; `port` leaves out the scheme's usual one.
+pub fn WebLink.effective_port(link: WebLink) -> u16 {
+    link.port ?? (if link.scheme == "http" { 80u16 } else { 443u16 })
+}
+
+priv fn has_disallowed_url_chars(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b <= 32u8 || b == 127u8 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65u8 && b <= 90u8 {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+pub fn WebLink.parse(text: str) -> Option<WebLink> {
+    if text.is_empty() || has_disallowed_url_chars(text) {
+        return .None
+    }
+    let lowered = ascii_lower(text)
+    let auth_start: u64 = if lowered.starts_with("https://") {
+        8u64
+    } else if lowered.starts_with("http://") {
+        7u64
+    } else {
+        return .None
+    }
+    if text.len() <= auth_start || text.byte(auth_start) == 47u8 {
+        return .None
+    }
+    let parsed = std.url.parse(text) catch { std.Malformed { .. } => return .None }
+    let scheme = ascii_lower(parsed.scheme)
+    if scheme != "http" && scheme != "https" {
+        return .None
+    }
+    if parsed.host.is_empty() {
+        return .None
+    }
+    .Some(WebLink {
+        url: text.clone()
+        scheme: move scheme
+        host: parsed.host.clone()
+        port: parsed.port
+        path: parsed.path.clone()
+    })
+}

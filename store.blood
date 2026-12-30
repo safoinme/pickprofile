@@ -1,0 +1,75 @@
+namespace hatpeg
+
+/// Everything Hatpeg keeps, in one folder only its owner can open.
+pub fn data_dir(home: str) -> str {
+    std.path.join(home, "Library/Application Support/Hatpeg")
+}
+
+/// Replaces a file in one step. A crash or a full disk leaves the old version.
+priv fn save_file(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if (try std.path.parent(path)) is .Ok(dir) {
+        if !std.sys.Fs.exists(dir)? {
+            let above = std.path.parent(dir) catch { std.NotFound { .. } => "/" }
+            std.sys.Fs.make_dir_all(above)?
+            std.sys.Fs.create_dir_mode(dir, 448u32)?
+        }
+    }
+    // `write`, not the quicker `write_atomic`, whose files other people on the Mac could read.
+    std.sys.write_text(path, body)?
+}
+
+/// A file only Hatpeg writes. `damaged` means it could not be understood and was moved aside.
+priv struct Loaded<T> {
+    value: Option<T>
+    damaged: bool = false
+}
+
+priv fn load_file<T: std.Json>(dir: str, name: str, now: i64) -> Loaded<T> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(dir, "${name}.json")
+    if !std.sys.Fs.exists(path)? {
+        return Loaded { value: .None }
+    }
+    let raw = std.sys.Fs.read_text(path) catch {
+        std.Malformed { .. } => ""
+        _ => ?
+    }
+    if (try std.json.decode<T>(raw)) is .Ok(value) {
+        return Loaded { value: .Some(move value) }
+    }
+    std.sys.Fs.rename(path, std.path.join(dir, "${name}-damaged-${now}.json"))?
+    Loaded { value: .None, damaged: true }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Settings {
+    /// `BrowserProfile.id` for links no rule covers. Empty asks every time.
+    pub default_target: str
+    /// The profile last picked by hand. It is highlighted, never moved.
+    pub last_used: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SavedProfile {
+    pub browser_id: str
+    pub browser: str
+    pub directory: str
+    pub name: str
+    pub hidden: bool
+    /// Seen to be deleted. While its browser is blocked, nothing else can tell.
+    pub deleted: bool
+}
+
+/// The same text as `BrowserProfile.id`.
+fn SavedProfile.id(s: SavedProfile) -> str {
+    profile_id(s.browser_id, s.directory)
+}
+
+@derive(Eq, Show, std.Json)
+priv struct SavedCatalog {
+    profiles: Vec<SavedProfile>
+}
+
+@derive(Eq, Show, std.Json)
+priv struct SavedWaiting {
+    links: Vec<WaitingLink>
+}

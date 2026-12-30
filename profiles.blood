@@ -1,0 +1,208 @@
+namespace hatpeg
+
+pub const CHROME_ID: str = "com.google.Chrome"
+
+/// How a browser accepts a destination from outside.
+@derive(Copy, Eq, Show)
+pub enum BrowserKind {
+    /// Has `Default` / `Profile N` folders under `root` and honors `--profile-directory`.
+    Chromium
+    /// Opens the link itself and picks its own profile (Safari, Firefox, and others).
+    App
+}
+
+@derive(Eq, Show)
+pub struct Browser {
+    pub id: str
+    pub name: str
+    pub root: str
+    pub kind: BrowserKind = .Chromium
+}
+
+pub fn Browser.app(id: str, name: str) -> Browser {
+    Browser { id: id.clone(), name: name.clone(), root: "", kind: .App }
+}
+
+/// Known Chromium-based browsers sharing `Default` / `Profile N`, `Local State`,
+/// and `--profile-directory` semantics under a given Application Support directory.
+pub fn Browser.known_in(support_dir: str) -> Vec<Browser> {
+    [
+        Browser { id: CHROME_ID, name: "Google Chrome", root: std.path.join(support_dir, "Google/Chrome") }
+        Browser { id: "com.google.Chrome.beta", name: "Chrome Beta", root: std.path.join(support_dir, "Google/Chrome Beta") }
+        Browser { id: "com.google.Chrome.dev", name: "Chrome Dev", root: std.path.join(support_dir, "Google/Chrome Dev") }
+        Browser { id: "com.google.Chrome.canary", name: "Chrome Canary", root: std.path.join(support_dir, "Google/Chrome Canary") }
+        Browser { id: "org.chromium.Chromium", name: "Chromium", root: std.path.join(support_dir, "Chromium") }
+        Browser { id: "com.brave.Browser", name: "Brave", root: std.path.join(support_dir, "BraveSoftware/Brave-Browser") }
+        Browser { id: "com.brave.Browser.beta", name: "Brave Beta", root: std.path.join(support_dir, "BraveSoftware/Brave-Browser-Beta") }
+        Browser { id: "com.brave.Browser.nightly", name: "Brave Nightly", root: std.path.join(support_dir, "BraveSoftware/Brave-Browser-Nightly") }
+        Browser { id: "com.microsoft.edgemac", name: "Microsoft Edge", root: std.path.join(support_dir, "Microsoft Edge") }
+        Browser { id: "com.microsoft.edgemac.Beta", name: "Edge Beta", root: std.path.join(support_dir, "Microsoft Edge Beta") }
+        Browser { id: "com.microsoft.edgemac.Dev", name: "Edge Dev", root: std.path.join(support_dir, "Microsoft Edge Dev") }
+        Browser { id: "com.microsoft.edgemac.Canary", name: "Edge Canary", root: std.path.join(support_dir, "Microsoft Edge Canary") }
+        Browser { id: "com.vivaldi.Vivaldi", name: "Vivaldi", root: std.path.join(support_dir, "Vivaldi") }
+        Browser { id: "ai.perplexity.comet", name: "Comet", root: std.path.join(support_dir, "Comet") }
+        Browser { id: "net.imput.helium", name: "Helium", root: std.path.join(support_dir, "net.imput.helium") }
+    ]
+}
+
+@derive(Eq, Show)
+pub struct BrowserProfile {
+    pub browser: Browser
+    pub directory: str
+    pub name: str
+}
+
+/// A browser opened as a whole has no directory.
+fn profile_id(browser_id: str, directory: str) -> str {
+    if directory.is_empty() { browser_id.clone() } else { "${browser_id}/${directory}" }
+}
+
+pub fn BrowserProfile.id(p: BrowserProfile) -> str {
+    profile_id(p.browser.id, p.directory)
+}
+
+@derive(Eq, Show)
+pub struct ProfileDiscovery {
+    pub profiles: Vec<BrowserProfile> = []
+    pub denied: Vec<Browser> = []
+}
+
+pub fn is_profile_directory(name: str) -> bool {
+    if name == "Default" {
+        return true
+    }
+    if !name.starts_with("Profile ") {
+        return false
+    }
+    let prefix_len: u64 = 8
+    if name.len() <= prefix_len {
+        return false
+    }
+    for i in prefix_len..name.len() {
+        let b = name.byte(i)
+        if b < 48u8 || b > 57u8 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn profile_dir_order(a: str, b: str) -> Ordering {
+    if a == b {
+        return .Equal
+    }
+    if a == "Default" {
+        return .Less
+    }
+    if b == "Default" {
+        return .Greater
+    }
+    let a_num = a.starts_with("Profile ") && is_profile_directory(a)
+    let b_num = b.starts_with("Profile ") && is_profile_directory(b)
+    if a_num && b_num {
+        let a_digits: view str = a[8..]
+        let b_digits: view str = b[8..]
+        let a_res: Option<u64> = try std.num.parse_u64(a_digits.to_owned())
+        let b_res: Option<u64> = try std.num.parse_u64(b_digits.to_owned())
+        if a_res is .Some(an) && b_res is .Some(bn) {
+            if an < bn { return .Less }
+            if an > bn { return .Greater }
+        }
+    }
+    if a < b { .Less } else { .Greater }
+}
+
+pub fn display_names_from_json(raw: str) -> Map<str, str> {
+    let names = Map.new<str, str>()
+    let doc = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return names }
+    let .Some(prof) = doc.get_view("profile") else { return names }
+    let .Some(cache) = prof.get_view("info_cache") else { return names }
+    match cache {
+        std.json.Value.Object { keys, values } => {
+            for i in 0..keys.len() {
+                let k = std.buf.get(keys, i)
+                let v = std.buf.get(values, i)
+                if v.get_view("name") is .Some(name_val) {
+                    if name_val.as_str() is .Some(raw_name) {
+                        let trimmed = raw_name.trim()
+                        if !trimmed.is_empty() {
+                            names.insert(k.clone(), move trimmed)
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    names
+}
+
+priv fn entry_is_dir(entry: std.sys.DirEntry, full_path: str) -> bool needs { std.sys.Fs } {
+    match entry.kind {
+        .Dir => true
+        .Symlink => {
+            let st = std.sys.Fs.stat(full_path) catch { std.sys.IoError { .. } => return false }
+            st.kind is .Dir
+        }
+        _ => false
+    }
+}
+
+priv fn scan_browser(browser: Browser) -> Vec<BrowserProfile> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list(browser.root)?
+    let local_state_path = std.path.join(browser.root, "Local State")
+    let raw_state: Option<str> = try std.sys.Fs.read_text(local_state_path)
+    let names = match raw_state {
+        .Some(raw) => display_names_from_json(raw)
+        .None => Map.new<str, str>()
+    }
+    let found: Vec<BrowserProfile> = []
+    for entry in entries {
+        if !is_profile_directory(entry.name) {
+            continue
+        }
+        let folder = std.path.join(browser.root, entry.name)
+        if !entry_is_dir(entry, folder) {
+            continue
+        }
+        let prefs = std.path.join(folder, "Preferences")
+        // A failure here means blocked, not missing, so it must not look like a deleted profile.
+        if !std.sys.Fs.exists(prefs)? {
+            continue
+        }
+        let display = match names.get_view(entry.name) {
+            .Some(n) => n.to_owned()
+            .None => entry.name.clone()
+        }
+        found.push(BrowserProfile {
+            browser: browser.clone()
+            directory: entry.name.clone()
+            name: move display
+        })
+    }
+    found.sort_by { a, b => profile_dir_order(a.directory, b.directory) }
+    found
+}
+
+pub fn ProfileDiscovery.scan(browsers: [Browser]) -> ProfileDiscovery needs { std.sys.Fs } {
+    let profiles: Vec<BrowserProfile> = []
+    let denied: Vec<Browser> = []
+    for browser in browsers {
+        if browser.kind is .App {
+            profiles.push(BrowserProfile { browser: browser.clone(), directory: "", name: browser.name.clone() })
+            continue
+        }
+        let res = try scan_browser(browser)
+        match move res {
+            .Ok(found) => profiles.append_move(move found)
+            .Err(err) => {
+                // A missing folder means the browser was never opened. Anything else hides profiles.
+                match err.kind {
+                    .NotFound | .NotDir => {}
+                    _ => denied.push(browser.clone())
+                }
+            }
+        }
+    }
+    ProfileDiscovery { profiles: move profiles, denied: move denied }
+}
