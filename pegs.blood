@@ -1,0 +1,224 @@
+namespace hatpeg
+
+// Pegs: hats on a wooden rail. The shapes and colours come from the approved design.
+
+priv const MARGIN_X: f32 = 90.0
+priv const MARGIN_TOP: f32 = 60.0
+priv const MARGIN_BOTTOM: f32 = 120.0
+priv const ROW_H: f32 = 172.0
+priv const PER_ROW: u64 = 6
+priv const LINE_H: f32 = 18.0
+
+priv const NAME: Type = Type { pt: 14.0, weight: .Semibold }
+
+pub fn pegs() -> Theme {
+    Theme {
+        id: "pegs"
+        name: "Pegs"
+        name_font: NAME
+        name_width: 106.0
+        dark: Palette { text: 0xF5F7F6, quiet: 0xB7C1BE, soft: 0x3F4544, mark: 0xF6F5F1, on_mark: 0x1A1E1D, tick: 0xF7B92F, on_tick: 0x1A1E1D }
+        light: Palette { text: 0x1A1E1D, quiet: 0x4A5553, soft: 0xDADEDD, mark: 0x1A1E1D, on_mark: 0xFFFFFF, tick: 0xF7B92F, on_tick: 0x1A1E1D }
+        plan: pegs_plan
+        pictures: pegs_pictures
+        paint: pegs_paint
+    }
+}
+
+/// Six to a row, and the rows as even as they can be.
+fn pegs_plan(count: u64, lines: u64) -> Plan {
+    let rows = std.num.max(1u64, (count + PER_ROW - 1u64) / PER_ROW)
+    let columns = std.num.max(1u64, (count + rows - 1u64) / rows)
+    let row_h = ROW_H + LINE_H * (lines - 1u64).to_f32()
+    let card = ui.Rect.new(MARGIN_X, MARGIN_TOP, std.num.max(560.0, 36.0 + 124.667 * columns.to_f32()), 309.0 - ROW_H + row_h * rows.to_f32())
+    let slot = (card.w - 36.0) / columns.to_f32()
+    let places: Vec<ui.Rect> = []
+    for i in 0u64..count {
+        let x = card.x + 18.0 + slot * ((i % columns).to_f32() + 0.5)
+        places.push(ui.Rect.new(x - 62.0, card.y + 70.0 + row_h * (i / columns).to_f32(), 124.0, row_h - 8.0))
+    }
+    Plan {
+        size: ui.Size { w: card.w + 2.0 * MARGIN_X, h: card.h + MARGIN_TOP + MARGIN_BOTTOM }
+        card
+        header: ui.Rect.new(card.x + 26.0, card.y + 20.0, card.w - 52.0, 36.0)
+        footer: ui.Rect.new(card.x + 26.0, card.y + card.h - 56.0, card.w - 52.0, 46.0)
+        places: move places
+        columns
+    }
+}
+
+/// 0: the wall and its rails. 1: a bare peg. Then each hat, plain and chosen.
+fn pegs_pictures(plan: Plan, light: bool) -> Vec<svg.Surface> {
+    let out: Vec<svg.Surface> = [pegs_wall(plan, light), bare_peg()]
+    for i in 0u64..6u64 {
+        out.push(hat(i, false, light))
+        out.push(hat(i, true, light))
+    }
+    out
+}
+
+fn pegs_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<Paint> {
+    let out: Vec<Paint> = [.Picture { at: ui.Rect.new(0.0, 0.0, plan.size.w, plan.size.h), picture: 0u64 }]
+    for i in 0u64..tiles.len() {
+        let t = tiles[i]
+        let at = plan.places[i]
+        let mid = at.x + at.w / 2.0
+        // The second row starts one hat further on, so equal hats never hang above each other.
+        let shape = (i + i / plan.columns) % 6u64
+        let picture = if t.availability is .Empty { 1u64 } else { 2u64 + shape * 2u64 + (if t.highlighted { 1u64 } else { 0u64 }) }
+        out.push(.Picture { at: ui.Rect.new(mid - HAT_W / 2.0, at.y - 4.0, HAT_W, HAT_H), picture })
+        if t.number is .Some(n) {
+            let ink = if paused || t.availability is .Empty { 0xA98F68u32 } else { 0x1A1E1Du32 }
+            out.push(.Words { at: ui.Rect.new(mid - 15.0, at.y + 45.7, 30.0, 30.0), text: "${n}", font: Type { pt: 18.4, weight: .Bold }, ink, align: .Center })
+        }
+        if t.availability is .Empty {
+            continue
+        }
+        let y = at.y + 118.0
+        for k in 0u64..t.lines.len() {
+            let line = ui.Rect.new(at.x, y + LINE_H * k.to_f32(), at.w, 26.0)
+            if t.highlighted {
+                out.push(.Plate { at: line, text: t.lines[k].clone(), font: NAME, ink: p.on_mark, fill: p.mark, radius: 9.0 })
+            } else {
+                out.push(.Words { at: line, text: t.lines[k].clone(), font: NAME, ink: p.text, align: .Center })
+            }
+        }
+        let below = ui.Rect.new(at.x, y + 11.0 + LINE_H * t.lines.len().to_f32(), at.w, 16.0)
+        out.push(.Badge { at: below, letter: t.badge.clone(), text: t.browser.clone(), pt: 12.0, ink: p.quiet })
+    }
+    out
+}
+
+fn pegs_wall(plan: Plan, light: bool) -> svg.Surface {
+    let w = plan.size.w
+    let h = plan.size.h
+    let cw = plan.card.w
+    let ch = plan.card.h
+    let (sr, sg, sb) = if light { (16u8, 40u8, 35u8) } else { (0u8, 0u8, 0u8) }
+    let card = placed(w, h, "<rect width='${cw}' height='${ch}' rx='24'/>")
+    let out = shadow(placed(w, h, "<rect x='11' y='11' width='${cw - 22.0}' height='${ch - 22.0}' rx='18'/>"), 32.0, 34.0, sr, sg, sb, if light { 0.42 } else { 0.6 })
+    over(mut out, shadow(card, 9.0, 12.0, sr, sg, sb, if light { 0.16 } else { 0.28 }), 1.0)
+    let (fill, edge, rim) = if light { ("#F4F7F6", "rgba(255,255,255,.9)", "rgba(20,40,36,.20)") } else { ("#1D2423", "rgba(255,255,255,.17)", "rgba(0,0,0,.55)") }
+    let hair = if light { "rgba(20,40,36,.13)" } else { "rgba(255,255,255,.11)" }
+    over(mut out, placed(w, h, "<rect x='-.5' y='-.5' width='${cw + 1.0}' height='${ch + 1.0}' rx='24.5' fill='${rim}'/>"), 1.0)
+    over(mut out, placed(w, h, "<rect width='${cw}' height='${ch}' rx='24' fill='${fill}'/><rect x='.5' y='.5' width='${cw - 1.0}' height='${ch - 1.0}' rx='23.5' fill='none' stroke='${edge}'/><rect x='26' y='${ch - 64.0}' width='${cw - 52.0}' height='1' fill='${hair}'/>"), 1.0)
+    let wide = cw + 32.0
+    let bars = ""
+    let wood = ""
+    let y = 0.0 - 1.0
+    for at in plan.places {
+        let top = at.y - plan.card.y + 37.0
+        if top == y {
+            continue
+        }
+        y = top
+        bars.push("<rect x='-16' y='${y}' width='${wide}' height='48' rx='11'/>")
+        wood.push("<rect x='-16' y='${y + 3.0}' width='${wide}' height='48' rx='11' fill='#B98A54'/><rect x='-16' y='${y}' width='${wide}' height='48' rx='11' fill='#F3DFC5'/><rect x='-16' y='${y + 1.0}' width='${wide}' height='47' rx='10.5' fill='#E6BE8A'/><defs><linearGradient id='r${y}' x1='0' y1='${y}' x2='0' y2='${y + 48.0}' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='#fff' stop-opacity='.34'/><stop offset='.14' stop-color='#fff' stop-opacity='0'/><stop offset='.14' stop-color='#784614' stop-opacity='0'/><stop offset='.7' stop-color='#784614' stop-opacity='0'/><stop offset='1' stop-color='#784614' stop-opacity='.16'/></linearGradient></defs><rect x='-16' y='${y}' width='${wide}' height='48' rx='11' fill='url(#r${y})'/>")
+    }
+    let rail = placed(w, h, bars)
+    let shade = if light { 0.30 } else { 0.52 }
+    let (rr, rg, rb) = if light { (20u8, 40u8, 36u8) } else { (0u8, 0u8, 0u8) }
+    over(mut out, shadow(rail, 14.0, 9.0, rr, rg, rb, shade), 1.0)
+    over(mut out, shadow(rail, 6.0, 2.5, rr, rg, rb, shade), 1.0)
+    over(mut out, placed(w, h, wood), 1.0)
+    out
+}
+
+priv fn hat_colours(i: u64) -> (str, str, str, str) {
+    match i {
+        0u64 => ("#21805A", "#0F4A32", "#43AC80", "#13583D")
+        1u64 => ("#F4B02A", "#A66A06", "#FFD271", "#B9770B")
+        2u64 => ("#3A6DE0", "#1A3A8C", "#6E97F5", "#2149A6")
+        3u64 => ("#45B3B0", "#1B6664", "#7BD6D3", "#247A78")
+        4u64 => ("#84908F", "#46504F", "#B0BABA", "#5C6766")
+        _ => ("#F1EFE8", "#A7A294", "#FFFFFF", "#C9C4B6")
+    }
+}
+
+const HAT_W: f32 = 136.0
+const HAT_H: f32 = 124.0
+
+priv fn hat_layer(turn: str, body: str) -> svg.Surface {
+    layer("<g transform='${turn}'>${body}</g>", -12.0, -24.47, 144.0, 131.29, HAT_W, HAT_H)
+}
+
+priv fn ring_shape(p: str, width: str, colour: str) -> str {
+    "<path d='${p}' stroke-width='${width}' stroke='${colour}' fill='${colour}' stroke-linejoin='round'/><path d='${p}' transform='translate(0 4)' stroke-width='${width}' stroke='${colour}' fill='${colour}' stroke-linejoin='round'/>"
+}
+
+/// A window-sized layer whose origin is the panel's corner.
+fn placed(w: f32, h: f32, body: str) -> svg.Surface {
+    layer("<g transform='translate(${MARGIN_X} ${MARGIN_TOP})'>${body}</g>", 0.0, 0.0, w, h, w, h)
+}
+
+/// A peg with nothing on it: the place of a profile that is gone.
+fn bare_peg() -> svg.Surface {
+    layer("<defs><linearGradient id='p' x1='0' y1='28.5' x2='0' y2='59.5' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='#FCEBCF'/><stop offset='1' stop-color='#EFCB9A'/></linearGradient></defs><circle cx='60' cy='47.5' r='15.5' fill='#000' opacity='.28'/><circle cx='60' cy='45.6' r='15.5' fill='#A87B47'/><circle cx='60' cy='44' r='15.5' fill='url(#p)'/><circle cx='60' cy='44' r='14.9' fill='none' stroke='#fff' stroke-opacity='.5'/>", -12.0, -24.47, 144.0, 131.29, HAT_W, HAT_H)
+}
+
+/// One hat on its peg, without the number. The view box is the design's, 10 units taller for the shadow.
+fn hat(i: u64, on: bool, light: bool) -> svg.Surface {
+    let p = hat_p(i)
+    let d = hat_d(i)
+    let (face, low, high, groove) = hat_colours(i)
+    let turn = if on { "rotate(-8 60 44)" } else { "translate(0 0)" }
+
+    let whole = hat_layer(turn, "<path d='${p}'/><path d='${p}' transform='translate(0 4)'/>")
+    let shade = if light { 0.30 } else { 0.52 }
+    let (sr, sg, sb) = if light { (20u8, 40u8, 36u8) } else { (0u8, 0u8, 0u8) }
+    let out = shadow(whole, 9.0, 8.0, sr, sg, sb, shade)
+    over(mut out, shadow(whole, 2.0, 1.5, sr, sg, sb, shade), 1.0)
+
+    let outline = if i == 5u64 { "<path d='${p}' fill='none' stroke='#8E8979' stroke-width='1.6'/>" } else { "" }
+    over(mut out, hat_layer(turn, "<path d='${p}' transform='translate(0 4)' fill='${low}'/><path d='${p}' fill='${high}'/>${outline}"), 1.0)
+
+    // The face sits slightly low inside the hat, which leaves a lit top edge.
+    let dash = if i == 3u64 {
+        let s = ""
+        for n in 0..9 {
+            let t = n.to_f32() / 8.0
+            let x = 19.0 + t * 80.0
+            let c = (t - 0.5) * 2.0
+            let y = 70.6 + 2.9 * c * c
+            let slope = 0.13 * c
+            s.push("<path d='M${x} ${y}l4.6 ${slope * 4.6}' stroke='${groove}' stroke-width='2.2' stroke-linecap='round'/>")
+        }
+        s
+    } else { "" }
+    let inside = hat_layer(turn, "<defs><linearGradient id='g' x1='0' y1='-16' x2='0' y2='88' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='#fff' stop-opacity='.16'/><stop offset='.5' stop-color='#fff' stop-opacity='0'/><stop offset='.5' stop-color='#000' stop-opacity='0'/><stop offset='1' stop-color='#000' stop-opacity='.10'/></linearGradient></defs><path d='${p}' transform='translate(0 1.7)' fill='${face}'/><path d='${d}' fill='${groove}'/><path d='${d}' transform='translate(0 1.4)' fill='${high}' opacity='.22'/>${dash}<rect x='-10' y='-16' width='140' height='104' fill='url(#g)'/>")
+    mask(mut inside, hat_layer(turn, "<path d='${p}'/>"), false)
+    over(mut out, inside, 1.0)
+    over(mut out, hat_layer(turn, "<circle cx='60' cy='44.9' r='18.2' fill='${high}' opacity='.55'/><circle cx='60' cy='44' r='18' fill='${low}'/>"), 1.0)
+
+    if on {
+        let ink = if light { "#1A1E1D" } else { "#F6F5F1" }
+        let ring = hat_layer(turn, ring_shape(p, "14", ink))
+        mask(mut ring, hat_layer(turn, ring_shape(p, "7", "#000")), true)
+        over(mut out, ring, 1.0)
+    }
+
+    over(mut out, bare_peg(), 1.0)
+    out
+}
+
+priv fn hat_p(i: u64) -> str {
+    match i {
+        0u64 => r#"M25 62C25 29 37 9 60 9S95 29 95 62C101 60.5 105 58 108.5 55.5C112.5 53 117 56 116 61C113.5 74 90 82 60 82S6.5 74 4 61C3 56 7.5 53 11.5 55.5C15 58 19 60.5 25 62Z"#
+        1u64 => r#"M29 1C29-3 32-5 36-5H84C88-5 91-3 91 1C90 22 90 44 92.5 64H105C110 64 113 67 113 72S110 81 105 81H15C10 81 7 77 7 72S10 64 15 64H27.5C30 44 30 22 29 1Z"#
+        2u64 => r#"M50.5 9.5A12.5 12.5 0 1 1 69.5 9.5C88 13 98 32 98.5 58C103 59 106 62.5 106 67V74C106 79.5 102 83 97 83H23C18 83 14 79.5 14 74V67C14 62.5 17 59 21.5 58C22 32 32 13 50.5 9.5Z"#
+        3u64 => r#"M35 15C37 8 44 6 60 6S83 8 85 15L91 49C101 54 111 64 117 74C120 80 116 84.5 109 83.5C93 80.5 76 79.500 60 79.500S27 80.500 11 83.500C4 84.500 0 80 3 74C9 64 19 54 29 49Z"#
+        4u64 => r#"M53.5 9.5C53.5 6 56 4 60 4S66.5 6 66.5 9.5C84 12.5 95 29 97 55C109 57 116 62.5 120.5 70C123 75 120.5 79.5 115.5 79C102 76 88 75 72 77C55 79 41 79 29 77C24 76 21.5 73 21.5 68C21.5 34 33 13 53.5 9.5Z"#
+        _ => r#"M30 57L36 15C38 1 51 -2 60 7C69 -2 82 1 84 15L90 57C98.6 56 106.4 50 111.8 42C115 38 118.9 41 118.1 47C114.2 70 93.9 83 60 83S5.8 70 1.9 47C1.1 41 5 38 8.2 42C13.6 50 21.4 56 30 57Z"#
+    }
+}
+
+priv fn hat_d(i: u64) -> str {
+    match i {
+        0u64 => r#"M25.5 61.5C46 67.5 74 67.5 94.5 61.5L95 68C74 74.5 46 74.5 25 68Z"#
+        1u64 => r#"M28.7 50H91.3L92.5 64.5H27.5Z"#
+        2u64 => r#"M23 63.5H97A3.5 3.5 0 0 1 97 66.5H23A3.5 3.5 0 0 1 23 63.5ZM34 70h3v9h-3zM50 70h3v9h-3zM67 70h3v9h-3zM83 70h3v9h-3z"#
+        3u64 => r#"M28.500 50C46 56 74 56 91.500 50L95 53.500C75 60.500 45 60.500 25 53.500Z"#
+        4u64 => r#"M22 63C46 67.5 72 61.5 97 55L99 59.5C74 66.5 46 72 21.5 68Z"#
+        _ => r#"M29.5 60C48 67 72 67 90.5 60L91.5 67C72 74 48 74 28.5 67Z"#
+    }
+}

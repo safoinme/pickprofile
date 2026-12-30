@@ -1,0 +1,121 @@
+namespace hatpeg
+
+extern service MacSys {
+    fn install() = "hatpeg_install"
+    fn install_menu_bar() = "hatpeg_install_menu_bar"
+    fn take_action() -> i32 = "hatpeg_take_action"
+    fn take_link(mut buf: [u8]) -> i64 = "hatpeg_take_link"
+    fn own_id(mut buf: [u8]) -> i64 = "hatpeg_own_id"
+    fn app_installed(id: [u8]) -> i32 = "hatpeg_app_installed"
+    fn app_name(id: [u8], mut buf: [u8]) -> i64 = "hatpeg_app_name"
+    fn list_browsers(mut buf: [u8]) -> i64 = "hatpeg_list_browsers"
+    fn number_keys(mut buf: [u8]) -> i64 = "hatpeg_number_keys"
+    fn typing(mut since_key: u64, mut since_click: u64, mut down: i32) = "hatpeg_typing"
+    fn is_dark() -> i32 = "hatpeg_is_dark"
+    fn picker_place(mut x: f32, mut y: f32) = "hatpeg_picker_place"
+    fn no_shadow(title: [u8]) = "hatpeg_no_shadow"
+}
+
+/// Codes match `mac_host.m`.
+@derive(Copy, Eq, Show)
+pub enum MacAction {
+    LookChanged
+    Woke
+    Quit
+}
+
+@derive(Copy, Eq, Show)
+pub struct Typing {
+    pub since_key_ms: u64
+    pub since_click_ms: u64
+    pub key_down: bool
+}
+
+pub fn take_action() -> Option<MacAction> needs { MacSys } {
+    match MacSys.take_action() {
+        1i32 => .Some(.LookChanged)
+        2i32 => .Some(.Woke)
+        3i32 => .Some(.Quit)
+        _ => .None
+    }
+}
+
+/// Reads text from the bridge, which answers `-N` when it needs an `N`-byte buffer.
+priv fn native_text(fill: (mut [u8]) -> i64) -> str {
+    let cap: u64 = 8192
+    for _attempt in 0..3 {
+        let raw = Vec.filled<u8>(cap, 0u8)
+        let n = fill(mut raw.items.slice_mut(0u64, cap))
+        if n < 0i64 {
+            cap = (0i64 - n).to_u64()
+            continue
+        }
+        return std.text.from_utf8_slice(raw.view_of()[0u64..n.to_u64()]) catch { std.Malformed { .. } => "" }
+    }
+    ""
+}
+
+/// Every link macOS has delivered, in order. Anything that is not a web address is dropped.
+pub fn take_links() -> Vec<Arrival> needs { MacSys } {
+    let out: Vec<Arrival> = []
+    loop {
+        let line = native_text({ mut buf => MacSys.take_link(mut buf) })
+        if line.is_empty() {
+            break
+        }
+        let cells = line.split("\t")
+        if cells.len() < 3u64 {
+            continue
+        }
+        if WebLink.parse(cells[2]) is .Some(link) {
+            out.push(Arrival { link: link.clone(), app: cells[1].clone(), ask: cells[0] == "1" })
+        }
+    }
+    out
+}
+
+/// The name of an installed app, or empty.
+pub fn app_name(id: str) -> str needs { MacSys } {
+    let bytes = std.bytes.of_str(id)
+    native_text({ mut buf => MacSys.app_name(bytes.view_of(), mut buf) })
+}
+
+/// The character each of the nine number keys types, by place, on the current keyboard.
+pub fn number_keys() -> Vec<str> needs { MacSys } {
+    native_text({ mut buf => MacSys.number_keys(mut buf) }).split("\n")
+}
+
+pub fn typing() -> Typing needs { MacSys } {
+    let key: u64 = 0
+    let click: u64 = 0
+    let down: i32 = 0
+    MacSys.typing(mut key, mut click, mut down)
+    Typing { since_key_ms: key, since_click_ms: click, key_down: down != 0i32 }
+}
+
+pub fn picker_place() -> ui.app.Point needs { MacSys } {
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    MacSys.picker_place(mut x, mut y)
+    ui.app.Point { x, y }
+}
+
+pub layer BrowserHost.Macos: BrowserHost needs { std.sys.Process, MacSys } {
+    fn installed(chromium: [Browser]) -> Vec<Browser> {
+        let found: Vec<Browser> = []
+        for b in chromium {
+            let id = std.bytes.of_str(b.id)
+            if MacSys.app_installed(id.view_of()) == 1i32 {
+                found.push(b.clone())
+            }
+        }
+        let own = native_text({ mut buf => MacSys.own_id(mut buf) })
+        let listed = native_text({ mut buf => MacSys.list_browsers(mut buf) })
+        with_other_browsers(move found, chromium, own, listed)
+    }
+
+    fn launch(profile: BrowserProfile, link: WebLink) fails { LaunchError } {
+        let cmd = open_command(profile, link)
+        let _ = std.sys.Process.run(cmd) catch { _ => fail LaunchError { message: "/usr/bin/open refused" } }
+    }
+}

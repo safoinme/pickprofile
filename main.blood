@@ -1,0 +1,88 @@
+namespace hatpeg
+
+priv fn picker_spec(a: App, plan: Plan) -> ui.app.WindowSpec {
+    let x = a.picker.place.x - plan.size.w / 2.0
+    let y = a.picker.place.y + plan.card.y - plan.size.h
+    ui.app.WindowSpec {
+        kind: ui.app.WindowKind.FloatingPanel {
+            size: plan.size
+            origin: .Some(ui.app.Point { x, y })
+            focus: .NonActivating
+            close: .Hide
+            visible: a.picker.visible
+        }
+        theme: if a.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+        capacity: 1024u64
+    }
+}
+
+/// Runs Hatpeg until it is asked to quit. `dir` holds its files; the browsers' folders are beside it.
+pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys, ui.WindowHost } {
+    MacSys.install()
+    // A second copy would overwrite the first one's files.
+    std.sys.Fs.make_dir_all(dir) catch { _ => {} }
+    let held = try std.sys.Fs.try_lock_path(std.path.join(dir, "running.lock"))
+    let lock: Option<std.sys.Fs.Lock> = match move held { .Ok(l) => move l, .Err(_) => .None }
+    let .Some(mine) = move lock else { return 1u8 }
+    defer std.sys.Fs.Lock.release(move mine)
+
+    let a = App { desk: Desk.start(dir, now_seconds()) }
+    let r = ui.app.Runner.open<u64, Msg>()
+    defer r.close()
+    let measure = ui.View.empty<Msg>(1000.0, 800.0)
+    let plan = a.plan(mut measure)
+    r.sh.window_with(0u64, PICKER_TITLE, picker_spec(a, plan))
+    r.reconcile_windows()
+    if !r.is_open(0u64) {
+        return 2u8
+    }
+    MacSys.install_menu_bar()
+    a.dark = MacSys.is_dark() == 1i32
+    let title = std.bytes.of_str(PICKER_TITLE)
+    MacSys.no_shadow(title.view_of())
+
+    let drawn: Option<(Plan, bool)> = .None
+    let _ = r.send(mut a, 0u64, .Tick, { mut a, move m, mut c => a.update(move m, mut c) })
+    loop {
+        loop {
+            let .Some(action) = take_action() else { break }
+            let _ = r.send(mut a, 0u64, .Mac { action }, { mut a, move m, mut c => a.update(move m, mut c) })
+        }
+        let _ = r.send(mut a, 0u64, .Links, { mut a, move m, mut c => a.update(move m, mut c) })
+        plan = a.plan(mut measure)
+        if drawn != .Some((plan.clone(), a.dark)) {
+            let pictures = (a.theme.theme().pictures)(plan, a.dark == false)
+            let ids: Vec<ui.ImageId> = []
+            let _ = r.with_window(0u64) { mut w =>
+                // Glass this thin removes the window's own backing, so the picture alone is its outline.
+                let _ = w.set_glass(ui.GlassKnobs { glass_opacity: 0.003, frost_opacity: 0.0, tint_alpha: 0.0, corner_radius: 0.0, tint_rgb: 0u32, style: .Clear, appearance: if a.dark { ui.GlassAppearance.Dark } else { ui.GlassAppearance.Light } })
+                for p in pictures {
+                    ids.push(w.upload_image(p.pixels.view_of(), p.width, p.height))
+                }
+            }
+            a.pictures = move ids
+            drawn = .Some((plan.clone(), a.dark))
+            r.invalidate(0u64)
+        }
+        let more = r.next(
+            mut a,
+            { a, mut sh => sh.window_with(0u64, PICKER_TITLE, picker_spec(a, plan)) },
+            { _id, a, mut v => draw_picker(a, mut v) },
+            { mut a, move m, mut c => a.update(move m, mut c) },
+        )
+        if !more {
+            break
+        }
+    }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, MacSys } {
+        let home = std.sys.Env.var("HOME") ?? ""
+        if home.is_empty() {
+            return 1u8
+        }
+        provide { BrowserHost.Macos } { run(data_dir(home)) }
+    }
+}

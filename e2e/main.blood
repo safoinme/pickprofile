@@ -1,0 +1,38 @@
+namespace hatpeg_e2e
+
+// Hatpeg as it ships, except that starting a browser only writes a line to a file, and the browsers
+// are made-up folders. `drive.m` presses keys, clicks and takes pictures inside this copy only.
+
+extern service Drive {
+    fn start() = "drive_start"
+}
+
+layer hatpeg.BrowserHost.Recorder(base: str): hatpeg.BrowserHost needs { std.sys.Fs } {
+    fn installed(chromium: [hatpeg.Browser]) -> Vec<hatpeg.Browser> {
+        let found: Vec<hatpeg.Browser> = []
+        for b in chromium {
+            if (try std.sys.Fs.exists(b.root)) == .Ok(true) {
+                found.push(b.clone())
+            }
+        }
+        found.push(hatpeg.Browser.app("com.apple.Safari", "Safari"))
+        found
+    }
+
+    fn launch(profile: hatpeg.BrowserProfile, link: hatpeg.WebLink) fails { hatpeg.LaunchError } {
+        let path = std.path.join(base, "opened.txt")
+        let before: str = std.sys.Fs.read_text(path) catch { _ => "" }
+        std.sys.write_text(path, "${before}${profile.id()} ${link.url}\n") catch { _ => fail hatpeg.LaunchError { message: "not recorded" } }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, hatpeg.MacSys, Drive } {
+        let base = std.sys.Env.var("HATPEG_E2E") ?? ""
+        if base.is_empty() {
+            return 1u8
+        }
+        Drive.start()
+        provide { hatpeg.BrowserHost.Recorder(base) } { hatpeg.run(std.path.join(base, "Hatpeg")) }
+    }
+}

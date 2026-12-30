@@ -1,0 +1,235 @@
+namespace hatpeg
+
+/// Keys count again after a pause this long.
+priv const PAUSE_MS: u64 = 300
+/// Typing this recently before a link arrives was probably meant for another app.
+priv const TYPED_MS: u64 = 1000
+
+@derive(Eq, Show)
+pub enum Msg {
+    Links
+    Mac { action: MacAction }
+    /// The number key at this place, 1 to 9.
+    Digit { n: u64, always: bool }
+    Pick { id: str }
+    Enter { always: bool }
+    Step { dx: i64, dy: i64 }
+    Point { id: str }
+    Always
+    NotNow
+    /// Checks whether the person stopped typing.
+    Settle { round: u64 }
+    /// Drops links kept for a day.
+    Tick
+}
+
+/// The question on screen: where does the first waiting link go?
+pub struct Picker {
+    pub visible: bool = false
+    /// The middle and the top of the card on the screen.
+    pub place: ui.app.Point = ui.app.Point { x: 0.0, y: 0.0 }
+    pub highlighted: str = ""
+    pub hovered: str = ""
+    pub always: bool = false
+    pub paused: bool = false
+    /// Counts the links that came to the front, so an old timer cannot end a new pause.
+    pub round: u64 = 0u64
+    pub paused_ms: u64 = 0u64
+}
+
+/// One state behind every window. All keys and clicks end up in `App.update`.
+pub struct App {
+    pub desk: Desk
+    pub picker: Picker = Picker {}
+    pub theme: ThemeId = .Pegs
+    pub dark: bool = true
+    /// What the nine number keys type on this keyboard.
+    pub keys: Vec<str> = []
+    /// Names of the apps links came from.
+    pub apps: Map<str, str> = Map.new<str, str>()
+    pub pictures: Vec<ui.ImageId> = []
+}
+
+pub fn now_seconds() -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns / 1_000_000_000i64
+}
+
+/// The link being asked about.
+pub fn App.front(a: App) -> Option<WaitingLink> {
+    for w in a.desk.waiting {
+        if !w.later {
+            return .Some(w.clone())
+        }
+    }
+    .None
+}
+
+/// Every profile that is not hidden, in order. The place decides the number.
+pub fn App.places(a: App) -> Vec<Slot> {
+    a.desk.catalog.slots.filter { s => !s.hidden }
+}
+
+priv fn opens(a: App, id: str) -> bool {
+    match a.desk.catalog.find(id) { .Some(slot) => slot.opens() && !slot.hidden, .None => false }
+}
+
+/// Where Return opens: what Fn held back, else the last used profile, else the first. A rule whose own
+/// profile is missing highlights nothing, so Return cannot repair it by accident.
+priv fn first_highlight(a: App, link: WaitingLink) -> str needs { std.sys.Fs } {
+    match a.desk.decide_waiting(link) {
+        .Ask { why: .Forced { target, .. } } => if opens(a, target) { return target.clone() }
+        .Ask { why: .RuleTarget { .. } } => return ""
+        .Ask { why: .DefaultTarget { .. } } => return ""
+        _ => {}
+    }
+    if load_settings(a.desk.dir) is .Some(s) {
+        if opens(a, s.last_used) {
+            return s.last_used.clone()
+        }
+    }
+    for slot in a.places() {
+        if slot.opens() {
+            return slot.profile.id()
+        }
+    }
+    ""
+}
+
+/// Asks about the first waiting link, or closes the picker when none is left.
+priv fn App.ask(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } {
+    let .Some(link) = a.front() else {
+        a.picker.visible = false
+        return
+    }
+    if !link.app.is_empty() && !a.apps.contains(link.app) {
+        a.apps.insert(link.app.clone(), app_name(link.app))
+    }
+    if !a.picker.visible {
+        a.picker.place = picker_place()
+        a.picker.visible = true
+    }
+    a.keys = number_keys()
+    a.picker.highlighted = first_highlight(a, link)
+    a.picker.hovered = ""
+    a.picker.always = false
+    a.picker.round += 1u64
+    a.picker.paused_ms = 0u64
+    let t = typing()
+    a.picker.paused = t.key_down || (t.since_key_ms < TYPED_MS && t.since_key_ms <= t.since_click_ms)
+    if a.picker.paused {
+        cmds.after(std.time.millis(50i64), .Settle { round: a.picker.round })
+    }
+}
+
+priv fn App.settle(mut a: App, round: u64, mut cmds: ui.Cmds<Msg>) needs { MacSys } {
+    if round != a.picker.round || !a.picker.paused {
+        return
+    }
+    a.picker.paused_ms += 50u64
+    let t = typing()
+    if !t.key_down && t.since_key_ms >= PAUSE_MS && a.picker.paused_ms >= PAUSE_MS {
+        a.picker.paused = false
+        return
+    }
+    cmds.after(std.time.millis(50i64), .Settle { round })
+}
+
+priv fn App.pick(mut a: App, id: str, always: bool, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, BrowserHost, MacSys } {
+    let .Some(link) = a.front() else { return }
+    if !opens(a, id) {
+        return
+    }
+    let key: Option<RuleKey> = if always || a.picker.always { always_key(link) } else { .None }
+    let _ = a.desk.pick(link.id, id, key)
+    a.ask(mut cmds)
+}
+
+/// The rule that "Always" makes.
+pub fn always_key(w: WaitingLink) -> Option<RuleKey> {
+    let .Some(link) = WebLink.parse(w.url) else { return .None }
+    let offers = suggested_rules(link, w.source())
+    if offers.is_empty() { .None } else { .Some(offers[0].clone()) }
+}
+
+/// Moves the highlight. Empty places are skipped, and nothing wraps around.
+priv fn App.step(mut a: App, dx: i64, dy: i64) {
+    let slots = a.places()
+    let columns = (a.theme.theme().plan)(slots.len(), 1u64).columns.to_i64()
+    let at: i64 = -1
+    for i in 0u64..slots.len() {
+        if slots[i].profile.id() == a.picker.highlighted {
+            at = i.to_i64()
+        }
+    }
+    let by = dx + dy * columns
+    let next = if at < 0i64 && by > 0i64 { 0i64 } else { at + by }
+    while next >= 0i64 && next < slots.len().to_i64() {
+        if slots[next.to_u64()].opens() {
+            a.picker.highlighted = slots[next.to_u64()].profile.id()
+            return
+        }
+        next += by
+    }
+}
+
+pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    match msg {
+        .Links => {
+            let front = a.front()
+            let arrived = take_links()
+            if arrived.is_empty() {
+                return
+            }
+            a.desk.refresh_profiles(now_seconds())
+            a.desk.receive(move arrived, now_seconds())
+            // A link already on screen stays, with its highlight; new ones wait behind it.
+            if a.front() != front || !a.picker.visible {
+                a.ask(mut cmds)
+            }
+        }
+        .Mac { action } => match action {
+            .LookChanged => { a.dark = MacSys.is_dark() == 1i32 }
+            .Woke => a.desk.expire(now_seconds())
+            .Quit => cmds.quit()
+        }
+        .Digit { n, always } => {
+            let slots = a.places()
+            if !a.picker.paused && n >= 1u64 && n <= slots.len() {
+                a.pick(slots[n - 1u64].profile.id(), always, mut cmds)
+            }
+        }
+        .Pick { id } => a.pick(id, false, mut cmds)
+        .Enter { always } => {
+            if !a.picker.paused {
+                let id = a.picker.highlighted.clone()
+                a.pick(id, always, mut cmds)
+            }
+        }
+        .Step { dx, dy } => {
+            if !a.picker.paused {
+                a.step(dx, dy)
+            }
+        }
+        .Point { id } => { a.picker.hovered = id.clone() }
+        .Always => {
+            if !a.picker.paused {
+                a.picker.always = !a.picker.always
+            }
+        }
+        .NotNow => {
+            if !a.picker.paused {
+                a.desk.put_off_all()
+                a.ask(mut cmds)
+            }
+        }
+        .Settle { round } => a.settle(round, mut cmds)
+        .Tick => {
+            let front = a.front()
+            a.desk.expire(now_seconds())
+            if a.front() != front {
+                a.ask(mut cmds)
+            }
+            cmds.after(std.time.millis(60_000i64), .Tick)
+        }
+    }
+}

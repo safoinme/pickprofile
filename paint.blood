@@ -1,0 +1,97 @@
+namespace hatpeg
+
+// Pictures for the themes. Blood's SVG renderer has no clip, mask, dash or blur, so those are small
+// operations between layers here. Every picture has straight alpha.
+const SCALE: f32 = 2.0
+
+fn layer(body: str, vx: f32, vy: f32, vw: f32, vh: f32, w: f32, h: f32) -> svg.Surface {
+    let doc = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='${vx} ${vy} ${vw} ${vh}'>${body}</svg>"
+    let bytes = std.bytes.of_str(doc)
+    svg.render(bytes.view_of(), (w * SCALE).to_u64(), (h * SCALE).to_u64()) catch {
+        _ => svg.Surface { width: 1u64, height: 1u64, pixels: Vec.filled<u8>(4u64, 0u8) }
+    }
+}
+
+/// Keeps `a` where `m` is opaque, or where it is clear when `cut` is set.
+fn mask(mut a: svg.Surface, m: svg.Surface, cut: bool) {
+    let i: u64 = 3u64
+    while i < a.pixels.len() {
+        let k = m.pixels[i].to_u32()
+        let keep = if cut { 255u32 - k } else { k }
+        a.pixels[i] = ((a.pixels[i].to_u32() * keep + 127u32) / 255u32).to_u8()
+        i += 4u64
+    }
+}
+
+/// Lays `src` over `dst`.
+fn over(mut dst: svg.Surface, src: svg.Surface, alpha: f32) {
+    let k = (alpha * 256.0).to_u32()
+    let i: u64 = 0u64
+    while i < dst.pixels.len() {
+        let sa = src.pixels[i + 3u64].to_u32() * k / 256u32
+        if sa > 0u32 {
+            let da = dst.pixels[i + 3u64].to_u32()
+            let rest = da * (255u32 - sa)
+            let sum = sa * 255u32 + rest
+            for c in 0u64..3u64 {
+                let v = (src.pixels[i + c].to_u32() * sa * 255u32 + dst.pixels[i + c].to_u32() * rest + sum / 2u32) / sum
+                dst.pixels[i + c] = v.to_u8()
+            }
+            dst.pixels[i + 3u64] = ((sum + 127u32) / 255u32).to_u8()
+        }
+        i += 4u64
+    }
+}
+
+priv fn blur_pass(mut a: Vec<u8>, mut line: Vec<u32>, count: u64, len: u64, step: u64, stride: u64, r: u64) {
+    let full = (2u64 * r + 1u64).to_u32()
+    for n in 0u64..count {
+        let base = n * stride
+        for x in 0u64..len {
+            line[x] = a[base + x * step].to_u32()
+        }
+        let sum: u32 = 0u32
+        for x in 0u64..std.num.min<u64>(r, len) {
+            sum += line[x]
+        }
+        for x in 0u64..len {
+            if x + r < len {
+                sum += line[x + r]
+            }
+            if x > r {
+                sum -= line[x - r - 1u64]
+            }
+            a[base + x * step] = ((sum + full / 2u32) / full).to_u8()
+        }
+    }
+}
+
+/// The silhouette of `src` moved down `dy` points, blurred by `sigma` points and filled with `rgb`.
+fn shadow(src: svg.Surface, dy: f32, sigma: f32, r: u8, g: u8, b: u8, alpha: f32) -> svg.Surface {
+    let w = src.width
+    let h = src.height
+    let off = (dy * SCALE).to_u64()
+    let a = Vec.filled<u8>(w * h, 0u8)
+    for y in off..h {
+        for x in 0u64..w {
+            a[y * w + x] = src.pixels[((y - off) * w + x) * 4u64 + 3u64]
+        }
+    }
+    let radius = (sigma * SCALE * 0.94 + 0.5).to_u64()
+    if radius > 0u64 {
+        let line = Vec.filled<u32>(std.num.max<u64>(w, h), 0u32)
+        for _pass in 0..3 {
+            blur_pass(mut a, mut line, h, w, 1u64, w, radius)
+            blur_pass(mut a, mut line, w, h, w, 1u64, radius)
+        }
+    }
+    let k = (alpha * 256.0).to_u32()
+    let out = Vec.filled<u8>(w * h * 4u64, 0u8)
+    for i in 0u64..(w * h) {
+        out[i * 4u64] = r
+        out[i * 4u64 + 1u64] = g
+        out[i * 4u64 + 2u64] = b
+        out[i * 4u64 + 3u64] = (a[i].to_u32() * k / 256u32).to_u8()
+    }
+    svg.Surface { width: w, height: h, pixels: move out }
+}

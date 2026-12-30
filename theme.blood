@@ -1,0 +1,99 @@
+namespace hatpeg
+
+// What a theme is: colours, where things go, and what to draw. It returns plain data, so it cannot
+// change words, order, numbers or keys, or react to a click.
+
+@derive(Copy, Eq, Show)
+pub enum Weight { Regular, Semibold, Bold }
+
+@derive(Copy, Eq, Show)
+pub struct Type {
+    pub pt: f32
+    pub weight: Weight = .Regular
+}
+
+/// Colours as 0xRRGGBB, all solid: Blood blends in linear light, so a see-through colour comes out
+/// different from the design.
+@derive(Copy, Eq, Show)
+pub struct Palette {
+    pub text: u32
+    pub quiet: u32
+    /// Behind key caps.
+    pub soft: u32
+    /// Behind the chosen name, and its text.
+    pub mark: u32
+    pub on_mark: u32
+    /// The ticked box, and its tick.
+    pub tick: u32
+    pub on_tick: u32
+}
+
+/// Where everything goes in the window. The space around `card` is for the shadow.
+@derive(Eq)
+pub struct Plan {
+    pub size: ui.Size
+    pub card: ui.Rect
+    pub header: ui.Rect
+    pub footer: ui.Rect
+    pub places: Vec<ui.Rect>
+    pub columns: u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum Availability {
+    Open
+    /// macOS hides its folder. It still opens.
+    Blocked
+    /// Deleted. Its number stays free.
+    Empty
+}
+
+@derive(Eq, Show)
+pub struct TileView {
+    pub number: Option<u64>
+    /// The name, already cut to at most two lines of `Theme.name_width`.
+    pub lines: Vec<str>
+    pub browser: str
+    /// The browser's letter, or empty for a browser without profiles.
+    pub badge: str
+    pub availability: Availability
+    pub highlighted: bool
+    pub hovered: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum Align { Start, Center }
+
+@derive(Eq)
+pub enum Paint {
+    /// One of the theme's own pictures, by its place in `Theme.pictures`.
+    Picture { at: ui.Rect, picture: u64 }
+    Words { at: ui.Rect, text: str, font: Type, ink: u32, align: Align }
+    /// Words on a filled shape that fits them, centred in `at`.
+    Plate { at: ui.Rect, text: str, font: Type, ink: u32, fill: u32, radius: f32 }
+    /// A small framed letter and words, centred together in `at`.
+    Badge { at: ui.Rect, letter: str, text: str, pt: f32, ink: u32 }
+}
+
+/// The themes. The state keeps this, not the `Theme`, because Blood's window loop cannot store functions.
+@derive(Copy, Eq, Show)
+pub enum ThemeId { Pegs }
+
+pub fn ThemeId.theme(id: ThemeId) -> Theme {
+    match id { .Pegs => pegs() }
+}
+
+pub struct Theme {
+    /// Kept in the settings.
+    pub id: str
+    pub name: str
+    pub name_font: Type
+    pub name_width: f32
+    pub dark: Palette
+    pub light: Palette
+    /// From the number of places and the lines of the longest name.
+    pub plan: fn(u64, u64) -> Plan
+    /// Slow, so the window keeps the result until the plan or the look changes.
+    pub pictures: fn(Plan, bool) -> Vec<svg.Surface>
+    pub paint: fn(Plan, [TileView], bool, Palette) -> Vec<Paint>
+}

@@ -1,0 +1,290 @@
+namespace hatpeg
+
+pub const PICKER_TITLE: str = "Hatpeg picker"
+
+priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+priv fn font(t: Type) -> ui.Font {
+    let face = match t.weight { .Regular => ui.FACE_REGULAR, .Semibold => ui.FACE_SEMIBOLD, .Bold => ui.FACE_BOLD }
+    ui.Font { size_pt: t.pt, face, explicit_face: true }
+}
+
+/// Cuts from the end, or from the front when the end is what matters, until the text fits.
+fn fit(mut v: ui.View<Msg>, text: str, f: ui.Font, width: f32, keep_end: bool) -> str {
+    if v.measure_text(text, f) <= width {
+        return text.clone()
+    }
+    let chars: Vec<str> = []
+    let next: u64 = 0
+    while next < text.len() {
+        let end = std.text.next_grapheme(text, next)
+        chars.push(text[next..end].clone())
+        next = end
+    }
+    let n = chars.len()
+    while n > 1u64 {
+        n -= 1u64
+        let cut = ""
+        let from = if keep_end { chars.len() - n } else { 0u64 }
+        for i in from..(from + n) {
+            cut.push(chars[i])
+        }
+        let shown = if keep_end { "…${cut}" } else { "${cut.trim()}…" }
+        if v.measure_text(shown, f) <= width {
+            return shown
+        }
+    }
+    "…"
+}
+
+/// A name on one line, or on two when it is too long, with the rest cut off.
+fn name_lines(mut v: ui.View<Msg>, name: str, f: ui.Font, width: f32) -> Vec<str> {
+    if v.measure_text(name, f) <= width {
+        return [name.clone()]
+    }
+    let first = ""
+    let rest = ""
+    for word in name.split(" ") {
+        let longer = if first.is_empty() { word.clone() } else { "${first} ${word}" }
+        if rest.is_empty() && v.measure_text(longer, f) <= width {
+            first = move longer
+        } else {
+            rest = if rest.is_empty() { word.clone() } else { "${rest} ${word}" }
+        }
+    }
+    if first.is_empty() {
+        return [fit(mut v, name, f, width, false)]
+    }
+    [move first, fit(mut v, rest, f, width, false)]
+}
+
+/// Puts one box at an exact place in the window.
+priv fn place(mut v: ui.View<Msg>, key: str, r: ui.Rect, justify: ui.Justify, body: |mut ui.View<Msg>| -> ()) {
+    v.col("${key}-at", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.row(key, ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, align: .Center, justify }) { mut v => body(mut v) }
+    }
+}
+
+priv fn ink(mut v: ui.View<Msg>, t: Type, colour: u32) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(rgb(colour)), font: font(t) })
+}
+
+/// Text that VoiceOver skips, because a control or a sentence elsewhere says it.
+priv fn quiet_text(mut v: ui.View<Msg>, key: str, text: str, style: ui.StyleId) {
+    v.row(key, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+        v.decorative()
+        v.text("t", text, style)
+    }
+}
+
+/// Draws what the theme asked for. None of it can be clicked or is read aloud.
+priv fn draw_paint(mut v: ui.View<Msg>, a: App, paint: [Paint]) {
+    for i in 0u64..paint.len() {
+        let key = "p${i}"
+        match paint[i] {
+            .Picture { at: r, picture } => {
+                if picture < a.pictures.len() {
+                    let image = a.pictures[picture]
+                    place(mut v, key, r, .Start) { mut v => v.image("i", ui.Size { w: r.w, h: r.h }, image) }
+                }
+            }
+            .Words { at: r, text, font: f, ink: colour, align } => {
+                let st = ink(mut v, f, colour)
+                place(mut v, key, r, if align is .Center { ui.Justify.Center } else { ui.Justify.Start }) { mut v => quiet_text(mut v, "t", text, st) }
+            }
+            .Plate { at: r, text, font: f, ink: colour, fill, radius } => {
+                let st = ink(mut v, f, colour)
+                let back = v.style(ui.Style { bg: .Some(rgb(fill)), corners: .Squircle, radius, pad: ui.Insets.xy(9.0, 0.0) })
+                place(mut v, key, r, .Center) { mut v =>
+                    v.row("plate", ui.Box { w: .Hug, h: .Fixed { pt: r.h }, align: .Center, style: back }) { mut v => quiet_text(mut v, "t", text, st) }
+                }
+            }
+            .Badge { at: r, letter, text, pt, ink: colour } => {
+                let st = ink(mut v, Type { pt }, colour)
+                let small = ink(mut v, Type { pt: 10.5, weight: .Semibold }, colour)
+                let frame = v.style(ui.Style { border: .Some(rgb(colour)), border_w: 1.0, corners: .Squircle, radius: 4.3 })
+                place(mut v, key, r, .Center) { mut v =>
+                    v.row("both", ui.Box { w: .Hug, h: .Fixed { pt: r.h }, gap: 5.0, align: .Center }) { mut v =>
+                        if !letter.is_empty() {
+                            v.row("frame", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center, style: frame }) { mut v => quiet_text(mut v, "l", letter, small) }
+                        }
+                        quiet_text(mut v, "t", text, st)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn cap(mut v: ui.View<Msg>, key: str, text: str, p: Palette) {
+    let st = ink(mut v, Type { pt: 12.0, weight: .Semibold }, p.text)
+    let back = v.style(ui.Style { bg: .Some(rgb(p.soft)), corners: .Squircle, radius: 6.0, pad: ui.Insets.xy(6.0, 0.0) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, style: back }) { mut v => quiet_text(mut v, "t", text, st) }
+}
+
+/// The site as people know it, without `www.`.
+pub fn shown_host(link: WebLink) -> str {
+    if link.host.starts_with("www.") && link.host[4u64..].contains(".") { link.host[4u64..].clone() } else { link.host.clone() }
+}
+
+pub fn browser_line(p: BrowserProfile) -> str {
+    match p.browser.kind {
+        .App => "Last used one"
+        .Chromium => match p.browser.name {
+            "Google Chrome" => "Chrome"
+            "Microsoft Edge" => "Edge"
+            other => other.clone()
+        }
+    }
+}
+
+priv fn App.tiles(a: App, mut v: ui.View<Msg>) -> Vec<TileView> {
+    let out: Vec<TileView> = []
+    let slots = a.places()
+    let t = a.theme.theme()
+    for i in 0u64..slots.len() {
+        let s = slots[i]
+        let id = s.profile.id()
+        let line = browser_line(s.profile)
+        let badge = if s.profile.browser.kind is .App { "" } else { line[0u64..1u64].clone() }
+        out.push(TileView {
+            number: if i < 9u64 { .Some(i + 1u64) } else { .None }
+            lines: name_lines(mut v, s.profile.name, font(t.name_font), t.name_width)
+            browser: move line
+            badge: move badge
+            availability: match s.state { .Here => .Open, .Blocked => .Blocked, _ => .Empty }
+            highlighted: id == a.picker.highlighted
+            hovered: id == a.picker.hovered
+        })
+    }
+    out
+}
+
+/// Where everything goes for the profiles there are now.
+pub fn App.plan(a: App, mut v: ui.View<Msg>) -> Plan {
+    let t = a.theme.theme()
+    let lines: u64 = 1
+    for slot in a.places() {
+        lines = std.num.max(lines, name_lines(mut v, slot.profile.name, font(t.name_font), t.name_width).len())
+    }
+    (t.plan)(a.places().len(), lines)
+}
+
+priv fn declare_keys(a: App, mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    for i in 0u64..9u64 {
+        let n = i + 1u64
+        let chars: Vec<u32> = [49u32 + i.to_u32()]
+        if i < a.keys.len() && !a.keys[i].is_empty() {
+            chars.push(std.text.scalar_at(a.keys[i], 0u64))
+        }
+        for ch in chars {
+            v.key(.Char { ch }, ui.Mods {}, .Digit { n, always: false })
+            v.key(.Char { ch }, cmd, .Digit { n, always: true })
+        }
+    }
+    v.key(.Left, ui.Mods {}, .Step { dx: -1, dy: 0 })
+    v.key(.Right, ui.Mods {}, .Step { dx: 1, dy: 0 })
+    v.key(.Up, ui.Mods {}, .Step { dx: 0, dy: -1 })
+    v.key(.Down, ui.Mods {}, .Step { dx: 0, dy: 1 })
+    v.key(.Enter, ui.Mods {}, .Enter { always: false })
+    v.key(.Enter, cmd, .Enter { always: true })
+    v.key(.Space, ui.Mods {}, .Always)
+    v.key(.Escape, ui.Mods {}, .NotNow)
+}
+
+pub fn draw_picker(a: App, mut v: ui.View<Msg>) {
+    let .Some(front) = a.front() else { return }
+    let .Some(link) = WebLink.parse(front.url) else { return }
+    let t = a.theme.theme()
+    let p = if a.dark { t.dark } else { t.light }
+    let plan = a.plan(mut v)
+    let tiles = a.tiles(mut v)
+    declare_keys(a, mut v)
+    v.stack("picker", ui.Box.fixed(plan.size.w, plan.size.h)) { mut v =>
+        draw_paint(mut v, a, (t.paint)(plan, tiles.view_of(), a.picker.paused, p).view_of())
+        draw_header(a, mut v, plan.header, front, link, p)
+        let slots = a.places()
+        for i in 0u64..slots.len() {
+            draw_target(mut v, plan.places[i], slots[i], tiles[i], i, slots.len())
+        }
+        draw_footer(a, mut v, plan.footer, front, p)
+    }
+}
+
+/// The clear button over a tile: the only part of it that can be clicked or is read aloud.
+priv fn draw_target(mut v: ui.View<Msg>, r: ui.Rect, slot: Slot, tile: TileView, i: u64, count: u64) {
+    if tile.availability is .Empty {
+        return
+    }
+    let id = slot.profile.id()
+    place(mut v, "pick-${i}", r, .Start) { mut v =>
+        v.on_click(.Pick { id: id.clone() })
+        let key = match tile.number { .Some(n) => ", key ${n}", .None => "" }
+        v.describe_label("${slot.profile.name}, ${tile.browser}, ${i + 1u64} of ${count}${key}")
+        v.describe(if tile.highlighted { ui.SELECTED } else { 0u8 }, "")
+    }
+}
+
+priv fn draw_header(a: App, mut v: ui.View<Msg>, r: ui.Rect, front: WaitingLink, link: WebLink, p: Palette) {
+    let big = Type { pt: 26.0, weight: .Bold }
+    let small = Type { pt: 15.0 }
+    let app = a.apps.get(front.app) ?? ""
+    let from = if app.is_empty() { "" } else { "from ${app}" }
+    let waiting = a.desk.waiting.filter { w => !w.later }.len()
+    let count = if waiting > 1u64 { "1 of ${waiting}" } else { "" }
+    let unsafe_site = link.scheme == "http" && link.host != "localhost" && link.host != "127.0.0.1"
+    let host = fit(mut v, shown_host(link), font(big), r.w * 0.62, true)
+    let used = v.measure_text(host, font(big)) + v.measure_text(from, font(small)) + v.measure_text(count, font(small)) + 60.0 + (if unsafe_site { 90.0 } else { 0.0 })
+    let path = if link.path == "/" { "" } else { fit(mut v, link.path, font(small), std.num.max(0.0, std.num.min(r.w - used, 220.0)), false) }
+    let title = ink(mut v, big, p.text)
+    let quiet = ink(mut v, small, p.quiet)
+    place(mut v, "header", r, .Start) { mut v =>
+        v.row("link", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            v.text("site", host, title)
+            v.text("path", path, quiet)
+            if unsafe_site {
+                cap(mut v, "unsafe", "Not secure", p)
+            }
+        }
+        v.row("about", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }) { mut v =>
+            if !from.is_empty() {
+                v.text("from", from, quiet)
+            }
+            if !count.is_empty() {
+                v.text("count", count, quiet)
+            }
+        }
+    }
+}
+
+priv fn draw_footer(a: App, mut v: ui.View<Msg>, r: ui.Rect, front: WaitingLink, p: Palette) {
+    let plain = ink(mut v, Type { pt: 14.0 }, p.text)
+    let tick = ink(mut v, Type { pt: 12.0, weight: .Bold }, p.on_tick)
+    let box = v.style(if a.picker.always { ui.Style { bg: .Some(rgb(p.tick)), corners: .Squircle, radius: 6.0 } } else { ui.Style { border: .Some(rgb(p.quiet)), border_w: 1.5, corners: .Squircle, radius: 6.0 } })
+    place(mut v, "footer", r, .Start) { mut v =>
+        if always_key(front) is .Some(key) {
+            let what = match key.site { .Some(s) => s.text(), .None => "links from this app" }
+            let text = fit(mut v, "Always open ${what} here", font(Type { pt: 14.0 }), r.w - 200.0, false)
+            v.row("always", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, gap: 10.0, align: .Center }) { mut v =>
+                v.on_click(.Always)
+                v.describe_label("Always open ${what} here")
+                v.describe_switch(a.picker.always)
+                v.row("box", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: box }) { mut v =>
+                    if a.picker.always {
+                        quiet_text(mut v, "t", "✓", tick)
+                    }
+                }
+                quiet_text(mut v, "t", text, plain)
+                cap(mut v, "cmd", "⌘", p)
+            }
+        }
+        v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+        v.row("not-now", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, gap: 9.0, align: .Center }) { mut v =>
+            v.on_click(.NotNow)
+            v.describe_label("Not now")
+            quiet_text(mut v, "t", "Not now", plain)
+            cap(mut v, "esc", "esc", p)
+        }
+    }
+}

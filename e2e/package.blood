@@ -1,0 +1,19 @@
+Package {
+    name: "hatpeg_e2e"
+    entry: "hatpeg_e2e.main"
+    ffi: Ffi {
+        symbols: ["drive_*"]
+        macos: Link {
+            c_sources: ["drive.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
+            frameworks: ["AppKit", "Foundation"]
+        }
+    }
+    deps: [
+        Dep { name: "hatpeg", source: .Path { path: ".." }, allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "svg", source: .Blood }
+    ]
+}
