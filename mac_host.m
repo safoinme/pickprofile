@@ -295,9 +295,13 @@ int32_t hatpeg_set_shortcut(const uint8_t *letter, size_t len) {
     }
 }
 
-static BOOL hp_is_me(NSURL *app) {
-    NSString *own = NSBundle.mainBundle.bundleIdentifier;
+static BOOL hp_is(NSURL *app, NSString *own) {
     return own && app && [[NSBundle bundleWithURL:app].bundleIdentifier caseInsensitiveCompare:own] == NSOrderedSame;
+}
+static BOOL hp_is_me(NSURL *app) { return hp_is(app, NSBundle.mainBundle.bundleIdentifier); }
+
+int32_t hatpeg_opens_links(const uint8_t *id, size_t len) {
+    @autoreleasepool { return hp_is(hatpeg_handler(@"http"), hp_text(id, len)) && hp_is(hatpeg_handler(@"https"), hp_text(id, len)) ? 1 : 0; }
 }
 
 int32_t hatpeg_has_role(void) {
@@ -353,6 +357,20 @@ int32_t hatpeg_confirm_quit(void) {
         NSModalResponse answer = [ask runModal];
         int32_t which = answer == NSAlertFirstButtonReturn ? 1 : answer == NSAlertThirdButtonReturn ? 2 : 0;
         return which + (which == 1 && ask.suppressionButton.state == NSControlStateValueOn ? 10 : 0);
+    }
+}
+
+// The disk is full or the file cannot be read, so quitting forgets links. 1 when the person accepts that.
+int32_t hatpeg_confirm_loss(int32_t count) {
+    @autoreleasepool {
+        NSAlert *ask = [NSAlert new];
+        ask.messageText = count == 1 ? @"1 link not opened yet cannot be saved." : [NSString stringWithFormat:@"%d links not opened yet cannot be saved.", (int)count];
+        ask.informativeText = @"Your disk may be full. If you quit now, they are lost.";
+        [ask addButtonWithTitle:@"Keep running"];
+        [ask addButtonWithTitle:@"Quit and lose them"].hasDestructiveAction = YES;
+        ask.window.level = NSPopUpMenuWindowLevel;
+        [NSApp activateIgnoringOtherApps:YES];
+        return [ask runModal] == NSAlertSecondButtonReturn ? 1 : 0;
     }
 }
 

@@ -27,10 +27,13 @@ priv fn save_file(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoE
 fn erase_files(dir: str) needs { std.sys.Fs } {
     let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
     for e in entries {
-        for start in ["rules", "settings", "profiles", "waiting"] {
-            if e.name.starts_with(start) && e.name.ends_with(".json") {
-                std.sys.Fs.remove(std.path.join(dir, e.name)) catch { _ => {} }
-            }
+        let ours = e.name == "rules-last-good.json"
+        for name in ["rules", "settings", "profiles", "waiting"] {
+            // A damaged file that was moved aside has the time in its name.
+            ours = ours || e.name == "${name}.json" || (e.name.starts_with("${name}-damaged-") && e.name.ends_with(".json"))
+        }
+        if ours {
+            std.sys.Fs.remove(std.path.join(dir, e.name)) catch { _ => {} }
         }
     }
 }

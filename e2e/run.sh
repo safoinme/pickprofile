@@ -690,12 +690,12 @@ ax
 drag Move Fernhill 90
 wait 0.4
 click Show Tidewater
+shot $SHOTS/settings-changed-dark.png
+scroll 900
+wait 0.4
 click Open the panel with
 wait 0.5
 menu ⌃⌘J
-wait 0.4
-shot $SHOTS/settings-changed-dark.png
-scroll 900
 wait 0.4
 click Privacy
 scroll 900
@@ -754,6 +754,9 @@ ax
 answer no
 click Give links back
 ax
+answer half
+click Give links back
+ax
 answer yes
 click Give links back
 wait 0.4
@@ -762,7 +765,8 @@ ax
 click Keep it installed
 info kept
 S
-says "macOS is asked to use Safari.app"; says "Your links still open in Hatpeg."; says "Done. Your links open in Safari."; says "kept: visible=0"; file_has rules.json figma.com
+says "macOS is asked to use Safari.app"; says "Your links still open in Hatpeg."; says "Only some of your links open in Safari now."; says "Done. Your links open in Safari."; says "kept: visible=0"; file_has rules.json figma.com
+echo mine > "$BASE/Hatpeg/rules-personal.json"
 again <<S
 icon
 use panel
@@ -779,7 +783,7 @@ wait 1
 info still-here
 S
 says "Finder shows Hatpeg E2E.app"
-if grep -q still-here <<< "$OUT" || ls "$BASE/Hatpeg" | grep -q json; then echo "FAIL $NAME: it did not quit, or files are left"; BAD=1; touch "$LOGS/failed"; fi
+if grep -q still-here <<< "$OUT" || [ "$(ls "$BASE/Hatpeg" | grep json)" != rules-personal.json ]; then echo "FAIL $NAME: it did not quit, or files are left"; BAD=1; touch "$LOGS/failed"; fi
 [ -n "$BAD" ] || echo "ok   $NAME"
 end
 }
@@ -789,13 +793,16 @@ begin "after a crash every link is still there and none opens by itself"; six
 OUT="$(HATPEG_E2E="$BASE" HATPEG_SCRIPT="link https://one.example.com/
 link https://two.example.com/
 crash" "$APP" 2>&1)"
+# Not even with a rule for it, because nobody clicked it now.
+rules '{"pattern":"one.example.com","target":"com.google.Chrome/Default"}'
 again <<S
 icon
 use panel
 ax
+use picker
 info picker
 S
-says "one.example.com"; says "two.example.com"; [ ! -e "$BASE/opened.txt" ] || { echo "FAIL $NAME: something opened"; BAD=1; touch "$LOGS/failed"; }
+says "one.example.com"; says "two.example.com"; says "picker: visible=0"; [ ! -e "$BASE/opened.txt" ] || { echo "FAIL $NAME: something opened"; BAD=1; touch "$LOGS/failed"; }
 [ -n "$BAD" ] || echo "ok   $NAME"
 end
 }
@@ -843,7 +850,6 @@ look dark
 hover Safari
 wait 0.4
 shot $SHOTS/$THEME-odd-hover-dark.png
-fn 1
 link https://second.example.com/a/long/path
 key a
 wait 0.3
@@ -883,11 +889,102 @@ opened "com.google.Chrome/Default https://www.figma.com/design/Qm4tR8"
 end
 }
 
+scene_36() {
+begin "a half-typed or wrong address opens nothing, and any of six waiting links can be chosen"; six
+again <<S
+look dark
+link https://one.example.com/
+link https://two.example.com/
+link https://three.example.com/
+link https://four.example.com/
+link https://five.example.com/
+link https://six.example.com/
+key esc
+icon
+use panel
+clipboard ftp://files.example.com
+cmd v
+wait 0.3
+key 1
+ax
+key esc
+wait 0.3
+hover one.example.com
+scroll 300
+wait 0.4
+shot $SHOTS/panel-six-waiting-dark.png
+click six.example.com
+wait 0.2
+click Open in Studio
+S
+opened "com.google.Chrome/Profile 2 https://six.example.com/"
+end
+}
+
+scene_37() {
+begin "looking for a rule is typing too: a link waits quietly"; six
+rules "$(for n in $(seq 12); do printf '%s{"pattern":"r%s.example.com","target":"com.google.Chrome/Default"}' "$([ "$n" = 1 ] || echo ,)" "$n"; done)"
+again <<S
+icon
+use panel
+click Find a rule
+type r1
+link https://ask.example.com/
+use picker
+info picker
+S
+says "picker: visible=0"; [ -n "$BAD" ] || echo "ok   $NAME"
+end
+}
+
+scene_38() {
+begin "correcting a pick leaves an older rule alone"; six
+rules '{"pattern":"figma.com","target":"com.google.Chrome/Default"}'
+again <<S
+fn yes
+link https://figma.com/a
+fn no
+use picker
+cmd 1
+wait 0.6
+icon
+use panel
+click Open in Studio
+wait 0.3
+ax
+S
+file_has rules.json '"target":"com.google.Chrome/Default"'; file_lacks rules.json "Profile 2"; [ -n "$BAD" ] || echo "ok   $NAME"
+end
+}
+
+scene_39() {
+begin "links that cannot be saved are not lost by quitting without a word"; six
+again <<< "wait 0.1"
+chmod 500 "$BASE/Hatpeg"
+again <<S
+look dark
+link https://keep.example.com/
+key esc
+icon
+use panel
+click Quit
+wait 0.6
+alert Quit
+wait 0.6
+shot-alert $SHOTS/quit-loss-dark.png
+alert Keep running
+info still-here
+S
+chmod 700 "$BASE/Hatpeg"
+says "still-here: visible=1"; [ -n "$BAD" ] || echo "ok   $NAME"
+end
+}
+
 # Not a check: "ONLY=speed e2e/run.sh" prints how long 30 pickers took to appear, fastest first.
 speed() {
 begin "speed"; six
 again < <(echo "use picker"; for n in $(seq 30); do printf 'speed https://s%d.example.com/\nwait 0.3\nkey 1\nwait 0.6\n' "$n"; done)
-grep -o 'after [0-9.]* ms' <<< "$OUT" | sort -k2 -n | awk '{a[NR]=$2} END {print NR " runs: median " a[int((NR+1)/2)] " ms, slowest " a[NR] " ms"}'
+grep -o 'after [0-9.]* ms' <<< "$OUT" | awk 'NR==1 {print "the first, cold: " $2 " ms"} NR>1' | tee >(grep cold >&2) | grep -v cold | sort -k2 -n | awk '{a[NR]=$2} END {print NR " more until the window is there: median " a[int((NR+1)/2)] " ms, slowest " a[NR] " ms"}'
 end
 }
 

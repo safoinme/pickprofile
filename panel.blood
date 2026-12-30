@@ -10,7 +10,7 @@ priv const IN: f32 = 20.0
 priv const TEXT_W: f32 = 420.0
 priv const ROW_H2: f32 = 44.0
 priv const MOST_RULES: u64 = 7
-priv const MOST_WAITING: u64 = 5
+priv const MOST_WAITING: u64 = 4
 
 @derive(Copy, Eq, Show)
 pub enum Page { Main, Recent, Edit }
@@ -113,8 +113,9 @@ pub fn typed_link(text: str) -> Option<WebLink> {
 
 /// The link the profiles act on: a pasted one, else the one clicked, else the oldest not opened, else the last opened.
 pub fn App.card(a: App) -> Card {
-    if typed_link(a.panel.typed).is_some() {
-        return .Pasted
+    if !a.panel.typed.trim().is_empty() {
+        // Half an address is about no link, so a number must not open another one.
+        return if typed_link(a.panel.typed).is_some() { .Pasted } else { .None }
     }
     match a.panel.chosen {
         .Waiting { id } => for w in a.desk.waiting { if w.id == id { return .Waiting { id } } }
@@ -647,8 +648,8 @@ enum Part {
     Field
     NotWeb
     WaitingHead
-    WaitingRow { id: u64 }
-    WaitingNote { more: u64 }
+    Waiting { shown: u64 }
+    WaitingNote
     CardHead
     Why { lines: Vec<Vec<(str, bool)>> }
     Strip { rows: u64 }
@@ -677,8 +678,8 @@ priv fn Part.height(p: Part) -> f32 {
         .Field => 50.0
         .NotWeb => 26.0
         .WaitingHead => 34.0
-        .WaitingRow { .. } => 34.0
-        .WaitingNote { .. } => 26.0
+        .Waiting { shown } => 34.0 * shown.to_f32()
+        .WaitingNote => 26.0
         .CardHead => 36.0
         .Why { lines } => 8.0 + 21.0 * lines.len().to_f32()
         .Strip { rows } => 8.0 + STRIP_ROW * rows.to_f32()
@@ -796,10 +797,9 @@ priv fn App.parts(a: App, mut v: ui.View<Msg>) -> Vec<Part> {
     let waiting = a.desk.waiting.filter { w => w.later }
     if !waiting.is_empty() {
         out.push(.WaitingHead)
-        for i in 0u64..std.num.min(waiting.len(), MOST_WAITING) {
-            out.push(.WaitingRow { id: waiting[i].id })
-        }
-        out.push(.WaitingNote { more: if waiting.len() > MOST_WAITING { waiting.len() - MOST_WAITING } else { 0u64 } })
+        // Fewer rows of links and rules together, so the panel fits a small screen. Both lists scroll.
+        out.push(.Waiting { shown: std.num.min(waiting.len(), MOST_WAITING) })
+        out.push(.WaitingNote)
     }
     let card = a.card()
     if a.card_link(card) is .Some(link) {
@@ -809,7 +809,7 @@ priv fn App.parts(a: App, mut v: ui.View<Msg>) -> Vec<Part> {
         if !a.panel.note.text.is_empty() {
             out.push(.NoteBox { lines: paragraph(mut v, a.panel.note.text, f, TEXT_W - 36.0), button: !a.panel.note.button.is_empty() })
         }
-    } else {
+    } else if a.panel.typed.trim().is_empty() {
         out.push(.Nothing)
     }
     out.push(.Gap { line: true })
@@ -825,7 +825,7 @@ priv fn App.parts(a: App, mut v: ui.View<Msg>) -> Vec<Part> {
         if a.panel.rules.len() >= 12u64 {
             out.push(.Filter)
         }
-        out.push(.Rules { shown: std.num.max(1u64, std.num.min(a.shown_rules().len(), MOST_RULES)) })
+        out.push(.Rules { shown: std.num.max(1u64, std.num.min(a.shown_rules().len(), if waiting.is_empty() { MOST_RULES } else { 3u64 })) })
     }
     out.push(.Default)
     out.push(.Gap { line: true })
@@ -1009,6 +1009,21 @@ priv fn soft_box(mut v: ui.View<Msg>, r: ui.Rect, p: Palette) {
     place(mut v, "soft", r, .Start) { mut v => v.row("fill", ui.Box { w: .Fill, h: .Fill, style: st }) { mut v => v.decorative() } }
 }
 
+priv fn waiting_row(a: App, mut v: ui.View<Msg>, id: u64, r: ui.Rect, n: Pen) {
+    let .Some(w) = a.card_link(.Waiting { id }) else { return }
+    let .Some(link) = WebLink.parse(w.url) else { return }
+    let on = a.card() == Card.Waiting { id }
+    let site = fit(mut v, shown_host(link), font(Type { pt: 14.0 }), 260.0, true)
+    let when = ago(w.arrived, a.now)
+    place(mut v, "row", ui.Rect.new(r.x - 10.0, r.y, r.w + 20.0, r.h), .Start) { mut v =>
+        press(mut v, "press", "${site}, ${when}", n, if on { .Soft } else { .Row }, ui.Box { w: .Fill, h: .Fixed { pt: 32.0 } }, .Panel { msg: .Choose { card: .Waiting { id } } }) { mut v =>
+            quiet_text(mut v, "a", site, if on { n.bold } else { n.plain })
+            v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+            quiet_text(mut v, "b", when, n.quiet)
+        }
+    }
+}
+
 priv fn draw_part(a: App, mut v: ui.View<Msg>, key: str, part: Part, r: ui.Rect, n: Pen) {
     let p = n.p
     v.stack(key, ui.Box { w: .Fill, h: .Fill }) { mut v => match part {
@@ -1043,23 +1058,19 @@ priv fn draw_part(a: App, mut v: ui.View<Msg>, key: str, part: Part, r: ui.Rect,
                 text_button(mut v, "clear", "Clear", n, .Text, .Panel { msg: .ClearWaiting })
             }
         }
-        .WaitingRow { id } => {
-            let .Some(w) = a.card_link(.Waiting { id }) else { return }
-            let .Some(link) = WebLink.parse(w.url) else { return }
-            let on = a.card() == Card.Waiting { id }
-            let site = fit(mut v, shown_host(link), font(Type { pt: 14.0 }), 260.0, true)
-            let when = ago(w.arrived, a.now)
-            place(mut v, "row", ui.Rect.new(r.x - 10.0, r.y, r.w + 20.0, r.h), .Start) { mut v =>
-                press(mut v, "press", "${site}, ${when}", n, if on { .Soft } else { .Row }, ui.Box { w: .Fill, h: .Fixed { pt: 32.0 } }, .Panel { msg: .Choose { card: .Waiting { id } } }) { mut v =>
-                    quiet_text(mut v, "a", site, if on { n.bold } else { n.plain })
-                    v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
-                    quiet_text(mut v, "b", when, n.quiet)
+        .Waiting { .. } => {
+            let waiting = a.desk.waiting.filter { w => w.later }
+            v.col("waiting-at", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: r.x - 12.0, top: r.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.scroll("waiting", ui.Box { w: .Fixed { pt: r.w + 28.0 }, h: .Fixed { pt: r.h } }) { mut v =>
+                    for w in waiting {
+                        v.row("link-${w.id}", ui.Box { w: .Fixed { pt: r.w + 24.0 }, h: .Fixed { pt: 34.0 } }) { mut v => waiting_row(a, mut v, w.id, ui.Rect.new(12.0, 0.0, r.w, 34.0), n) }
+                    }
                 }
             }
         }
-        .WaitingNote { more } => {
+        .WaitingNote => {
             let small = ink(mut v, Type { pt: 12.0 }, p.quiet)
-            place(mut v, "note", ui.Rect.new(r.x, r.y, r.w, 20.0), .Start) { mut v => v.text("t", "${if more > 0u64 { "And ${more} more. " } else { "" }}Kept on this Mac for a day.", small) }
+            place(mut v, "note", ui.Rect.new(r.x, r.y, r.w, 20.0), .Start) { mut v => v.text("t", "Kept on this Mac for a day.", small) }
         }
         .CardHead => {
             let .Some(w) = a.card_link(a.card()) else { return }

@@ -623,7 +623,7 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
             }
             a.desk.refresh_profiles(now_seconds())
             // Nothing may take the keyboard from someone typing in Hatpeg itself.
-            let busy = a.panel.visible && (!a.panel.typed.is_empty() || a.panel.page is .Edit)
+            let busy = a.panel.visible && (!a.panel.typed.is_empty() || !a.panel.filter.is_empty() || a.panel.page is .Edit)
             a.desk.receive(move arrived, now_seconds(), busy)
             // A link already on screen stays, with its highlight; new ones wait behind it.
             if a.front() != front || !a.picker.visible {

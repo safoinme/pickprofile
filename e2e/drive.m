@@ -35,11 +35,14 @@ extern void (*hatpeg_reveal)(NSURL *);
 static void reveal(NSURL *file) { say([@"Finder shows " stringByAppendingString:file.lastPathComponent]); }
 static NSURL *holder;
 static NSString *answer = @"yes";
+static NSPoint over = { 200, 200 };
 static BOOL login;
-static NSURL *handler(NSString *scheme) { (void)scheme; return holder; }
+static NSURL *plain_holder;  // http, when macOS gave only that away
+static NSURL *handler(NSString *scheme) { return plain_holder && [scheme isEqual:@"http"] ? plain_holder : holder; }
 static void set_handler(NSURL *app, void (^done)(void)) {
     say([NSString stringWithFormat:@"macOS is asked to use %@", app.lastPathComponent]);
     if ([answer isEqual:@"later"]) return;
+    plain_holder = [answer isEqual:@"half"] ? app : nil;
     if ([answer isEqual:@"yes"]) holder = app;
     dispatch_async(dispatch_get_main_queue(), done);
 }
@@ -219,6 +222,7 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
     else if ([op isEqual:@"shot-alert"]) shot(arg, NSApp.modalWindow);
     else if ([op isEqual:@"hover"]) {
         NSRect r = [window() convertRectFromScreen:[find(window().contentView, arg, 0) accessibilityFrame]];
+        over = NSMakePoint(NSMidX(r), NSMidY(r));
         mouse(NSEventTypeMouseMoved, NSMidX(r), window().contentView.bounds.size.height - NSMidY(r), 0);
     }
     else if ([op isEqual:@"crash"]) kill(getpid(), SIGKILL);
@@ -237,7 +241,7 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
         CGEventRef turn = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -arg.intValue);
         void (*at)(CGEventRef, CGPoint) = dlsym(RTLD_DEFAULT, "CGEventSetWindowLocation");
         CGEventSetIntegerValueField(turn, 51, window().windowNumber);
-        if (at) at(turn, CGPointMake(200, 200));
+        if (at) at(turn, CGPointMake(over.x, window().contentView.bounds.size.height - over.y));
         [NSApp postEvent:[NSEvent eventWithCGEvent:turn] atStart:NO];
         CFRelease(turn);
     }

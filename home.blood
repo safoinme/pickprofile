@@ -156,9 +156,9 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
                 }
             }
             if a.prefs.page is .Leaving {
-                if a.role {
+                if !opens_links(a.prefs.heir) {
                     a.prefs.page = .Leave
-                    a.prefs.note = "Your links still open in Hatpeg. Try again, or choose a browser in System Settings > Desktop & Dock."
+                    a.prefs.note = if !a.role { "Only some of your links open in ${a.heir_name()} now. Try again, or choose it in System Settings > Desktop & Dock." } else { "Your links still open in Hatpeg. Try again, or choose a browser in System Settings > Desktop & Dock." }
                 } else {
                     a.prefs.page = .Left
                     a.prefs.note = ""
@@ -199,6 +199,7 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
         .Privacy => { a.prefs.privacy = !a.prefs.privacy }
         .Leave => {
             a.prefs.page = .Leave
+            a.prefs.erase = false
             a.prefs.note = ""
             let before = match load_settings(a.desk.dir) { .Some(s) => s.before.clone(), .None => "" }
             a.prefs.heir = if before.is_empty() || app_name(before).is_empty() { "com.apple.Safari" } else { before }
@@ -211,9 +212,11 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
         }
         .Erase => { a.prefs.erase = !a.prefs.erase }
         .LeaveNow => {
-            show_file(own_path())
-            a.erase = a.prefs.erase
-            cmds.quit()
+            if a.prefs.erase || a.may_lose_links() {
+                show_file(own_path())
+                a.erase = a.prefs.erase
+                cmds.quit()
+            }
         }
         .BackToMain => { a.prefs.page = .Main }
         .Run => a.run_errand(mut cmds)
@@ -226,6 +229,11 @@ priv fn App.place_after(a: App, from: u64, by: i64) -> u64 {
     if to < 0i64 { 0u64 } else if to > last { last.to_u64() } else { to.to_u64() }
 }
 
+/// Before quitting: true, unless links cannot be saved and the person wants to keep them.
+priv fn App.may_lose_links(mut a: App) -> bool needs { std.sys.Fs, MacSys } {
+    a.desk.kept() || MacSys.confirm_loss(a.desk.waiting.len().to_i32()) == 1i32
+}
+
 /// Runs the question that is due. It waits for the person's answer.
 priv fn App.run_errand(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
     let .Some(errand) = a.errand.clone() else { return }
@@ -235,7 +243,9 @@ priv fn App.run_errand(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
             let quiet = match load_settings(a.desk.dir) { .Some(s) => s.quit_quietly, .None => false }
             a.check_role()
             if quiet || !a.role {
-                cmds.quit()
+                if a.may_lose_links() {
+                    cmds.quit()
+                }
                 return
             }
             let answer = MacSys.confirm_quit()
@@ -243,7 +253,7 @@ priv fn App.run_errand(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
                 let _: Option<()> = try a.desk.change_settings({ mut s => s.quit_quietly = true })
             }
             match answer % 10i32 {
-                1i32 => cmds.quit()
+                1i32 => if a.may_lose_links() { cmds.quit() }
                 2i32 => {
                     a.home_update(.ShowSettings, mut cmds)
                     a.home_update(.Leave, mut cmds)
@@ -253,6 +263,8 @@ priv fn App.run_errand(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
         }
         .Folder { browser } => {
             let .Some(b) = a.desk.known_browser(browser) else { return }
+            // Asked before the folder opens, because then the list changes.
+            let sort = !a.setup_done && a.desk.untouched()
             let short = browser_line(BrowserProfile { browser: b.clone(), directory: "", name: "" })
             let chosen = choose_folder(b.root, "The ${short} folder is already selected. Press Allow Access, and Hatpeg can show your ${short} profiles.")
             let note = ""
@@ -262,7 +274,7 @@ priv fn App.run_errand(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
                 note = "That is not the ${short} folder. Try again and press Allow Access without choosing another one."
             } else {
                 a.desk.refresh_profiles(now_seconds())
-                if !a.setup_done {
+                if sort {
                     a.desk.order_afresh()
                 }
                 if a.blocked().contains(browser) {
@@ -781,11 +793,13 @@ priv fn leaving_page(a: App, mut v: ui.View<Msg>, n: Pen) {
         heading(mut v, "left", "Done. Your links open in ${heir}.", big)
         said(mut v, "how", "To remove Hatpeg, quit it and move it to the Trash.", n.quiet)
         low_gap(mut v, "g1", 12.0)
-        press(mut v, "erase", "Also delete my rules and settings", n, .Text, ui.Box { w: .Hug, h: .Fixed { pt: 34.0 } }, .Home { msg: .Erase }) { mut v =>
+        let waiting = a.desk.waiting.len()
+        let what = if waiting == 0u64 { "Also delete my rules and settings" } else { "Also delete my rules, settings and ${waiting} ${if waiting == 1u64 { "link" } else { "links" }} not opened yet" }
+        press(mut v, "erase", what, n, .Text, ui.Box { w: .Hug, h: .Fixed { pt: 34.0 } }, .Home { msg: .Erase }) { mut v =>
             v.describe_switch(a.prefs.erase)
             check(mut v, a.prefs.erase, n.p)
             space(mut v, "s", 9.0)
-            quiet_text(mut v, "t", "Also delete my rules and settings", n.plain)
+            quiet_text(mut v, "t", what, n.plain)
         }
         low_gap(mut v, "g2", 16.0)
         v.row("buttons", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: 46.0 }, align: .Center }) { mut v =>

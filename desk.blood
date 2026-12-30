@@ -182,7 +182,21 @@ pub fn Desk.refresh_profiles(mut d: Desk, now: i64) needs { std.sys.Fs, BrowserH
     }
 }
 
-/// Puts the profiles in the order of their browsers again, for as long as nobody has learned the numbers.
+/// Tries again to keep the waiting links. False when they would be lost by quitting.
+pub fn Desk.kept(mut d: Desk) -> bool needs { std.sys.Fs } {
+    if d.problems.contains(.WaitingNotSaved) {
+        d.save_waiting()
+    }
+    d.waiting.is_empty() || !d.problems.contains(.WaitingNotSaved)
+}
+
+/// Nobody sorted, hid or lost a profile yet.
+pub fn Desk.untouched(d: Desk) -> bool needs { std.sys.Fs, BrowserHost } {
+    let installed = BrowserHost.installed(Browser.known_in(d.support_dir()).view_of())
+    d.catalog.saved() == Catalog.merge([], installed.view_of(), ProfileDiscovery.scan(installed.view_of())).saved()
+}
+
+/// Puts the profiles in the order of their browsers again. Only for a list that is `untouched`.
 pub fn Desk.order_afresh(mut d: Desk) needs { std.sys.Fs, BrowserHost } {
     let installed = BrowserHost.installed(Browser.known_in(d.support_dir()).view_of())
     d.catalog = Catalog.merge([], installed.view_of(), ProfileDiscovery.scan(installed.view_of()))
@@ -472,7 +486,8 @@ priv fn Desk.picked(mut d: Desk, id: u64, target: str, always: Option<RuleKey>) 
     if saved.is_none() {
         return .RuleNotSaved
     }
-    if d.recent_at(id) is .Some(i) {
+    // A rule that was already there is not this pick's, so correcting the pick must not move it.
+    if d.last_change.is_some() && d.recent_at(id) is .Some(i) {
         d.recent[i].made = .Some(key.clone())
     }
     .Opened
