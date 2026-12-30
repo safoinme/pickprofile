@@ -217,6 +217,18 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
         if (b) [b performClick:nil]; else say([@"no alert with " stringByAppendingString:arg]);
     }
     else if ([op isEqual:@"shot-alert"]) shot(arg, NSApp.modalWindow);
+    else if ([op isEqual:@"crash"]) kill(getpid(), SIGKILL);
+    else if ([op isEqual:@"speed"]) {
+        // From a link to a visible picker. Printed, not judged: the Mac may be busy.
+        static double from;
+        from = NSProcessInfo.processInfo.systemUptime;
+        send_link(arg);
+        [NSTimer scheduledTimerWithTimeInterval:0.0005 repeats:YES block:^(NSTimer *t) {
+            if (!window().visible) return;
+            say([NSString stringWithFormat:@"visible after %.1f ms", 1000 * (NSProcessInfo.processInfo.systemUptime - from)]);
+            [t invalidate];
+        }];
+    }
     else if ([op isEqual:@"scroll"]) {
         CGEventRef turn = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -arg.intValue);
         void (*at)(CGEventRef, CGPoint) = dlsym(RTLD_DEFAULT, "CGEventSetWindowLocation");

@@ -784,6 +784,30 @@ if grep -q still-here <<< "$OUT" || ls "$BASE/Hatpeg" | grep -q json; then echo 
 end
 }
 
+scene_35() {
+begin "after a crash every link is still there and none opens by itself"; six
+OUT="$(HATPEG_E2E="$BASE" HATPEG_SCRIPT="link https://one.example.com/
+link https://two.example.com/
+crash" "$APP" 2>&1)"
+again <<S
+icon
+use panel
+ax
+info picker
+S
+says "one.example.com"; says "two.example.com"; [ ! -e "$BASE/opened.txt" ] || { echo "FAIL $NAME: something opened"; BAD=1; touch "$LOGS/failed"; }
+[ -n "$BAD" ] || echo "ok   $NAME"
+end
+}
+
+# Not a check: "ONLY=speed e2e/run.sh" prints how long 30 pickers took to appear, fastest first.
+speed() {
+begin "speed"; six
+again < <(echo "use picker"; for n in $(seq 30); do printf 'speed https://s%d.example.com/\nwait 0.3\nkey 1\nwait 0.6\n' "$n"; done)
+grep -o 'after [0-9.]* ms' <<< "$OUT" | sort -k2 -n | awk '{a[NR]=$2} END {print NR " runs: median " a[int((NR+1)/2)] " ms, slowest " a[NR] " ms"}'
+end
+}
+
 # "ONLY=scene_34 SHOW=1 e2e/run.sh" runs one scene and prints what the app said.
 if [ -n "${ONLY:-}" ]; then $ONLY; rm -r "$LOGS"; exit; fi
 scene_1 > "$LOGS/scene_1" 2>&1
