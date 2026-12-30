@@ -150,6 +150,7 @@ pub fn Desk.refresh_profiles(mut d: Desk, now: i64) needs { std.sys.Fs, BrowserH
         }
     }
     d.keep_order = false
+    d.problems = d.problems.filter { p => p != .OrderNotSaved }
     if file.damaged {
         d.report(.MovedAside { name: "profiles" })
     }

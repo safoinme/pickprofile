@@ -167,6 +167,9 @@ priv fn only_choice(c: Catalog) -> Option<BrowserProfile> {
 /// are cleared.
 pub fn Catalog.reorder(c: Catalog, id: str, to: u64) -> Catalog {
     let .Some(moved) = c.find(id) else { return c.clone() }
+    if moved.hidden || !moved.opens() {
+        return c.clone()
+    }
     let next: Vec<Slot> = []
     let hidden: Vec<Slot> = []
     for slot in c.slots {

@@ -388,6 +388,7 @@ test "numbers stay put when profiles come, go, hide, get blocked or are used" {
             again.reorder(SAFARI, 0u64)
             again.reorder(SAFARI, 1u64)
             assert again.catalog.number(LAB) == .Some(1u64) && again.catalog.number(SAFARI) == .Some(2u64)
+            again.reorder(WORK, 0u64)
             again.hide(WORK, false)
             assert again.catalog.number(WORK) == .Some(4u64)
 
@@ -401,7 +402,6 @@ test "numbers stay put when profiles come, go, hide, get blocked or are used" {
             chmod("600", order)
             assert unread.problems.contains(.OrderNotSaved)
             unread.refresh_profiles(NOW)
-            unread.hide(LAB, false)
             assert unread.problems.is_empty()
             assert std.sys.Fs.read_text(order)? == before
         }
