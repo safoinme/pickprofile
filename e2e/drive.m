@@ -14,6 +14,9 @@ static BOOL command;
 extern double (*hatpeg_since)(CGEventSourceStateID, CGEventType);
 extern bool (*hatpeg_key_down)(CGEventSourceStateID, CGKeyCode);
 extern CGEventFlags (*hatpeg_flags)(CGEventSourceStateID);
+// A locked Mac gives no window the keyboard.
+extern bool (*hatpeg_is_key)(NSWindow *);
+static bool is_key(NSWindow *w) { return w.visible; }
 static double last_key, last_click;
 static BOOL key_held, fn_held;
 static double since(CGEventSourceStateID s, CGEventType t) {
@@ -43,11 +46,14 @@ static void shot(NSString *path) {
 static void shot_menu(NSString *path) {
     CGImageRef (*grab)(CGRect, uint32_t, uint32_t, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
     NSArray *all = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID));
+    if (!grab) all = nil;
     for (NSDictionary *w in all) {
         if ([w[(id)kCGWindowOwnerPID] intValue] != getpid() || [w[(id)kCGWindowLayer] intValue] != kCGPopUpMenuWindowLevel) continue;
         CGImageRef img = grab(CGRectNull, kCGWindowListOptionIncludingWindow, [w[(id)kCGWindowNumber] unsignedIntValue], 1u | 8u);
-        if (!img || CGImageGetWidth(img) < 50) continue;
+        if (!img) continue;
+        if (CGImageGetWidth(img) < 50) { CGImageRelease(img); continue; }
         [[[[NSBitmapImageRep alloc] initWithCGImage:img] representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+        CGImageRelease(img);
         say([@"shot " stringByAppendingString:path.lastPathComponent]);
         return;
     }
@@ -66,7 +72,7 @@ static void choose(NSString *title) {
 static void key(NSString *name, NSEventModifierFlags flags) {
     NSDictionary *codes = @{ @"left": @[@123, @"\uF702"], @"right": @[@124, @"\uF703"], @"down": @[@125, @"\uF701"], @"up": @[@126, @"\uF700"],
         @"esc": @[@53, @"\x1b"], @"space": @[@49, @" "], @"enter": @[@36, @"\r"], @"tab": @[@48, @"\t"], @"delete": @[@51, @"\x7f"],
-        @"1": @[@18, @"1"], @"2": @[@19, @"2"], @"3": @[@20, @"3"], @"4": @[@21, @"4"], @"9": @[@25, @"9"], @"c": @[@8, @"c"] };
+        @"1": @[@18, @"1"], @"2": @[@19, @"2"], @"3": @[@20, @"3"], @"4": @[@21, @"4"], @"9": @[@25, @"9"], @"c": @[@8, @"c"], @"v": @[@9, @"v"], @"q": @[@12, @"q"] };
     NSArray *k = codes[name] ?: @[@0, name];
     for (NSNumber *t in @[ @(NSEventTypeKeyDown), @(NSEventTypeKeyUp) ])
         [NSApp postEvent:[NSEvent keyEventWithType:t.unsignedIntegerValue location:NSZeroPoint modifierFlags:flags
@@ -74,11 +80,11 @@ static void key(NSString *name, NSEventModifierFlags flags) {
             charactersIgnoringModifiers:k[1] isARepeat:NO keyCode:[k[0] unsignedShortValue]] atStart:NO];
 }
 
-static void mouse(NSEventType type, double x, double y) {
+static void mouse(NSEventType type, double x, double y, int clicks) {
     NSWindow *w = window();
-    [NSApp postEvent:[NSEvent mouseEventWithType:type location:NSMakePoint(x, w.contentView.bounds.size.height - y) modifierFlags:0
+    [NSApp postEvent:[NSEvent mouseEventWithType:type location:NSMakePoint(x, w.contentView.bounds.size.height - y) modifierFlags:command ? NSEventModifierFlagCommand : 0
         timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil eventNumber:0
-        clickCount:type == NSEventTypeMouseMoved ? 0 : 1 pressure:1] atStart:NO];
+        clickCount:clicks pressure:1] atStart:NO];
 }
 
 static void tree(id e, int depth) {
@@ -90,6 +96,35 @@ static void tree(id e, int depth) {
     BOOL chosen = [e respondsToSelector:@selector(isAccessibilitySelected)] && [e isAccessibilitySelected];
     if (label.length || value) say([NSString stringWithFormat:@"ax %@ \"%@\" value=\"%@\"%@", [e accessibilityRole], label ?: @"", value ?: @"", chosen ? @" SELECTED" : @""]);
     if ([e respondsToSelector:@selector(accessibilityChildren)]) for (id c in [e accessibilityChildren]) tree(c, depth + 1);
+}
+
+// The first thing in the window whose spoken name starts with `name`.
+static id find(id e, NSString *name, int depth) {
+    NSString *label = [e respondsToSelector:@selector(accessibilityLabel)] ? [e accessibilityLabel] : nil;
+    if (!label.length && [e respondsToSelector:@selector(accessibilityTitle)]) label = [e accessibilityTitle];
+    if ([label hasPrefix:name]) return e;
+    if (depth < 14 && [e respondsToSelector:@selector(accessibilityChildren)])
+        for (id c in [e accessibilityChildren]) { id found = find(c, name, depth + 1); if (found) return found; }
+    return nil;
+}
+
+static void click(NSString *name, int clicks) {
+    id e = find(window().contentView, name, 0);
+    if (!e) { say([@"nothing to click named " stringByAppendingString:name]); return; }
+    NSRect r = [window() convertRectFromScreen:[e accessibilityFrame]];
+    double x = NSMidX(r), y = window().contentView.bounds.size.height - NSMidY(r);
+    for (int n = 1; n <= clicks; n++) { mouse(NSEventTypeLeftMouseDown, x, y, n); mouse(NSEventTypeLeftMouseUp, x, y, n); }
+}
+
+static void click_icon(void) {
+    for (NSWindow *w in NSApp.windows) if ([w.className isEqual:@"NSStatusBarWindow"]) {
+        NSMutableArray<NSView *> *all = [NSMutableArray arrayWithObject:w.contentView];
+        for (NSUInteger i = 0; i < all.count; i++) {
+            if ([all[i] isKindOfClass:NSStatusBarButton.class]) { NSStatusBarButton *b = (id)all[i]; [b sendAction:b.action to:b.target]; return; }
+            [all addObjectsFromArray:all[i].subviews];
+        }
+    }
+    say(@"no icon");
 }
 
 static void send_link(NSString *url) {
@@ -126,6 +161,12 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
         wait = 0.4;
     }
     else if ([op isEqual:@"key"]) key(arg, 0);
+    else if ([op isEqual:@"click"]) click(arg, 1);
+    else if ([op isEqual:@"double-click"]) click(arg, 2);
+    else if ([op isEqual:@"icon"]) click_icon();
+    else if ([op isEqual:@"type"]) for (NSUInteger c = 0; c < arg.length; c++) key([arg substringWithRange:NSMakeRange(c, 1)], 0);
+    else if ([op isEqual:@"clipboard"]) { [NSPasteboard.generalPasteboard clearContents]; [NSPasteboard.generalPasteboard setString:arg forType:NSPasteboardTypeString]; }
+    else if ([op isEqual:@"wake"]) [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidWakeNotification object:nil];
     else if ([op isEqual:@"use"]) used = [@"Hatpeg " stringByAppendingString:arg];
     else if ([op isEqual:@"menu"]) choose(arg);
     else if ([op isEqual:@"shot-menu"]) shot_menu(arg);
@@ -149,9 +190,9 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
     }
     else if ([op isEqual:@"copied"]) say([NSString stringWithFormat:@"copied %@", [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString]]);
     else if ([op isEqual:@"cmd"]) key(arg, NSEventModifierFlagCommand);
-    else if ([op isEqual:@"move"]) mouse(NSEventTypeMouseMoved, xy[0].doubleValue, xy[1].doubleValue);
-    else if ([op isEqual:@"press"]) mouse(NSEventTypeLeftMouseDown, xy[0].doubleValue, xy[1].doubleValue);
-    else if ([op isEqual:@"release"]) mouse(NSEventTypeLeftMouseUp, xy[0].doubleValue, xy[1].doubleValue);
+    else if ([op isEqual:@"move"]) mouse(NSEventTypeMouseMoved, xy[0].doubleValue, xy[1].doubleValue, 0);
+    else if ([op isEqual:@"press"]) mouse(NSEventTypeLeftMouseDown, xy[0].doubleValue, xy[1].doubleValue, 1);
+    else if ([op isEqual:@"release"]) mouse(NSEventTypeLeftMouseUp, xy[0].doubleValue, xy[1].doubleValue, 1);
     else if ([op isEqual:@"ax"]) tree(window().contentView, 0);
     else if ([op isEqual:@"wait"]) wait = arg.doubleValue;
     else if ([op isEqual:@"look"]) NSApp.appearance = [NSAppearance appearanceNamed:[arg isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
@@ -165,7 +206,11 @@ void drive_start(void) {
     if (!script) return;
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { menu = n.object; }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; menu = nil; }];
-    hatpeg_since = since; hatpeg_key_down = key_down; hatpeg_flags = flags;
+    hatpeg_since = since; hatpeg_key_down = key_down; hatpeg_flags = flags; hatpeg_is_key = is_key;
+    // The person's own clipboard is left alone.
+    NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+    method_setImplementation(class_getClassMethod(NSPasteboard.class, @selector(generalPasteboard)),
+        imp_implementationWithBlock(^NSPasteboard *(id c) { (void)c; return board; }));
     // The real ⌘ key cannot be held by a script.
     method_setImplementation(class_getClassMethod(NSEvent.class, @selector(modifierFlags)),
         imp_implementationWithBlock(^NSEventModifierFlags(id c) { (void)c; return command ? NSEventModifierFlagCommand : 0; }));

@@ -21,10 +21,14 @@ pub fn App.rule_words(a: App, key: RuleKey) -> str {
     if site.is_empty() { "Links from ${a.app_label(key.app)}" } else { "${site} from ${a.app_label(key.app)}" }
 }
 
+/// What a saved rule does from now on.
+pub fn App.opens_words(a: App, key: RuleKey, into: str) -> str {
+    "${a.rule_words(key)} now ${if key.site.is_none() { "open" } else { "opens" }} in ${into}"
+}
+
 /// The checkbox under the profiles.
 pub fn App.always_words(a: App, key: RuleKey) -> str {
-    let what = a.rule_words(key)
-    "Always open ${if key.site.is_none() { "links${what[5u64..]}" } else { what }} here"
+    "Always open ${if key.site.is_none() { "links from ${a.app_label(key.app)}" } else { a.rule_words(key) }} here"
 }
 
 /// One choice in the menu beside the checkbox.
@@ -40,7 +44,7 @@ pub fn App.scope_words(a: App, key: RuleKey, all: [RuleKey]) -> str {
     // Wider than another choice, so say that it is.
     for other in all {
         if other.site is .Some(s) {
-            if s.path != site.path && site.path.len() < s.path.len() {
+            if site.path.len() < s.path.len() || (s == site && !other.app.is_empty()) {
                 return "All of ${text}"
             }
         }
@@ -54,6 +58,16 @@ pub fn App.profile_name(a: App, id: str) -> str {
     match a.desk.catalog.find(id) { .Some(slot) => slot.profile.name.clone(), .None => "a deleted profile" }
 }
 
+/// The browser of a profile that may be gone.
+priv fn App.browser_name(a: App, target: str) -> str {
+    for slot in a.desk.catalog.slots {
+        if target.starts_with(slot.profile.browser.id) {
+            return slot.profile.browser.name.clone()
+        }
+    }
+    "Its browser"
+}
+
 pub struct Trouble {
     pub text: str = ""
     /// Instead of "Always": a ticked box that repairs what is broken.
@@ -64,7 +78,7 @@ pub struct Trouble {
 }
 
 /// Why Hatpeg asks although a rule or default should have answered. Empty when nothing is wrong.
-pub fn App.trouble(a: App, link: WaitingLink, why: AskWhy) -> Trouble needs { std.sys.Fs } {
+pub fn App.trouble(a: App, why: AskWhy) -> Trouble needs { std.sys.Fs } {
     match why {
         .NoRule => Trouble {}
         .Forced { would, target } => match would {
@@ -74,17 +88,21 @@ pub fn App.trouble(a: App, link: WaitingLink, why: AskWhy) -> Trouble needs { st
         }
         .RuleTarget { rule, state } => {
             let what = match rule.key() { .Some(key) => a.rule_words(key), .None => "this link" }
+            if state is .Blocked {
+                // It may well exist, so nothing offers to replace it.
+                return Trouble { text: "macOS hides the profiles of ${a.browser_name(rule.target)}, so the rule for ${what} cannot be checked." }
+            }
             let users: u64 = 0
             if (try load_rules(a.desk.dir)) is .Ok(book) {
                 users = book.rules.filter { r => r.target == rule.target }.len()
             }
             let others = if users > 2u64 { " and ${users - 1u64} others that used it" } else if users == 2u64 { " and another that used it" } else { "" }
-            let browser = match a.desk.catalog.find(rule.target) { .Some(slot) => slot.profile.browser.name.clone(), .None => "Its browser" }
             Trouble {
-                text: if state is .BrowserGone { "${browser} is not installed any more, so the rule for ${what} cannot work." } else { "The profile in your rule for ${what} no longer exists." }
+                text: if state is .BrowserGone { "${a.browser_name(rule.target)} is not installed any more, so the rule for ${what} cannot work." } else { "The profile in your rule for ${what} no longer exists." }
                 repair: "Use my choice for this rule${others} from now on"
             }
         }
+        .DefaultTarget { state: .Blocked } => Trouble { text: "macOS hides the profiles of your default browser, so your default cannot be checked." }
         .DefaultTarget { .. } => Trouble { text: "Your default profile no longer exists.", repair: "Use my choice as the new default" }
         .RulesUnreadable { line } => {
             let place = match line { .Some(n) => " on line ${n}", .None => "" }

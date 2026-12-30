@@ -28,6 +28,9 @@ pub struct Palette {
     /// The ticked box, and its tick.
     pub tick: u32
     pub on_tick: u32
+    /// The one button that matters most, and its text.
+    pub accent: u32
+    pub on_accent: u32
 }
 
 /// What the picker needs room for.
@@ -82,7 +85,7 @@ pub enum Align { Start, Center }
 
 @derive(Eq)
 pub enum Paint {
-    /// One of the theme's own pictures, by its place in `Theme.pictures`.
+    /// 0 is `Theme.back`. Then come `Theme.pictures` and, in the panel, `Theme.strip_pictures`.
     Picture { at: ui.Rect, picture: u64 }
     Words { at: ui.Rect, text: str, font: Type, ink: u32, align: Align }
     /// Words on a filled shape that fits them, centred in `at`.
@@ -108,7 +111,13 @@ pub struct Theme {
     pub dark: Palette
     pub light: Palette
     pub plan: fn(Room) -> Plan
-    /// Slow, so the window keeps the result until the plan or the look changes.
-    pub pictures: fn(Plan, bool) -> Vec<svg.Surface>
+    /// The surface behind the picker. This and the other pictures are slow, so the windows keep them.
+    pub back: fn(Plan, bool) -> svg.Surface
+    pub pictures: fn(bool) -> Vec<svg.Surface>
     pub paint: fn(Plan, [TileView], bool, Palette) -> Vec<Paint>
+    /// The profiles as small rows in the panel, in cells `STRIP_ROW` high.
+    pub strip: fn([ui.Rect], [TileView], Palette) -> Vec<Paint>
+    pub strip_pictures: fn(bool) -> Vec<svg.Surface>
+    /// The small picture for the profile at this place, or for one that is gone.
+    pub mark: fn(Option<u64>) -> u64
 }

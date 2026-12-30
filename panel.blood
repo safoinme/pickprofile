@@ -1,0 +1,1237 @@
+namespace hatpeg
+
+pub const PANEL_TITLE: str = "Hatpeg panel"
+priv const CARD_W: f32 = 460.0
+/// Room around the card for its shadow and for what a theme lets stick out.
+priv const SIDE: f32 = 50.0
+priv const ABOVE: f32 = 10.0
+priv const BELOW: f32 = 70.0
+priv const IN: f32 = 20.0
+priv const TEXT_W: f32 = 420.0
+priv const ROW_H2: f32 = 44.0
+priv const MOST_RULES: u64 = 7
+priv const MOST_WAITING: u64 = 5
+
+@derive(Copy, Eq, Show)
+pub enum Page { Main, Recent, Edit }
+
+/// Which link the row of profiles acts on.
+@derive(Copy, Eq, Show)
+pub enum Card {
+    None
+    Pasted
+    Waiting { id: u64 }
+    Recent { id: u64 }
+}
+
+/// What stands under the profiles after a link was opened again.
+@derive(Eq, Show)
+pub struct Note {
+    pub text: str = ""
+    pub button: str = ""
+    pub key: RuleKey = RuleKey {}
+    pub target: str = ""
+}
+
+pub struct Form {
+    /// The rule being changed, or none for a new one.
+    pub old: Option<RuleKey> = .None
+    pub site: str = ""
+    pub app: str = ""
+    pub target: str = ""
+}
+
+pub struct Panel {
+    pub visible: bool = false
+    /// The middle and the top of the card on the screen.
+    pub place: ui.app.Point = ui.app.Point { x: 0.0, y: 0.0 }
+    pub page: Page = .Main
+    pub typed: str = ""
+    /// The waiting or recent link the person clicked.
+    pub chosen: Card = .None
+    pub note: Note = Note {}
+    pub explain: bool = false
+    pub filter: str = ""
+    pub form: Form = Form {}
+    pub problem: Trouble = Trouble {}
+    /// Read again after every change, newest first.
+    pub rules: Vec<Rule> = []
+    pub unreadable: bool = false
+    pub default_target: str = ""
+    /// What would happen to the pasted link.
+    pub would: Vec<(str, bool)> = []
+    /// Just opened, so nothing was read yet.
+    pub fresh: bool = false
+    pub pictures: Vec<ui.ImageId> = []
+}
+
+@derive(Eq, Show)
+pub enum PanelMsg {
+    Toggle
+    Show
+    Close
+    /// The keyboard went to another window.
+    LostKeys
+    Escape
+    Typed { text: str }
+    Paste
+    Pick { id: str }
+    Digit { n: u64, always: bool }
+    Choose { card: Card }
+    Copy
+    ClearWaiting
+    ClearRecent
+    Go { page: Page }
+    Explain
+    Filter { text: str }
+    Rule { key: RuleKey }
+    Default
+    NoteButton
+    Fix { file: bool }
+    AddRule
+    Site { text: str }
+    FormApp
+    FormTarget
+    Save
+}
+
+/// The address typed or pasted. `github.com` counts too.
+pub fn typed_link(text: str) -> Option<WebLink> {
+    let t = text.trim()
+    if t.is_empty() || t.contains(" ") {
+        return .None
+    }
+    if t.contains("://") {
+        return WebLink.parse(t)
+    }
+    let host = t.split("/")[0]
+    if host.contains(".") || host.starts_with("localhost") { WebLink.parse("https://${t}") } else { .None }
+}
+
+/// The link the profiles act on: a pasted one, else the one clicked, else the oldest not opened, else the last opened.
+pub fn App.card(a: App) -> Card {
+    if typed_link(a.panel.typed).is_some() {
+        return .Pasted
+    }
+    match a.panel.chosen {
+        .Waiting { id } => for w in a.desk.waiting { if w.id == id { return .Waiting { id } } }
+        .Recent { id } => for o in a.desk.recent { if o.link.id == id { return .Recent { id } } }
+        _ => {}
+    }
+    for w in a.desk.waiting {
+        if w.later {
+            return .Waiting { id: w.id }
+        }
+    }
+    if a.desk.recent.is_empty() { .None } else { .Recent { id: a.desk.recent[0].link.id } }
+}
+
+/// The link of a card, as if it waited.
+priv fn App.card_link(a: App, card: Card) -> Option<WaitingLink> {
+    match card {
+        .None => .None
+        .Pasted => match typed_link(a.panel.typed) {
+            .Some(link) => .Some(WaitingLink { id: 0u64, url: link.url.clone(), app: "", arrived: 0i64, ask: false, later: true, failed: "" })
+            .None => .None
+        }
+        .Waiting { id } => {
+            for w in a.desk.waiting {
+                if w.id == id {
+                    return .Some(w.clone())
+                }
+            }
+            .None
+        }
+        .Recent { id } => {
+            for o in a.desk.recent {
+                if o.link.id == id {
+                    return .Some(o.link.clone())
+                }
+            }
+            .None
+        }
+    }
+}
+
+priv fn App.recent_entry(a: App, id: u64) -> Option<Opened> {
+    for o in a.desk.recent {
+        if o.link.id == id {
+            return .Some(o.clone())
+        }
+    }
+    .None
+}
+
+/// Reads again what the panel shows from files.
+pub fn App.load_panel(mut a: App) needs { std.sys.Fs, MacSys } {
+    a.panel.rules = []
+    a.panel.unreadable = false
+    match try load_rules(a.desk.dir) {
+        .Ok(book) => {
+            let n = book.rules.len()
+            for i in 0u64..n {
+                a.panel.rules.push(book.rules[n - 1u64 - i].clone())
+            }
+        }
+        .Err(_) => { a.panel.unreadable = true }
+    }
+    for r in a.panel.rules.clone() {
+        if r.key() is .Some(k) {
+            a.learn_app(k.app)
+        }
+    }
+    for o in a.desk.recent.clone() {
+        a.learn_app(o.link.app)
+    }
+    a.panel.default_target = match load_settings(a.desk.dir) { .Some(s) => s.default_target.clone(), .None => "" }
+    a.panel.problem = a.lasting_problem()
+    a.panel.would = match typed_link(a.panel.typed) { .Some(link) => a.would_words(link), .None => [] }
+    a.panel.fresh = false
+}
+
+pub fn App.learn_app(mut a: App, id: str) needs { MacSys } {
+    if !id.is_empty() && !a.apps.contains(id) {
+        a.apps.insert(id.clone(), app_name(id))
+    }
+}
+
+/// The most serious problem that lasts, or nothing.
+priv fn App.lasting_problem(a: App) -> Trouble needs { std.sys.Fs } {
+    if (try load_rules(a.desk.dir)) is .Err(e) {
+        return a.trouble(.RulesUnreadable { line: e.line })
+    }
+    if load_settings(a.desk.dir).is_none() {
+        return Trouble { text: "Your settings file has a mistake, so links ask first. Choosing below what happens if no rule matches writes a new one.", file: "settings.json" }
+    }
+    for p in a.desk.problems {
+        return match p {
+            .WaitingNotSaved => Trouble { text: "Links you have not opened cannot be saved right now. They are kept until Hatpeg quits." }
+            .MovedAside { name } => Trouble { text: "The saved ${if name == "waiting" { "links you had not opened" } else { "order of your profiles" }} could not be read. Hatpeg started afresh and kept the old file." }
+            .OrderNotSaved => Trouble { text: "The order of your profiles cannot be saved right now." }
+            .LastUsedNotSaved => Trouble { text: "Settings cannot be saved right now." }
+        }
+    }
+    Trouble {}
+}
+
+// ---- What is said about a link ----
+
+
+priv fn App.why_words(a: App, card: Card, link: WaitingLink) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    if !(a.apps.get(link.app) ?? "").is_empty() {
+        out.push(("From ${a.app_label(link.app)}. ", false))
+    }
+    match card {
+        .Recent { id } => if a.recent_entry(id) is .Some(o) {
+            out.push(("Opened in ", false))
+            out.push((a.profile_name(o.target), true))
+            out.push((match o.why {
+                .Picked => ": you chose it."
+                .Rule { rule } => ": rule for ${match rule.key() { .Some(k) => a.rule_words(k), .None => "it" }}."
+                .Default => ": no rule matched."
+                .OnlyChoice => ": your only choice."
+            }, false))
+        }
+        .Waiting { .. } => out.push((if link.failed.is_empty() { "Not opened yet." } else { "${link.failed} did not open. Your link is still here." }, false))
+        .Pasted => {
+            for w in a.panel.would {
+                out.push(w.clone())
+            }
+        }
+        .None => {}
+    }
+    out
+}
+
+/// What would happen to a pasted link. A rule that names an app needs the app, so those are said apart.
+pub fn App.would_words(a: App, link: WebLink) -> Vec<(str, bool)> needs { std.sys.Fs } {
+    let out: Vec<(str, bool)> = []
+    let plain = ""
+    match a.desk.decide(link, .None) {
+        .Open { profile, why } => {
+            plain = profile.id()
+            out.push(("Would open in ", false))
+            out.push((profile.name.clone(), true))
+            out.push((match why {
+                .Rule { rule } => ": rule for ${match rule.key() { .Some(k) => a.rule_words(k), .None => "it" }}."
+                .Default => ": no rule matches."
+                .OnlyChoice => ": your only choice."
+                .Picked => "."
+            }, false))
+        }
+        .Ask { why } => out.push((match why {
+            .NoRule => "Would ask you: no rule matches."
+            other => "Would ask you. ${a.trouble(other).text}"
+        }, false))
+    }
+    for r in a.panel.rules {
+        let .Some(key) = r.key() else { continue }
+        if key.app.is_empty() || !key.covers(link, .Some(key.app.clone())) {
+            continue
+        }
+        if a.desk.decide(link, .Some(key.app.clone())) is .Open { profile, .. } {
+            if profile.id() != plain {
+                out.push((" From ${a.app_label(key.app)}, it would open in ", false))
+                out.push((profile.name.clone(), true))
+                out.push((".", false))
+                break
+            }
+        }
+    }
+    out
+}
+
+priv fn ago(then: i64, now: i64) -> str {
+    let s = now - then
+    if s < 60i64 { "Just now" } else if s < 3600i64 { "${s / 60i64} min ago" } else { "${s / 3600i64} h ago" }
+}
+
+// ---- What the panel does ----
+
+/// The rule "Always" makes for a card's link: the one that sent it there, else the best suggestion.
+priv fn App.card_key(a: App, card: Card) -> Option<RuleKey> {
+    if card is .Recent { id } && a.recent_entry(id) is .Some(o) && o.why is .Rule { rule } {
+        return rule.key()
+    }
+    let .Some(link) = a.card_link(card) else { return .None }
+    let offers = suggested(link)
+    if offers.is_empty() { .None } else { .Some(offers[0].clone()) }
+}
+
+priv fn App.panel_pick(mut a: App, id: str, always: bool, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    let card = a.card()
+    let .Some(link) = a.card_link(card) else { return }
+    let .Some(slot) = a.desk.catalog.find(id) else { return }
+    if !slot.opens() {
+        return
+    }
+    let into = slot.profile.name.clone()
+    let key: Option<RuleKey> = if always { a.card_key(card) } else { .None }
+    a.panel.note = Note {}
+    let old: Option<Opened> = if card is .Recent { id: r } { a.recent_entry(r) } else { .None }
+    let result = match card {
+        .Pasted => match typed_link(a.panel.typed) {
+            .Some(web) => a.desk.open_now(web, id, key, now_seconds())
+            .None => PickResult.DidNotOpen
+        }
+        .Waiting { id: w } => a.desk.pick(w, id, key)
+        .Recent { id: r } => a.desk.reopen(r, id, key)
+        .None => PickResult.DidNotOpen
+    }
+    if result is .DidNotOpen {
+        a.panel.note = Note { text: "${slot.profile.browser.name} did not open." }
+        return
+    }
+    if !(card is .Recent) {
+        a.panel.typed = ""
+        a.panel.chosen = .None
+        // Show the one just opened, although others may still wait.
+        if !a.desk.recent.is_empty() {
+            a.panel.chosen = .Recent { id: a.desk.recent[0].link.id }
+        }
+    }
+    if key is .Some(k) {
+        if result is .RuleNotSaved {
+            a.notify("Could not save the rule. Your link opened anyway.", "Try again", .SaveRule { key: k.clone(), target: id.clone() }, mut cmds)
+        } else {
+            a.say_rule(k, into, "", mut cmds)
+        }
+        return
+    }
+    let .Some(before) = old else { return }
+    if before.target == id {
+        return
+    }
+    let was = a.profile_name(before.target)
+    if before.made is .Some(k) && a.panel_target(k) == .Some(id.clone()) {
+        a.say_rule(k, into, was, mut cmds)
+        return
+    }
+    if before.why is .Rule { rule } && rule.key() is .Some(k) {
+        a.panel.note = Note { text: "Change the rule for ${a.rule_words(k)} to ${into}?", button: "Change rule", key: k.clone(), target: id.clone() }
+        return
+    }
+    a.panel.note = Note { text: "Also opened in ${into}. The first tab is still open in ${was}." }
+    if a.card_key(card) is .Some(k) {
+        let what = a.always_words(k)
+        a.panel.note.button = "${what[0u64..(what.len() - 5u64)]} in ${into}"
+        a.panel.note.key = k.clone()
+        a.panel.note.target = id.clone()
+    }
+}
+
+priv fn App.panel_target(a: App, key: RuleKey) -> Option<str> needs { std.sys.Fs } {
+    match try load_rules(a.desk.dir) { .Ok(book) => book.target(key), .Err(_) => .None }
+}
+
+/// The notice after a rule was saved.
+pub fn App.say_rule(mut a: App, key: RuleKey, into: str, was: str, mut cmds: ui.Cmds<Msg>) needs { MacSys } {
+    a.notify("${a.opens_words(key, into)}${if was.is_empty() { "" } else { ", not ${was}" }}", "Undo", .Undo, mut cmds)
+}
+
+/// The rule the form describes, or why it is not one yet.
+pub fn App.form_rule(a: App) -> Result<RuleKey, str> {
+    let f = a.panel.form
+    let site = f.site.trim()
+    if site.is_empty() {
+        return if f.app.is_empty() { .Err("") } else { .Ok(RuleKey { app: f.app.clone() }) }
+    }
+    if site.contains("*") {
+        return .Err("Leave out the *. A site already includes its subdomains.")
+    }
+    match LinkPattern.parse(site) {
+        .Some(p) => .Ok(RuleKey { site: .Some(p.clone()), app: f.app.clone() })
+        .None => .Err("Enter a site, such as github.com")
+    }
+}
+
+/// Another rule with the same site and app, which saving would replace.
+priv fn App.form_clash(a: App, key: RuleKey) -> Option<str> {
+    if a.panel.form.old == .Some(key.clone()) {
+        return .None
+    }
+    for r in a.panel.rules {
+        if r.key() == .Some(key.clone()) {
+            return .Some(r.target.clone())
+        }
+    }
+    .None
+}
+
+pub fn App.panel_update(mut a: App, msg: PanelMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    match msg {
+        .Toggle => if a.panel.visible { a.close_panel() } else { a.show_panel() }
+        .Show => a.show_panel()
+        .Close => a.close_panel()
+        .LostKeys => if !has_keys(PANEL_TITLE) { a.close_panel() }
+        .Escape => {
+            if a.panel.page is .Main && a.panel.typed.is_empty() {
+                a.close_panel()
+            }
+            a.panel.page = .Main
+            a.panel.typed = ""
+            cmds.focus(ui.Id.none())
+        }
+        .Typed { text } => {
+            // A whole address that came at once was pasted: the next key is a profile's number.
+            let pasted = a.panel.typed.is_empty() && text.len() > 8u64 && typed_link(text).is_some()
+            a.panel.typed = text.clone()
+            a.panel.note = Note {}
+            if pasted {
+                cmds.focus(ui.Id.none())
+            }
+        }
+        .Paste => {
+            a.panel.typed = pasted_text().trim()
+            a.panel.note = Note {}
+            a.panel.page = .Main
+        }
+        .Pick { id } => if !a.second_click() { a.panel_pick(id, MacSys.click_command() == 1i32, mut cmds) }
+        .Digit { n, always } => {
+            let slots = a.places()
+            if a.panel.page is .Main && n <= slots.len() && !slots[n - 1u64].hidden {
+                a.panel_pick(slots[n - 1u64].profile.id(), always, mut cmds)
+            }
+        }
+        .Choose { card } => {
+            a.panel.chosen = card
+            a.panel.typed = ""
+            a.panel.note = Note {}
+            a.panel.page = .Main
+        }
+        .Copy => if a.card_link(a.card()) is .Some(link) {
+            copy_text(link.url)
+            speak("Link copied.")
+        }
+        .ClearWaiting => a.desk.clear_put_off()
+        .ClearRecent => {
+            a.desk.recent = []
+            a.panel.page = .Main
+        }
+        .Go { page } => { a.panel.page = page }
+        .Explain => { a.panel.explain = !a.panel.explain }
+        .Filter { text } => { a.panel.filter = text.clone() }
+        .Rule { key } => { a.menu = .Some(.Rule { key: key.clone() }) }
+        .Default => { a.menu = .Some(.Default) }
+        .NoteButton => {
+            let note = a.panel.note.clone()
+            let saved: Option<()> = try a.desk.save_rule(note.key, note.target)
+            a.panel.note = if saved.is_none() { Note { text: "Could not save the rule." } } else { Note {} }
+            if saved.is_some() {
+                a.say_rule(note.key, a.profile_name(note.target), "", mut cmds)
+            }
+        }
+        .Fix { file } => {
+            if file {
+                show_file(std.path.join(a.desk.dir, a.panel.problem.file))
+            } else {
+                a.last_good(mut cmds)
+            }
+        }
+        .AddRule => {
+            a.panel.form = Form {}
+            if typed_link(a.panel.typed) is .Some(link) {
+                a.panel.form.site = shown_host(link)
+            }
+            a.panel.page = .Edit
+        }
+        .Site { text } => { a.panel.form.site = text.clone() }
+        .FormApp => { a.menu = .Some(.FormApp) }
+        .FormTarget => { a.menu = .Some(.FormTarget) }
+        .Save => {
+            let .Ok(key) = a.form_rule() else { return }
+            let target = a.panel.form.target.clone()
+            if target.is_empty() {
+                return
+            }
+            let saved: Option<()> = if a.panel.form.old is .Some(old) { try a.desk.replace_rule(old, key, target) } else { try a.desk.save_rule(key, target) }
+            if saved.is_none() {
+                a.notify("Could not save the rule.", "", .Undo, mut cmds)
+                return
+            }
+            a.panel.page = .Main
+            a.say_rule(key, a.profile_name(target), "", mut cmds)
+        }
+    }
+}
+
+priv fn App.show_panel(mut a: App) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    a.desk.refresh_profiles(now_seconds())
+    a.panel.place = panel_place(CARD_W + 24.0)
+    a.panel.visible = true
+    a.panel.fresh = true
+    a.panel.page = .Main
+    a.panel.typed = ""
+    a.panel.chosen = .None
+    a.panel.note = Note {}
+    a.panel.filter = ""
+    a.keys = number_keys()
+}
+
+priv fn App.close_panel(mut a: App) {
+    a.panel.visible = false
+    a.panel.typed = ""
+}
+
+/// The menus of the panel. Choosing gives the line's number to `panel_chose`.
+pub fn App.panel_menu(a: App, menu: MenuId) -> Vec<MenuLine> {
+    let out: Vec<MenuLine> = []
+    match menu {
+        .Rule { key } => {
+            let target = ""
+            for r in a.panel.rules {
+                if r.key() == .Some(key.clone()) {
+                    target = r.target.clone()
+                }
+            }
+            a.profile_lines(mut out, target)
+            out.push(MenuLine { text: "-" })
+            out.push(MenuLine { text: "Edit site or app…" })
+            out.push(MenuLine { text: "Remove rule" })
+        }
+        .Default => {
+            out.push(MenuLine { text: "Ask me", ticked: a.panel.default_target.is_empty() })
+            a.profile_lines(mut out, a.panel.default_target)
+        }
+        .FormTarget => a.profile_lines(mut out, a.panel.form.target)
+        .FormApp => {
+            out.push(MenuLine { text: "Any app", ticked: a.panel.form.app.is_empty() })
+            for id in a.known_apps() {
+                out.push(MenuLine { text: a.app_label(id), ticked: id == a.panel.form.app })
+            }
+            out.push(MenuLine { text: "Choose…" })
+        }
+        _ => {}
+    }
+    out
+}
+
+priv fn App.profile_lines(a: App, mut out: Vec<MenuLine>, target: str) {
+    for s in a.places() {
+        let note = if s.profile.browser.kind is .App { "opens its last used profile" } else { browser_line(s.profile) }
+        out.push(MenuLine { text: "${s.profile.name}  (${note})", ticked: s.profile.id() == target, off: !s.opens() })
+    }
+}
+
+/// Apps that links came from, newest first, then those in rules.
+priv fn App.known_apps(a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for o in a.desk.recent {
+        if !o.link.app.is_empty() && !out.contains(o.link.app) {
+            out.push(o.link.app.clone())
+        }
+    }
+    for r in a.panel.rules {
+        if r.key() is .Some(k) && !k.app.is_empty() && !out.contains(k.app) {
+            out.push(k.app.clone())
+        }
+    }
+    if !a.panel.form.app.is_empty() && !out.contains(a.panel.form.app) {
+        out.push(a.panel.form.app.clone())
+    }
+    out
+}
+
+pub fn App.panel_chose(mut a: App, menu: MenuId, line: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, BrowserHost, MacSys } {
+    let slots = a.places()
+    match menu {
+        .Rule { key } => {
+            if line < slots.len() {
+                let id = slots[line].profile.id()
+                let saved: Option<()> = try a.desk.save_rule(key, id)
+                if saved.is_none() {
+                    a.notify("Could not save the rule.", "", .Undo, mut cmds)
+                } else {
+                    a.say_rule(key, slots[line].profile.name, "", mut cmds)
+                }
+            } else if line == slots.len() + 1u64 {
+                let target = a.panel_target(key) ?? ""
+                a.panel.form = Form { old: .Some(key.clone()), site: match key.site { .Some(s) => s.text(), .None => "" }, app: key.app.clone(), target }
+                a.panel.page = .Edit
+            } else {
+                let gone: Option<()> = try a.desk.remove_rule(key)
+                if gone.is_none() {
+                    a.notify("Could not remove the rule.", "", .Undo, mut cmds)
+                } else {
+                    a.notify("Rule for ${a.rule_words(key)} removed", "Undo", .Undo, mut cmds)
+                }
+            }
+        }
+        .Default => {
+            let id = if line == 0u64 { "" } else { slots[line - 1u64].profile.id() }
+            let saved: Option<()> = try a.desk.set_default(id)
+            if saved.is_none() {
+                a.notify("Could not save the default.", "", .Undo, mut cmds)
+            } else if line == 0u64 {
+                a.notify("Links without a rule ask you", "Undo", .Undo, mut cmds)
+            } else {
+                a.notify("Links without a rule open in ${slots[line - 1u64].profile.name}. Hold Fn while clicking to choose.", "Undo", .Undo, mut cmds)
+            }
+        }
+        .FormTarget => { a.panel.form.target = slots[line].profile.id() }
+        .FormApp => {
+            let apps = a.known_apps()
+            if line == 0u64 {
+                a.panel.form.app = ""
+            } else if line <= apps.len() {
+                a.panel.form.app = apps[line - 1u64].clone()
+            } else {
+                let id = choose_app(PANEL_TITLE)
+                if !id.is_empty() {
+                    a.learn_app(id)
+                    a.panel.form.app = move id
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+// ---- What the panel looks like ----
+
+/// One thing in the panel, from top to bottom, with its height.
+@derive(Eq)
+enum Part {
+    Problem { lines: Vec<str>, buttons: bool }
+    Field
+    NotWeb
+    WaitingHead
+    WaitingRow { id: u64 }
+    WaitingNote { more: u64 }
+    CardHead
+    Why { lines: Vec<Vec<(str, bool)>> }
+    Strip { rows: u64 }
+    NoteBox { lines: Vec<str>, button: bool }
+    Nothing
+    Gap { line: bool }
+    RulesHead
+    Explain { lines: Vec<str> }
+    NoRules { lines: Vec<str> }
+    Filter
+    Rules { shown: u64 }
+    Default
+    Footer
+    Title { text: str, clear: bool }
+    RecentRow { id: u64 }
+    FormSite
+    FormApp
+    FormTarget
+    Preview { lines: Vec<str> }
+    FormButtons
+}
+
+priv fn Part.height(p: Part) -> f32 {
+    match p {
+        .Problem { lines, buttons } => 32.0 + 20.0 * lines.len().to_f32() + (if buttons { 36.0 } else { 0.0 })
+        .Field => 50.0
+        .NotWeb => 26.0
+        .WaitingHead => 34.0
+        .WaitingRow { .. } => 34.0
+        .WaitingNote { .. } => 26.0
+        .CardHead => 36.0
+        .Why { lines } => 8.0 + 21.0 * lines.len().to_f32()
+        .Strip { rows } => 8.0 + STRIP_ROW * rows.to_f32()
+        .NoteBox { lines, button } => 36.0 + 20.0 * lines.len().to_f32() + (if button { 50.0 } else { 0.0 })
+        .Nothing => 30.0
+        .Gap { .. } => 17.0
+        .RulesHead => 36.0
+        .Explain { lines } => 8.0 + 20.0 * lines.len().to_f32()
+        .NoRules { lines } => 12.0 + 20.0 * lines.len().to_f32()
+        .Filter => 44.0
+        .Rules { shown } => ROW_H2 * shown.to_f32()
+        .Default => 50.0
+        .Footer => 40.0
+        .Title { .. } => 40.0
+        .RecentRow { .. } => ROW_H2
+        .FormSite => 70.0
+        .FormApp => 48.0
+        .FormTarget => 48.0
+        .Preview { lines } => 16.0 + 20.0 * lines.len().to_f32()
+        .FormButtons => 48.0
+    }
+}
+
+pub const STRIP_ROW: f32 = 64.0
+
+/// Rules the filter lets through.
+priv fn App.shown_rules(a: App) -> Vec<Rule> {
+    let find = ascii_lower(a.panel.filter.trim())
+    let out: Vec<Rule> = []
+    for r in a.panel.rules {
+        let .Some(key) = r.key() else { continue }
+        if find.is_empty() || ascii_lower("${a.rule_words(key)} ${a.profile_name(r.target)}").contains(find) {
+            out.push(r.clone())
+        }
+    }
+    out
+}
+
+/// Breaks words of two weights into lines.
+priv fn rich_lines(mut v: ui.View<Msg>, words: Vec<(str, bool)>, width: f32) -> Vec<Vec<(str, bool)>> {
+    let out: Vec<Vec<(str, bool)>> = []
+    let line: Vec<(str, bool)> = []
+    let used: f32 = 0.0
+    for (text, bold) in words {
+        let f = font(Type { pt: 14.0, weight: if bold { .Semibold } else { .Regular } })
+        let piece = ""
+        let start: u64 = 0
+        while start < text.len() {
+            // One word with the space after it.
+            let end = start
+            while end < text.len() && text.byte(end) != 32u8 {
+                end += 1u64
+            }
+            if end < text.len() {
+                end += 1u64
+            }
+            let word = text[start..end].clone()
+            let w = v.measure_text(word, f)
+            if used > 0.0 && used + v.measure_text(word.trim(), f) > width {
+                if !piece.is_empty() {
+                    line.push((move piece, bold))
+                }
+                out.push(move line)
+                line = []
+                piece = ""
+                used = 0.0
+            }
+            used += w
+            piece.push(word)
+            start = end
+        }
+        if !piece.is_empty() {
+            line.push((move piece, bold))
+        }
+    }
+    if !line.is_empty() {
+        out.push(move line)
+    }
+    out
+}
+
+priv fn App.parts(a: App, mut v: ui.View<Msg>) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let f = font(Type { pt: 14.0 })
+    match a.panel.page {
+        .Recent => {
+            out.push(.Title { text: "Recent", clear: true })
+            for o in a.desk.recent {
+                out.push(.RecentRow { id: o.link.id })
+            }
+            if a.desk.recent.is_empty() {
+                out.push(.NoRules { lines: ["Nothing opened yet."] })
+            }
+            out.push(.NoRules { lines: paragraph(mut v, "Kept in memory only, and forgotten when Hatpeg quits.", f, TEXT_W) })
+            return out
+        }
+        .Edit => {
+            out.push(.Title { text: if a.panel.form.old.is_some() { "Edit rule" } else { "Add rule" }, clear: false })
+            out.push(.FormSite)
+            out.push(.FormApp)
+            out.push(.FormTarget)
+            out.push(.Preview { lines: paragraph(mut v, a.form_words(), f, TEXT_W) })
+            out.push(.FormButtons)
+            return out
+        }
+        .Main => {}
+    }
+    if !a.panel.problem.text.is_empty() {
+        out.push(.Problem { lines: paragraph(mut v, a.panel.problem.text, f, TEXT_W - 50.0), buttons: a.panel.problem.last_good || !a.panel.problem.file.is_empty() })
+    }
+    out.push(.Field)
+    if a.panel.typed.contains("://") && typed_link(a.panel.typed).is_none() {
+        out.push(.NotWeb)
+    }
+    let waiting = a.desk.waiting.filter { w => w.later }
+    if !waiting.is_empty() {
+        out.push(.WaitingHead)
+        for i in 0u64..std.num.min(waiting.len(), MOST_WAITING) {
+            out.push(.WaitingRow { id: waiting[i].id })
+        }
+        out.push(.WaitingNote { more: if waiting.len() > MOST_WAITING { waiting.len() - MOST_WAITING } else { 0u64 } })
+    }
+    let card = a.card()
+    if a.card_link(card) is .Some(link) {
+        out.push(.CardHead)
+        out.push(.Why { lines: rich_lines(mut v, a.why_words(card, link), TEXT_W - 60.0) })
+        out.push(.Strip { rows: strip_rows(a.places().len()) })
+        if !a.panel.note.text.is_empty() {
+            out.push(.NoteBox { lines: paragraph(mut v, a.panel.note.text, f, TEXT_W - 36.0), button: !a.panel.note.button.is_empty() })
+        }
+    } else {
+        out.push(.Nothing)
+    }
+    out.push(.Gap { line: true })
+    out.push(.RulesHead)
+    if a.panel.explain {
+        out.push(.Explain { lines: paragraph(mut v, "The most exact site wins. If two rules name the same site, the one that also names an app wins.", f, TEXT_W) })
+    }
+    if a.panel.unreadable {
+        out.push(.NoRules { lines: paragraph(mut v, "Your rules are safe but cannot be read.", f, TEXT_W) })
+    } else if a.panel.rules.is_empty() {
+        out.push(.NoRules { lines: paragraph(mut v, "No rules yet. Hold ⌘ when you choose a profile, and it becomes a rule.", f, TEXT_W) })
+    } else {
+        if a.panel.rules.len() >= 12u64 {
+            out.push(.Filter)
+        }
+        out.push(.Rules { shown: std.num.max(1u64, std.num.min(a.shown_rules().len(), MOST_RULES)) })
+    }
+    out.push(.Default)
+    out.push(.Gap { line: true })
+    out.push(.Footer)
+    out
+}
+
+/// What saving the form would do, or what is missing.
+priv fn App.form_words(a: App) -> str {
+    let f = a.panel.form
+    match a.form_rule() {
+        .Err(why) => if why.is_empty() { "Enter a site, choose an app, or both." } else { why.clone() }
+        .Ok(key) => {
+            if a.form_clash(key) is .Some(target) {
+                return "This rule exists and opens in ${a.profile_name(target)}."
+            }
+            let where_from = if f.app.is_empty() { "any app" } else { a.app_label(f.app) }
+            let what = match key.site { .Some(s) => "Links to ${s.text()} from ${where_from}", .None => "All links from ${where_from}" }
+            if f.target.is_empty() { "${what} open in… Choose a profile." } else { "${what} open in ${a.profile_name(f.target)}." }
+        }
+    }
+}
+
+priv fn strip_rows(count: u64) -> u64 { std.num.max(1u64, (count + 5u64) / 6u64) }
+
+pub fn App.panel_size(a: App, mut v: ui.View<Msg>) -> ui.Size {
+    let h: f32 = 2.0 * 14.0
+    for p in a.parts(mut v) {
+        h += p.height()
+    }
+    ui.Size { w: CARD_W + 2.0 * SIDE, h: h + ABOVE + BELOW }
+}
+
+/// The panel's shadow. It is all blur, so one pixel for each point is enough.
+fn panel_shadow(size: ui.Size, light: bool) -> svg.Surface {
+    let card = layer("<rect x='${SIDE + 6.0}' y='${ABOVE + 6.0}' width='${CARD_W - 12.0}' height='${size.h - ABOVE - BELOW - 12.0}' rx='18'/>", 0.0, 0.0, size.w, size.h, size.w / 2.0, size.h / 2.0)
+    shadow(card, 9.0, 8.0, 0u8, 0u8, 0u8, if light { 0.34 } else { 0.6 })
+}
+
+/// The size of one row of the theme's strip, which reaches a little past the card.
+pub fn strip_size() -> ui.Size { ui.Size { w: CARD_W + 24.0, h: STRIP_ROW } }
+
+struct Pen {
+    p: Palette
+    plain: ui.StyleId
+    quiet: ui.StyleId
+    bold: ui.StyleId
+}
+
+priv fn pen(mut v: ui.View<Msg>, p: Palette) -> Pen {
+    Pen {
+        p
+        plain: ink(mut v, Type { pt: 14.0 }, p.text)
+        quiet: ink(mut v, Type { pt: 14.0 }, p.quiet)
+        bold: ink(mut v, Type { pt: 14.0, weight: .Semibold }, p.text)
+    }
+}
+
+@derive(Copy, Eq)
+enum Look { Text, Soft, Main, Row }
+
+/// A button. Tab reaches it and its border shows that.
+fn press(mut v: ui.View<Msg>, key: str, label: str, pen: Pen, look: Look, box: ui.Box, move msg: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let p = pen.p
+    let base = ui.Style { corners: .Squircle, radius: 10.0, border_w: 2.0, border: .Some(rgb(if look is .Main { p.accent } else if look is .Soft { p.soft } else { p.card })), pressed_border: .Some(rgb(p.text)), hover_bg: .Some(rgb(if look is .Main { p.accent } else { p.soft })), hover_border: .Some(rgb(if look is .Main { p.accent } else { p.soft })), pad: ui.Insets.xy(if look is .Text { 6.0 } else { 12.0 }, 0.0) }
+    let st = v.style(match look {
+        .Main => ui.Style { bg: .Some(rgb(p.accent)), ..base }
+        .Soft => ui.Style { bg: .Some(rgb(p.soft)), ..base }
+        _ => base
+    })
+    let b = box
+    b.style = st
+    b.align = .Center
+    v.row(key, b) { mut v =>
+        v.on_click(move msg)
+        v.describe_label(label)
+        body(mut v)
+    }
+}
+
+priv fn text_button(mut v: ui.View<Msg>, key: str, text: str, pen: Pen, look: Look, move msg: Msg) {
+    let st = if look is .Main { ink(mut v, Type { pt: 14.0, weight: .Semibold }, pen.p.on_accent) } else { pen.plain }
+    press(mut v, key, text, pen, look, ui.Box { w: .Hug, h: .Fixed { pt: 30.0 } }, move msg) { mut v => quiet_text(mut v, "t", text, st) }
+}
+
+pub fn draw_panel(a: App, mut v: ui.View<Msg>) {
+    if !a.panel.visible {
+        return
+    }
+    let p = a.palette()
+    let size = a.panel_size(mut v)
+    let n = pen(mut v, p)
+    a.panel_keys(mut v)
+    v.stack("panel", ui.Box.fixed(size.w, size.h)) { mut v =>
+        let card = v.style(ui.Style { bg: .Some(rgb(p.card)), border: .Some(rgb(p.soft)), border_w: 1.0, corners: .Squircle, radius: 22.0 })
+        draw_paint(mut v, a.panel.pictures.view_of(), [.Picture { at: ui.Rect.new(0.0, 0.0, size.w, size.h), picture: 0u64 }])
+        place(mut v, "card", ui.Rect.new(SIDE, ABOVE, CARD_W, size.h - ABOVE - BELOW), .Start) { mut v =>
+            v.row("fill", ui.Box { w: .Fill, h: .Fill, style: card }) { mut v => v.decorative() }
+        }
+        let y = ABOVE + 14.0
+        let parts = a.parts(mut v)
+        for i in 0u64..parts.len() {
+            let h = parts[i].height()
+            draw_part(a, mut v, "part-${i}", parts[i], ui.Rect.new(SIDE + IN, y, TEXT_W, h), n)
+            y += h
+        }
+    }
+}
+
+priv fn App.panel_keys(a: App, mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    for i in 0u64..9u64 {
+        for ch in digit_chars(a, i) {
+            v.key(.Char { ch }, ui.Mods {}, .Panel { msg: .Digit { n: i + 1u64, always: false } })
+            v.key(.Char { ch }, cmd, .Panel { msg: .Digit { n: i + 1u64, always: true } })
+        }
+    }
+    v.key(.Escape, ui.Mods {}, .Panel { msg: .Escape })
+    v.key(.Char { ch: 118u32 }, cmd, .Panel { msg: .Paste })
+    v.key(.Char { ch: 99u32 }, cmd, .Panel { msg: .Copy })
+    v.key(.Char { ch: 113u32 }, cmd, .Mac { action: .Quit })
+}
+
+/// A row in a list that opens something: words on the left, a profile on the right.
+priv fn list_row(a: App, mut v: ui.View<Msg>, key: str, top: str, below: str, target: str, when: str, n: Pen, move msg: Msg) {
+    let small = ink(mut v, Type { pt: 12.0 }, n.p.quiet)
+    let left = fit(mut v, top, font(Type { pt: 14.0 }), 218.0, false)
+    let name = fit(mut v, if when.is_empty() { a.profile_name(target) } else { when }, font(Type { pt: 14.0 }), 132.0, false)
+    press(mut v, key, "${top}${if below.is_empty() { "" } else { " ${below}" }}, ${a.profile_name(target)}${if when.is_empty() { "" } else { ", ${when}" }}", n, .Row, ui.Box { w: .Fixed { pt: TEXT_W + 20.0 }, h: .Fixed { pt: ROW_H2 } }, move msg) { mut v =>
+        v.col("what", ui.Box { w: .Fixed { pt: 226.0 }, h: .Hug }) { mut v =>
+            quiet_text(mut v, "a", left, n.plain)
+            if !below.is_empty() {
+                quiet_text(mut v, "b", below, small)
+            }
+        }
+        draw_mark(a, mut v, target)
+        v.row("space", ui.Box { w: .Fixed { pt: 8.0 }, h: .Hug }) { mut v => v.decorative() }
+        quiet_text(mut v, "to", name, if when.is_empty() { n.plain } else { n.quiet })
+    }
+}
+
+/// A profile's small picture, the same as in the picker.
+priv fn draw_mark(a: App, mut v: ui.View<Msg>, target: str) {
+    let t = a.theme.theme()
+    let at: Option<u64> = .None
+    let slots = a.places()
+    for i in 0u64..slots.len() {
+        if slots[i].profile.id() == target && slots[i].opens() {
+            at = .Some(i)
+        }
+    }
+    let picture = (t.mark)(at)
+    v.row("mark", ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center }) { mut v =>
+        v.decorative()
+        if picture < a.panel.pictures.len() {
+            v.image("i", ui.Size { w: 38.0, h: 34.6 }, a.panel.pictures[picture])
+        }
+    }
+}
+
+priv fn lines_of(mut v: ui.View<Msg>, lines: [str], r: ui.Rect, st: ui.StyleId) {
+    for i in 0u64..lines.len() {
+        place(mut v, "line-${i}", ui.Rect.new(r.x, r.y + 20.0 * i.to_f32(), r.w, 20.0), .Start) { mut v => v.text("t", lines[i], st) }
+    }
+}
+
+/// A box with a filled background, for problems and notes.
+priv fn soft_box(mut v: ui.View<Msg>, r: ui.Rect, p: Palette) {
+    let st = v.style(ui.Style { bg: .Some(rgb(p.soft)), corners: .Squircle, radius: 14.0 })
+    place(mut v, "soft", r, .Start) { mut v => v.row("fill", ui.Box { w: .Fill, h: .Fill, style: st }) { mut v => v.decorative() } }
+}
+
+priv fn draw_part(a: App, mut v: ui.View<Msg>, key: str, part: Part, r: ui.Rect, n: Pen) {
+    let p = n.p
+    v.stack(key, ui.Box { w: .Fill, h: .Fill }) { mut v => match part {
+        .Problem { lines, buttons } => {
+            soft_box(mut v, ui.Rect.new(r.x - 6.0, r.y, r.w + 12.0, r.h - 10.0), p)
+            place(mut v, "sign", ui.Rect.new(r.x + 6.0, r.y + 12.0, 18.0, 18.0), .Center) { mut v => warning(mut v, p) }
+            lines_of(mut v, lines.view_of(), ui.Rect.new(r.x + 34.0, r.y + 11.0, r.w - 40.0, r.h), n.plain)
+            if buttons {
+                place(mut v, "fixes", ui.Rect.new(r.x + 22.0, r.y + 14.0 + 20.0 * lines.len().to_f32(), r.w - 40.0, 32.0), .Start) { mut v =>
+                    if a.panel.problem.last_good {
+                        text_button(mut v, "good", "Use last good copy", n, .Soft, .Panel { msg: .Fix { file: false } })
+                    }
+                    if !a.panel.problem.file.is_empty() {
+                        text_button(mut v, "file", "Show file", n, .Soft, .Panel { msg: .Fix { file: true } })
+                    }
+                }
+            }
+        }
+        .Field => text_input(mut v, "field", ui.Rect.new(r.x - 6.0, r.y, r.w + 12.0, 40.0), "Paste a link or type a site", a.panel.typed, p) { move s => .Panel { msg: .Typed { text: s } } }
+        .NotWeb => place(mut v, "not", ui.Rect.new(r.x, r.y - 4.0, r.w, 20.0), .Start) { mut v => v.text("t", "Hatpeg opens web links only.", n.quiet) }
+        .WaitingHead => {
+            let count = a.desk.waiting.filter { w => w.later }.len()
+            place(mut v, "head", ui.Rect.new(r.x, r.y, r.w + 6.0, r.h), .Start) { mut v =>
+                v.text("t", if count == 1u64 { "1 link not opened" } else { "${count} links not opened" }, n.bold)
+                v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+                text_button(mut v, "clear", "Clear", n, .Text, .Panel { msg: .ClearWaiting })
+            }
+        }
+        .WaitingRow { id } => {
+            let .Some(w) = a.card_link(.Waiting { id }) else { return }
+            let .Some(link) = WebLink.parse(w.url) else { return }
+            let on = a.card() == Card.Waiting { id }
+            let site = fit(mut v, shown_host(link), font(Type { pt: 14.0 }), 260.0, true)
+            let when = ago(w.arrived, a.now)
+            place(mut v, "row", ui.Rect.new(r.x - 10.0, r.y, r.w + 20.0, r.h), .Start) { mut v =>
+                press(mut v, "press", "${site}, ${when}", n, if on { .Soft } else { .Row }, ui.Box { w: .Fill, h: .Fixed { pt: 32.0 } }, .Panel { msg: .Choose { card: .Waiting { id } } }) { mut v =>
+                    quiet_text(mut v, "a", site, if on { n.bold } else { n.plain })
+                    v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+                    quiet_text(mut v, "b", when, n.quiet)
+                }
+            }
+        }
+        .WaitingNote { more } => {
+            let small = ink(mut v, Type { pt: 12.0 }, p.quiet)
+            place(mut v, "note", ui.Rect.new(r.x, r.y, r.w, 20.0), .Start) { mut v => v.text("t", "${if more > 0u64 { "And ${more} more. " } else { "" }}Kept on this Mac for a day.", small) }
+        }
+        .CardHead => {
+            let .Some(w) = a.card_link(a.card()) else { return }
+            let .Some(link) = WebLink.parse(w.url) else { return }
+            let title = ink(mut v, Type { pt: 20.0, weight: .Bold }, p.text)
+            let when = if w.arrived == 0i64 { "" } else { ago(w.arrived, a.now) }
+            let host = fit(mut v, shown_host(link), font(Type { pt: 20.0, weight: .Bold }), r.w - 100.0, true)
+            let left = r.w - v.measure_text(host, font(Type { pt: 20.0, weight: .Bold })) - v.measure_text(when, font(Type { pt: 14.0 })) - 24.0
+            let path = if link.path == "/" || left < 40.0 { "" } else { fit(mut v, link.path, font(Type { pt: 14.0 }), left, false) }
+            place(mut v, "head", ui.Rect.new(r.x, r.y + 6.0, r.w, 30.0), .Start) { mut v =>
+                v.text("site", host, title)
+                v.row("space", ui.Box { w: .Fixed { pt: 5.0 }, h: .Hug }) { mut v => v.decorative() }
+                if !path.is_empty() {
+                    v.text("path", path, n.quiet)
+                }
+                v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+                if !when.is_empty() {
+                    v.text("when", when, n.quiet)
+                }
+            }
+        }
+        .Why { lines } => {
+            for i in 0u64..lines.len() {
+                let whole = ""
+                for (text, _b) in lines[i] {
+                    whole.push(text)
+                }
+                place(mut v, "why-${i}", ui.Rect.new(r.x, r.y + 21.0 * i.to_f32(), r.w - 60.0, 21.0), .Start) { mut v =>
+                    v.describe_label(whole)
+                    for k in 0u64..lines[i].len() {
+                        let (text, b) = lines[i][k].clone()
+                        quiet_text(mut v, "w${k}", text, if b { n.bold } else { n.quiet })
+                    }
+                }
+            }
+            place(mut v, "copy", ui.Rect.new(r.x + r.w - 60.0, r.y - 4.0, 66.0, 30.0), .End) { mut v => text_button(mut v, "press", "Copy", n, .Text, .Panel { msg: .Copy }) }
+        }
+        .Strip { rows } => draw_strip(a, mut v, ui.Rect.new(SIDE - 12.0, r.y + 2.0, CARD_W + 24.0, STRIP_ROW * rows.to_f32()), p)
+        .NoteBox { lines, button } => {
+            soft_box(mut v, ui.Rect.new(r.x - 6.0, r.y + 6.0, r.w + 12.0, r.h - 12.0), p)
+            lines_of(mut v, lines.view_of(), ui.Rect.new(r.x + 12.0, r.y + 18.0, r.w - 24.0, r.h), n.plain)
+            if button {
+                let on = ink(mut v, Type { pt: 14.0, weight: .Semibold }, p.on_accent)
+                let text = fit(mut v, a.panel.note.button, font(Type { pt: 14.0, weight: .Semibold }), r.w - 50.0, false)
+                place(mut v, "act", ui.Rect.new(r.x + 8.0, r.y + 28.0 + 20.0 * lines.len().to_f32(), r.w - 16.0, 36.0), .Start) { mut v =>
+                    press(mut v, "press", a.panel.note.button, n, .Main, ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, justify: .Center }, .Panel { msg: .NoteButton }) { mut v => quiet_text(mut v, "t", text, on) }
+                }
+            }
+        }
+        .Nothing => place(mut v, "none", r, .Start) { mut v => v.text("t", "The last link you open appears here.", n.quiet) }
+        .Gap { line } => if line {
+            let st = v.style(ui.Style { bg: .Some(rgb(p.soft)) })
+            place(mut v, "rule", ui.Rect.new(r.x, r.y + 8.0, r.w, 1.0), .Start) { mut v => v.row("fill", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st }) { mut v => v.decorative() } }
+        }
+        .RulesHead => place(mut v, "head", ui.Rect.new(r.x, r.y, r.w + 6.0, r.h), .Start) { mut v =>
+            v.text("t", "Rules", n.bold)
+            text_button(mut v, "which", "Which one wins?", Pen { plain: n.quiet, ..n }, .Text, .Panel { msg: .Explain })
+            v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+            if !a.panel.unreadable {
+                text_button(mut v, "add", "Add rule", n, .Text, .Panel { msg: .AddRule })
+            }
+        }
+        .Explain { lines } => lines_of(mut v, lines.view_of(), r, n.quiet)
+        .NoRules { lines } => lines_of(mut v, lines.view_of(), r, n.quiet)
+        .Filter => text_input(mut v, "filter", ui.Rect.new(r.x - 6.0, r.y, r.w + 12.0, 34.0), "Find a rule", a.panel.filter, p) { move s => .Panel { msg: .Filter { text: s } } }
+        .Rules { .. } => {
+            let rules = a.shown_rules()
+            v.col("rules-at", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: r.x - 12.0, top: r.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.scroll("rules", ui.Box { w: .Fixed { pt: r.w + 28.0 }, h: .Fixed { pt: r.h } }) { mut v =>
+                    for i in 0u64..rules.len() {
+                        let .Some(k) = rules[i].key() else { continue }
+                        let site: RuleKey = RuleKey { site: k.site.clone() }
+                        let top = if k.site.is_none() { "Everything from ${a.app_label(k.app)}" } else { a.scope_words(site, []) }
+                        let below = if k.site.is_none() || k.app.is_empty() { "" } else { "from ${a.app_label(k.app)}" }
+                        list_row(a, mut v, "rule-${i}", top, below, rules[i].target, "", n, .Panel { msg: .Rule { key: k.clone() } })
+                    }
+                    if rules.is_empty() {
+                        v.text("none", "No rule matches.", n.quiet)
+                    }
+                }
+            }
+        }
+        .Default => {
+            let to = if a.panel.default_target.is_empty() { "Ask me" } else { a.profile_name(a.panel.default_target) }
+            let name = fit(mut v, to, font(Type { pt: 14.0 }), 150.0, false)
+            place(mut v, "default", ui.Rect.new(r.x - 12.0, r.y + 4.0, r.w + 24.0, 44.0), .Start) { mut v =>
+                press(mut v, "press", "If no rule matches, ${to}", n, .Soft, ui.Box { w: .Fill, h: .Fixed { pt: 42.0 } }, .Panel { msg: .Default }) { mut v =>
+                    v.row("what", ui.Box { w: .Fixed { pt: 226.0 }, h: .Hug }) { mut v => quiet_text(mut v, "t", "If no rule matches", n.plain) }
+                    quiet_text(mut v, "to", name, n.plain)
+                    v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+                    quiet_text(mut v, "more", "▾", ink(mut v, Type { pt: 20.0 }, p.quiet))
+                }
+            }
+        }
+        .Footer => place(mut v, "footer", ui.Rect.new(r.x - 6.0, r.y + 4.0, r.w + 12.0, 32.0), .Start) { mut v =>
+            text_button(mut v, "recent", "Recent", n, .Text, .Panel { msg: .Go { page: .Recent } })
+            v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+            text_button(mut v, "quit", "Quit", n, .Text, .Mac { action: .Quit })
+        }
+        .Title { text, clear } => place(mut v, "title", ui.Rect.new(r.x - 6.0, r.y, r.w + 12.0, 34.0), .Start) { mut v =>
+            text_button(mut v, "back", "‹ Back", n, .Text, .Panel { msg: .Go { page: .Main } })
+            v.text("t", text, n.bold)
+            v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+            if clear && !a.desk.recent.is_empty() {
+                text_button(mut v, "clear", "Clear", n, .Text, .Panel { msg: .ClearRecent })
+            }
+        }
+        .RecentRow { id } => {
+            let .Some(o) = a.recent_entry(id) else { return }
+            let .Some(link) = WebLink.parse(o.link.url) else { return }
+            place(mut v, "row", ui.Rect.new(r.x - 12.0, r.y, r.w + 28.0, r.h), .Start) { mut v =>
+                list_row(a, mut v, "press", shown_host(link), "", o.target, ago(o.link.arrived, a.now), n, .Panel { msg: .Choose { card: .Recent { id } } })
+            }
+        }
+        .FormSite => {
+            place(mut v, "label", ui.Rect.new(r.x, r.y, r.w, 22.0), .Start) { mut v => v.text("t", "Site", n.quiet) }
+            text_input(mut v, "site", ui.Rect.new(r.x - 6.0, r.y + 24.0, r.w + 12.0, 38.0), "github.com or github.com/your-team", a.panel.form.site, p) { move s => .Panel { msg: .Site { text: s } } }
+        }
+        .FormApp => form_row(mut v, r, "From app", if a.panel.form.app.is_empty() { "Any app" } else { a.app_label(a.panel.form.app) }, n, .Panel { msg: .FormApp })
+        .FormTarget => form_row(mut v, r, "Open in", if a.panel.form.target.is_empty() { "Choose a profile" } else { a.profile_name(a.panel.form.target) }, n, .Panel { msg: .FormTarget })
+        .Preview { lines } => lines_of(mut v, lines.view_of(), ui.Rect.new(r.x, r.y + 6.0, r.w, r.h), n.plain)
+        .FormButtons => {
+            let rule = a.form_rule()
+            let ready = rule is .Ok(_) && !a.panel.form.target.is_empty()
+            let clash = match rule { .Ok(key) => a.form_clash(key).is_some(), .Err(_) => false }
+            let words = if clash { "Replace rule" } else if a.panel.form.old.is_some() { "Save" } else { "Add rule" }
+            place(mut v, "buttons", ui.Rect.new(r.x, r.y + 8.0, r.w + 6.0, 34.0), .End) { mut v =>
+                text_button(mut v, "cancel", "Cancel", n, .Text, .Panel { msg: .Go { page: .Main } })
+                v.row("space", ui.Box { w: .Fixed { pt: 10.0 }, h: .Hug }) { mut v => v.decorative() }
+                if ready {
+                    text_button(mut v, "save", words, n, .Main, .Panel { msg: .Save })
+                } else {
+                    let off = v.style(ui.Style { bg: .Some(rgb(p.soft)), corners: .Squircle, radius: 10.0, pad: ui.Insets.xy(14.0, 0.0) })
+                    v.row("save", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, style: off }) { mut v =>
+                        v.describe_label("${words}, not ready")
+                        quiet_text(mut v, "t", words, n.quiet)
+                    }
+                }
+            }
+        }
+    } }
+}
+
+priv fn form_row(mut v: ui.View<Msg>, r: ui.Rect, label: str, value: str, n: Pen, move msg: Msg) {
+    let shown = fit(mut v, value, font(Type { pt: 14.0 }), 250.0, false)
+    place(mut v, "form", ui.Rect.new(r.x, r.y + 4.0, r.w + 6.0, 40.0), .Start) { mut v =>
+        v.row("label", ui.Box { w: .Fixed { pt: 90.0 }, h: .Hug }) { mut v => v.text("t", label, n.quiet) }
+        press(mut v, "press", "${label}: ${value}", n, .Soft, ui.Box { w: .Fill, h: .Fixed { pt: 36.0 } }, msg.clone()) { mut v =>
+            quiet_text(mut v, "t", shown, n.plain)
+            v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+            quiet_text(mut v, "more", "▾", ink(mut v, Type { pt: 20.0 }, n.p.quiet))
+        }
+    }
+}
+
+@inline
+priv fn text_input(mut v: ui.View<Msg>, key: str, r: ui.Rect, label: str, value: str, p: Palette, send: |move str| -> Msg) {
+    let st = v.style(ui.Style { bg: .Some(rgb(p.soft)), color: .Some(rgb(if value.is_empty() { p.quiet } else { p.text })), corners: .Squircle, radius: 12.0, border_w: 2.0, border: .Some(rgb(p.soft)), pressed_border: .Some(rgb(p.quiet)), font: font(Type { pt: 14.0 }), pad: ui.Insets.xy(12.0, 0.0) })
+    v.col("${key}-at", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.field(key, label, value, ui.FieldSpec { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: st }) { move s => send(move s) }
+    }
+}
+
+/// The profiles as a small row. The theme draws them; the clear buttons over them are the panel's.
+priv fn draw_strip(a: App, mut v: ui.View<Msg>, r: ui.Rect, p: Palette) {
+    let slots = a.places()
+    let cells: Vec<ui.Rect> = []
+    let columns = std.num.min(6u64, std.num.max(1u64, slots.len()))
+    let w = (r.w - 40.0) / columns.to_f32()
+    let tiles: Vec<TileView> = []
+    let now = match a.card() { .Recent { id } => match a.recent_entry(id) { .Some(o) => o.target.clone(), .None => "" }, _ => "" }
+    let under = v.hovered()
+    let here = v.scope_id()
+    for i in 0u64..slots.len() {
+        cells.push(ui.Rect.new(r.x + 20.0 + w * (i % columns).to_f32(), r.y + STRIP_ROW * (i / columns).to_f32(), w, STRIP_ROW))
+        let s = slots[i]
+        let over = under == here.child("pick-${i}-at").child("pick-${i}")
+        tiles.push(TileView {
+            number: if i < 9u64 && !s.hidden { .Some(i + 1u64) } else { .None }
+            // Small hats have no room for names, so the name shows under the pointer.
+            lines: if over { [s.profile.name.clone()] } else { [] }
+            browser: ""
+            badge: ""
+            availability: match s.state { .Here => .Open, .Blocked => .Blocked, _ => .Empty }
+            highlighted: s.profile.id() == now
+            hovered: over
+        })
+    }
+    draw_paint(mut v, a.panel.pictures.view_of(), (a.theme.theme().strip)(cells.view_of(), tiles.view_of(), p).view_of())
+    for i in 0u64..slots.len() {
+        let s = slots[i]
+        if !s.opens() {
+            continue
+        }
+        let id = s.profile.id()
+        place(mut v, "pick-${i}", cells[i], .Start) { mut v =>
+            v.on_click(.Panel { msg: .Pick { id: id.clone() } })
+            v.describe_label("Open in ${s.profile.name}, ${browser_line(s.profile)}${match tiles[i].number { .Some(k) => ", key ${k}", .None => "" }}")
+            v.describe(if tiles[i].highlighted { ui.SELECTED } else { 0u8 }, "")
+        }
+    }
+}

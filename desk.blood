@@ -404,7 +404,6 @@ pub fn Desk.reopen(mut d: Desk, id: u64, target: str, always: Option<RuleKey>) -
                 return d.picked(id, target, .Some(key.clone()))
             }
         }
-        return .Opened
     }
     d.picked(id, target, always)
 }
@@ -478,6 +477,8 @@ priv fn Desk.change_rules(mut d: Desk, move wanted: Vec<(RuleKey, Option<str>)>)
         }
     }
     if book == start {
+        // Undo must not take back an older change.
+        d.last_change = .None
         return
     }
     save_rules(d.dir, book)?
@@ -486,12 +487,25 @@ priv fn Desk.change_rules(mut d: Desk, move wanted: Vec<(RuleKey, Option<str>)>)
         rules.push(RuleChange { key: key.clone(), before: start.target(key), after: book.target(key) })
     }
     d.last_change = .Some(.Rules { rules: move rules })
+    d.open_covered(.Some(keys.clone()))
+}
+
+/// Brings back the last rules that could be read, and opens the links that only asked because of the mistake.
+pub fn Desk.use_last_good(mut d: Desk, now: i64) needs { std.sys.Fs, BrowserHost } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    restore_rules(d.dir, now)?
+    d.last_change = .None
+    d.open_covered(.None)
+}
+
+/// Opens the links being asked that a rule decides: one of `keys`, or any.
+priv fn Desk.open_covered(mut d: Desk, keys: Option<Vec<RuleKey>>) needs { std.sys.Fs, BrowserHost } {
     for w in d.waiting.clone() {
         if w.later {
             continue
         }
         if d.decide_waiting(w) is .Open { profile, why: .Rule { rule } } {
-            if rule.key() is .Some(key) && keys.contains(key) {
+            let ours = match keys { .Some(some) => rule.key() is .Some(key) && some.contains(key), .None => true }
+            if ours {
                 let _ = d.open(w.id, profile, .Rule { rule: rule.clone() })
             }
         }

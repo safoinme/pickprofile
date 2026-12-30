@@ -24,6 +24,7 @@ pub enum Stop {
 pub enum Msg {
     Links
     Mac { action: MacAction }
+    Panel { msg: PanelMsg }
     /// ⌘ went down or up.
     Command { down: bool }
     /// The number key at this place, 1 to 9.
@@ -55,6 +56,8 @@ pub struct Picker {
     pub visible: bool = false
     /// The middle and the top of the card on the screen.
     pub place: ui.app.Point = ui.app.Point { x: 0.0, y: 0.0 }
+    /// The lowest the card may reach.
+    pub floor: f32 = 0.0
     /// The link the person wants to do first, or 0.
     pub first: u64 = 0u64
     pub highlighted: str = ""
@@ -76,26 +79,53 @@ pub struct Picker {
     pub paused: bool = false
     /// Counts the links that came to the front, so an old timer cannot end a new pause.
     pub round: u64 = 0u64
+    /// How many waiting links are listed; the rest have no room.
+    pub listed: u64 = 0u64
     pub paused_ms: u64 = 0u64
 }
 
-@derive(Copy, Eq, Show)
-pub enum MenuId { Scope, More }
+@derive(Eq, Show)
+pub enum MenuId {
+    Scope
+    More
+    // The rest open from the panel.
+    Rule { key: RuleKey }
+    Default
+    FormApp
+    FormTarget
+}
 
 /// One state behind every window. All keys and clicks end up in `App.update`.
 pub struct App {
     pub desk: Desk
     pub picker: Picker = Picker {}
     pub notice: Notice = Notice {}
+    pub panel: Panel = Panel {}
+    /// Seconds since 1970, for "2 min ago".
+    pub now: i64 = 0i64
+    /// When a click last chose a profile.
+    pub clicked_ns: i64 = 0i64
     /// A menu to open once this message is handled.
     pub menu: Option<MenuId> = .None
     pub theme: ThemeId = .Pegs
     pub dark: bool = true
+    /// The person asked macOS for more contrast.
+    pub contrast: bool = false
     /// What the nine number keys type on this keyboard.
     pub keys: Vec<str> = []
     /// Names of the apps links came from.
     pub apps: Map<str, str> = Map.new<str, str>()
     pub pictures: Vec<ui.ImageId> = []
+}
+
+/// The colours now.
+pub fn App.palette(a: App) -> Palette {
+    let t = a.theme.theme()
+    let p = if a.dark { t.dark } else { t.light }
+    if a.contrast {
+        p.quiet = p.text
+    }
+    p
 }
 
 pub fn now_seconds() -> i64 needs { std.sys.Clock } {
@@ -163,19 +193,28 @@ priv fn App.ask(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys }
         a.picker.visible = false
         a.picker.first = 0u64
         a.picker.hidden = false
+        a.picker.command = false
+        a.picker.all = []
+        a.picker.full = false
+        a.picker.trouble = Trouble {}
         return
     }
-    if !link.app.is_empty() && !a.apps.contains(link.app) {
-        a.apps.insert(link.app.clone(), app_name(link.app))
-    }
+    a.learn_app(link.app)
     let new = !a.picker.visible
     if new {
         a.picker.place = picker_place()
+        a.picker.floor = picker_floor()
         a.picker.visible = true
         a.keys = number_keys()
     }
     a.picker.why = match a.desk.decide_waiting(link) { .Ask { why } => why.clone(), .Open { .. } => .NoRule }
-    a.picker.trouble = a.trouble(link, a.picker.why)
+    a.picker.trouble = a.trouble(a.picker.why)
+    // Say where a rule leads by showing it, even when the person hid that profile.
+    if a.picker.why is .Forced { target, .. } && a.desk.catalog.find(target) is .Some(slot) {
+        if slot.hidden {
+            a.picker.hidden = true
+        }
+    }
     a.picker.highlighted = first_highlight(a, a.picker.why)
     a.picker.stop = .Profiles
     a.picker.always = !a.picker.trouble.repair.is_empty()
@@ -248,6 +287,14 @@ pub fn App.picker_key(a: App, w: WaitingLink) -> Option<RuleKey> {
     if a.picker.scope < offers.len() { .Some(offers[a.picker.scope].clone()) } else { .None }
 }
 
+/// The second half of a double-click was not meant for the next link.
+pub fn App.second_click(mut a: App) -> bool needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall().ns
+    let since = now - a.clicked_ns
+    a.clicked_ns = now
+    since >= 0i64 && since < 500_000_000i64
+}
+
 /// The person chose a profile. `always` comes from ⌘; the box counts too.
 priv fn App.pick(mut a: App, id: str, always: bool, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, BrowserHost, MacSys } {
     let .Some(link) = a.front() else { return }
@@ -275,7 +322,7 @@ priv fn App.pick(mut a: App, id: str, always: bool, mut cmds: ui.Cmds<Msg>) need
     let result = a.desk.pick(link.id, id, key)
     if key is .Some(k) {
         match result {
-            .Opened => a.notify("${a.rule_words(k)} now ${if k.site.is_none() { "open" } else { "opens" }} in ${into}", "Undo", .Undo, mut cmds)
+            .Opened => a.say_rule(k, into, "", mut cmds)
             .RuleNotSaved => a.notify("Could not save the rule. Your link opened anyway.", "Try again", .SaveRule { key: k.clone(), target: id.clone() }, mut cmds)
             .DidNotOpen => {}
         }
@@ -284,22 +331,22 @@ priv fn App.pick(mut a: App, id: str, always: bool, mut cmds: ui.Cmds<Msg>) need
 }
 
 /// Puts the chosen profile where the missing one was: in every rule that used it, or as the default.
-priv fn App.repair(mut a: App, why: AskWhy, id: str, into: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, BrowserHost } {
+priv fn App.repair(mut a: App, why: AskWhy, id: str, into: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, BrowserHost, MacSys } {
     match why {
         .RuleTarget { rule, .. } => {
             let saved: Option<()> = try a.desk.move_rules(rule.target, id)
             if saved.is_none() {
-                a.notify("Could not save the rule. Your link opened anyway.", "", .Undo, mut cmds)
+                a.notify("Could not save the rule. Your link opened anyway.", "Try again", .Repair { why: why.clone(), target: id.clone() }, mut cmds)
                 return
             }
-            let what = match rule.key() { .Some(k) => a.rule_words(k), .None => "This rule" }
+            let one = match rule.key() { .Some(k) => a.opens_words(k, into), .None => "This rule now opens in ${into}" }
             let count: u64 = match a.desk.last_change { .Some(.Rules { rules }) => rules.len(), _ => 1u64 }
-            a.notify(if count > 1u64 { "${count} rules now open in ${into}" } else { "${what} now opens in ${into}" }, "Undo", .Undo, mut cmds)
+            a.notify(if count > 1u64 { "${count} rules now open in ${into}" } else { one }, "Undo", .Undo, mut cmds)
         }
         .DefaultTarget { .. } => {
             let saved: Option<()> = try a.desk.set_default(id)
             if saved.is_none() {
-                a.notify("Could not save the default. Your link opened anyway.", "", .Undo, mut cmds)
+                a.notify("Could not save the default. Your link opened anyway.", "Try again", .Repair { why: why.clone(), target: id.clone() }, mut cmds)
             } else {
                 a.notify("Links without a rule now open in ${into}", "Undo", .Undo, mut cmds)
             }
@@ -343,7 +390,7 @@ priv fn App.stops(a: App) -> Vec<Stop> {
     }
     let asking = a.asking()
     if asking.len() > 1u64 {
-        for w in asking {
+        for w in asking[0u64..std.num.min(asking.len(), a.picker.listed)] {
             out.push(.First { id: w.id })
         }
         out.push(.All)
@@ -354,7 +401,7 @@ priv fn App.stops(a: App) -> Vec<Stop> {
         if offers > 0u64 || !a.picker.trouble.repair.is_empty() {
             out.push(.Always)
         }
-        if offers > 1u64 && a.picker.trouble.repair.is_empty() {
+        if (a.front() is .Some(w) && a.has_scopes(w)) && a.picker.trouble.repair.is_empty() {
             out.push(.Scope)
         }
     }
@@ -398,10 +445,7 @@ priv fn App.press(mut a: App, stop: Stop, mut cmds: ui.Cmds<Msg>) needs { std.sy
     match stop {
         .Address => { a.picker.full = !a.picker.full }
         .LastGood => {
-            let restored: Option<()> = try restore_rules(a.desk.dir, now_seconds())
-            if restored.is_none() {
-                a.notify("Could not bring back the last good copy.", "", .Undo, mut cmds)
-            }
+            a.last_good(mut cmds)
             a.ask(mut cmds)
         }
         .ShowFile => show_file(std.path.join(a.desk.dir, a.picker.trouble.file))
@@ -434,9 +478,27 @@ priv fn App.press(mut a: App, stop: Stop, mut cmds: ui.Cmds<Msg>) needs { std.sy
     }
 }
 
+/// Whether the menu beside "Always" has anything to say.
+pub fn App.has_scopes(a: App, w: WaitingLink) -> bool { suggested(w).len() > 1u64 || is_unsure(w) }
+
+/// The site has several accounts behind one address, and nothing tells them apart.
+priv fn is_unsure(w: WaitingLink) -> bool {
+    match WebLink.parse(w.url) { .Some(link) => w.app.is_empty() && is_shared_site(shown_host(link)), .None => false }
+}
+
+pub fn App.last_good(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    let restored: Option<()> = try a.desk.use_last_good(now_seconds())
+    if restored.is_none() {
+        a.notify("Could not bring back the last good copy.", "", .Undo, mut cmds)
+    }
+}
+
 /// The lines of a menu, and which one is ticked.
 pub fn App.menu_lines(a: App, menu: MenuId) -> Vec<MenuLine> {
     let out: Vec<MenuLine> = []
+    if !(menu is .Scope | .More) {
+        return a.panel_menu(menu)
+    }
     let .Some(front) = a.front() else { return out }
     match menu {
         .Scope => {
@@ -444,7 +506,7 @@ pub fn App.menu_lines(a: App, menu: MenuId) -> Vec<MenuLine> {
             for i in 0u64..offers.len() {
                 out.push(MenuLine { text: a.scope_words(offers[i], offers.view_of()), ticked: i == a.picker.scope })
             }
-            if front.app.is_empty() && WebLink.parse(front.url) is .Some(link) && is_shared_site(shown_host(link)) {
+            if is_unsure(front) {
                 out.push(MenuLine { text: "Several accounts often share this site.", off: true })
             }
         }
@@ -455,6 +517,7 @@ pub fn App.menu_lines(a: App, menu: MenuId) -> Vec<MenuLine> {
                 out.push(MenuLine { text: "Show hidden profiles", ticked: a.picker.hidden })
             }
         }
+        _ => {}
     }
     out
 }
@@ -470,6 +533,7 @@ priv fn App.chose(mut a: App, menu: MenuId, line: u64) needs { MacSys } {
             1u64 => { a.picker.full = !a.picker.full }
             _ => { a.picker.hidden = !a.picker.hidden }
         }
+        _ => {}
     }
 }
 
@@ -481,6 +545,22 @@ priv fn App.copy_link(a: App) needs { MacSys } {
 }
 
 pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    a.now = now_seconds()
+    let reads = a.panel.visible && !(msg is .NoticeAge | .NoticeHold | .Settle | .Command)
+    a.handle(move msg, mut cmds)
+    if a.panel.visible && (reads || a.panel.fresh) {
+        a.load_panel()
+    }
+}
+
+/// Asks afresh when another link came to the front than the one before.
+priv fn App.keep_front(mut a: App, front: Option<WaitingLink>, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } {
+    if a.front() != front {
+        a.ask(mut cmds)
+    }
+}
+
+priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
     // While someone types for another app, no key does anything. Clicks always work.
     let key = msg is .Digit | .Enter | .Space | .Step | .Tab | .Key | .Skip | .Copy
     if key && a.picker.paused {
@@ -494,26 +574,42 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std
                 return
             }
             a.desk.refresh_profiles(now_seconds())
-            a.desk.receive(move arrived, now_seconds())
+            // Nothing may take the keyboard from someone typing in Hatpeg itself.
+            let busy = a.panel.visible && (!a.panel.typed.is_empty() || a.panel.page is .Edit)
+            a.desk.receive(move arrived, now_seconds(), busy)
             // A link already on screen stays, with its highlight; new ones wait behind it.
             if a.front() != front || !a.picker.visible {
                 a.ask(mut cmds)
             }
         }
         .Mac { action } => match action {
-            .LookChanged => { a.dark = MacSys.is_dark() == 1i32 }
-            .Woke => a.desk.expire(now_seconds())
-            .ScreensChanged => { a.picker.place = picker_place() }
+            .LookChanged => {
+                a.dark = MacSys.is_dark() == 1i32
+                a.contrast = MacSys.more_contrast() == 1i32
+            }
+            .Woke => {
+                let front = a.front()
+                a.desk.expire(now_seconds())
+                a.keep_front(front, mut cmds)
+            }
+            .ScreensChanged => {
+                a.picker.place = picker_place()
+                a.picker.floor = picker_floor()
+            }
             .Quit => cmds.quit()
+            .TogglePanel => a.panel_update(.Toggle, mut cmds)
+            .ShowPanel => a.panel_update(.Show, mut cmds)
+            .PanelLostKeys => a.panel_update(.LostKeys, mut cmds)
         }
+        .Panel { msg: one } => a.panel_update(one, mut cmds)
         .Command { down } => { a.picker.command = down }
         .Digit { n, always } => {
             let slots = a.places()
-            if n <= slots.len() && !slots[n - 1u64].hidden {
+            if n >= 1u64 && n <= slots.len() && !slots[n - 1u64].hidden {
                 a.pick(slots[n - 1u64].profile.id(), always, mut cmds)
             }
         }
-        .Pick { id } => a.pick(id, MacSys.command_down() == 1i32, mut cmds)
+        .Pick { id } => if !a.second_click() { a.pick(id, MacSys.click_command() == 1i32, mut cmds) }
         .Enter { always } => {
             if always || a.picker.stop is .Profiles {
                 let id = a.picker.highlighted.clone()
@@ -539,12 +635,13 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std
         }
         .Copy => a.copy_link()
         .Chose { line } => {
-            if a.menu is .Some(menu) {
-                a.chose(menu, line)
+            if a.menu.clone() is .Some(menu) {
+                if menu is .Scope | .More { a.chose(menu, line) } else { a.panel_chose(menu, line, mut cmds) }
             }
         }
         .NoticeAct => {
             let act = a.notice.act.clone()
+            let front = a.front()
             a.notice.text = ""
             match act {
                 .Undo => {
@@ -553,15 +650,18 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std
                         a.notify("Could not undo that.", "", .Undo, mut cmds)
                     }
                 }
+                .Repair { why, target } => a.repair(why, target, a.profile_name(target), mut cmds)
                 .SaveRule { key, target } => {
                     let saved: Option<()> = try a.desk.save_rule(key, target)
                     if saved.is_none() {
                         a.notify("Could not save the rule.", "Try again", .SaveRule { key: key.clone(), target: target.clone() }, mut cmds)
                     } else {
-                        a.notify("${a.rule_words(key)} now opens in ${a.profile_name(target)}", "Undo", .Undo, mut cmds)
+                        a.say_rule(key, a.profile_name(target), "", mut cmds)
                     }
                 }
             }
+            // A saved rule may have opened the link on screen.
+            a.keep_front(front, mut cmds)
         }
         .NoticeHold { over } => { a.notice.held = over }
         .NoticeAge { round } => a.age_notice(round, mut cmds)
@@ -569,9 +669,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std
         .Tick => {
             let front = a.front()
             a.desk.expire(now_seconds())
-            if a.front() != front {
-                a.ask(mut cmds)
-            }
+            a.keep_front(front, mut cmds)
             cmds.after(std.time.millis(60_000i64), .Tick)
         }
     }

@@ -7,7 +7,7 @@ Package {
         macos: Link {
             c_sources: ["mac_host.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "Foundation", "Carbon"]
+            frameworks: ["AppKit", "Foundation", "Carbon", "UniformTypeIdentifiers"]
         }
     }
     deps: [

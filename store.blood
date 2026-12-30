@@ -5,14 +5,19 @@ pub fn data_dir(home: str) -> str {
     std.path.join(home, "Library/Application Support/Hatpeg")
 }
 
+/// Makes the folder if it is not there. Links can hold secrets, so other people on the Mac cannot look inside.
+fn make_private_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(dir)? {
+        let above = std.path.parent(dir) catch { std.NotFound { .. } => "/" }
+        std.sys.Fs.make_dir_all(above)?
+        std.sys.Fs.create_dir_mode(dir, 448u32)?
+    }
+}
+
 /// Replaces a file in one step. A crash or a full disk leaves the old version.
 priv fn save_file(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if (try std.path.parent(path)) is .Ok(dir) {
-        if !std.sys.Fs.exists(dir)? {
-            let above = std.path.parent(dir) catch { std.NotFound { .. } => "/" }
-            std.sys.Fs.make_dir_all(above)?
-            std.sys.Fs.create_dir_mode(dir, 448u32)?
-        }
+        make_private_dir(dir)?
     }
     // `write`, not the quicker `write_atomic`, whose files other people on the Mac could read.
     std.sys.write_text(path, body)?

@@ -2,7 +2,9 @@ namespace hatpeg
 
 priv fn picker_spec(a: App, plan: Plan) -> ui.app.WindowSpec {
     let x = a.picker.place.x - plan.size.w / 2.0
-    let y = a.picker.place.y + plan.card.y - plan.size.h
+    // A long address must not push the buttons off the screen.
+    let top = std.num.max(a.picker.place.y, a.picker.floor + plan.card.h + 12.0)
+    let y = top + plan.card.y - plan.size.h
     ui.app.WindowSpec {
         kind: ui.app.WindowKind.FloatingPanel {
             size: plan.size
@@ -13,6 +15,31 @@ priv fn picker_spec(a: App, plan: Plan) -> ui.app.WindowSpec {
         }
         theme: if a.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
         capacity: 1024u64
+    }
+}
+
+priv fn panel_spec(a: App, size: ui.Size) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        kind: ui.app.WindowKind.FloatingPanel {
+            size
+            origin: .Some(ui.app.Point { x: a.panel.place.x - size.w / 2.0, y: a.panel.place.y + ABOVE - size.h })
+            focus: .NonActivating
+            close: .Hide
+            visible: a.panel.visible
+        }
+        theme: if a.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+        capacity: 2048u64
+    }
+}
+
+/// Uploads pictures over the old ones. The renderer has few places, so they are used again.
+priv fn show_pictures(mut w: ui.Window, mut ids: Vec<ui.ImageId>, from: u64, pictures: [svg.Surface]) needs { ui.WindowHost } {
+    for i in 0u64..pictures.len() {
+        let p = pictures[i]
+        while ids.len() <= from + i {
+            ids.push(ui.ImageId.none())
+        }
+        ids[from + i] = w.replace_image(ids[from + i], p.pixels.view_of(), p.width, p.height)
     }
 }
 
@@ -38,7 +65,7 @@ priv fn notice_spec(a: App) -> ui.app.WindowSpec {
 pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys, ui.WindowHost } {
     MacSys.install()
     // A second copy would overwrite the first one's files.
-    std.sys.Fs.make_dir_all(dir) catch { _ => {} }
+    make_private_dir(dir) catch { _ => {} }
     let held = try std.sys.Fs.try_lock_path(std.path.join(dir, "running.lock"))
     let lock: Option<std.sys.Fs.Lock> = match move held { .Ok(l) => move l, .Err(_) => .None }
     let .Some(mine) = move lock else { return 1u8 }
@@ -50,16 +77,24 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
     let measure = ui.View.empty<Msg>(1000.0, 800.0)
     let plan = a.plan(mut measure)
     r.sh.window_with(0u64, PICKER_TITLE, picker_spec(a, plan))
+    r.sh.window_with(1u64, NOTICE_TITLE, notice_spec(a))
+    r.sh.window_with(2u64, PANEL_TITLE, panel_spec(a, a.panel_size(mut measure)))
     r.reconcile_windows()
     if !r.is_open(0u64) {
         return 2u8
     }
     MacSys.install_menu_bar()
     a.dark = MacSys.is_dark() == 1i32
+    a.contrast = MacSys.more_contrast() == 1i32
     let title = std.bytes.of_str(PICKER_TITLE)
     MacSys.no_shadow(title.view_of())
+    let small = std.bytes.of_str(PANEL_TITLE)
+    MacSys.no_shadow(small.view_of())
 
     let drawn: Option<(Plan, bool)> = .None
+    let look: Option<bool> = .None
+    let shaded: Option<(ui.Size, bool)> = .None
+    let icon: i32 = -1
     let _ = r.send(mut a, 0u64, .Tick, { mut a, move m, mut c => a.update(move m, mut c) })
     loop {
         loop {
@@ -68,38 +103,72 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
         }
         let _ = r.send(mut a, 0u64, .Links, { mut a, move m, mut c => a.update(move m, mut c) })
         plan = a.plan(mut measure)
+        a.picker.listed = a.listed(mut measure, plan.top.w)
         if drawn != .Some((plan.clone(), a.dark)) {
-            let pictures = (a.theme.theme().pictures)(plan, a.dark == false)
-            let ids: Vec<ui.ImageId> = []
-            let _ = r.with_window(0u64) { mut w =>
-                let _ = w.set_glass(clear(a.dark))
-                for p in pictures {
-                    ids.push(w.upload_image(p.pixels.view_of(), p.width, p.height))
-                }
-            }
-            let _ = r.with_window(1u64) { mut w => let _ = w.set_glass(clear(a.dark)) }
+            let back: Vec<svg.Surface> = [(a.theme.theme().back)(plan, !a.dark).clone()]
+            let ids = a.pictures.clone()
+            let _ = r.with_window(0u64) { mut w => show_pictures(mut w, mut ids, 0u64, back.view_of()) }
             a.pictures = move ids
             drawn = .Some((plan.clone(), a.dark))
             r.invalidate(0u64)
         }
-        if a.picker.visible && (MacSys.command_down() == 1i32) != a.picker.command {
+        if look != .Some(a.dark) {
+            let t = a.theme.theme()
+            let pictures = (t.pictures)(!a.dark)
+            let ids = a.pictures.clone()
+            let _ = r.with_window(0u64) { mut w =>
+                let _ = w.set_glass(clear(a.dark))
+                show_pictures(mut w, mut ids, 1u64, pictures.view_of())
+            }
+            a.pictures = move ids
+            let _ = r.with_window(1u64) { mut w => let _ = w.set_glass(clear(a.dark)) }
+            for p in (t.strip_pictures)(!a.dark) {
+                pictures.push(p.clone())
+            }
+            let small = a.panel.pictures.clone()
+            let _ = r.with_window(2u64) { mut w =>
+                let _ = w.set_glass(clear(a.dark))
+                show_pictures(mut w, mut small, 1u64, pictures.view_of())
+            }
+            a.panel.pictures = move small
+            look = .Some(a.dark)
+            r.invalidate_all()
+        }
+        let state = if (a.desk.waiting.filter { w => w.later }).is_empty() { 0i32 } else { 1i32 }
+        if state != icon {
+            MacSys.set_icon(state)
+            icon = state
+        }
+        // Released in another app, ⌘ would otherwise stay down here for ever.
+        if a.picker.visible && (MacSys.command_down() == 1i32 && has_keys(PICKER_TITLE)) != a.picker.command {
             let _ = r.send(mut a, 0u64, .Command { down: !a.picker.command }, { mut a, move m, mut c => a.update(move m, mut c) })
         }
-        if a.menu is .Some(menu) {
+        if a.menu.clone() is .Some(menu) {
             let lines = a.menu_lines(menu)
-            if open_menu(PICKER_TITLE, lines.view_of()) is .Some(line) {
+            if open_menu(if menu is .Scope | .More { PICKER_TITLE } else { PANEL_TITLE }, lines.view_of()) is .Some(line) {
                 let _ = r.send(mut a, 0u64, .Chose { line }, { mut a, move m, mut c => a.update(move m, mut c) })
             }
             a.menu = .None
             continue
         }
+        let size = a.panel_size(mut measure)
+        if a.panel.visible && shaded != .Some((size, a.dark)) {
+            let shade: Vec<svg.Surface> = [panel_shadow(size, !a.dark)]
+            let ids = a.panel.pictures.clone()
+            let _ = r.with_window(2u64) { mut w => show_pictures(mut w, mut ids, 0u64, shade.view_of()) }
+            a.panel.pictures = move ids
+            shaded = .Some((size, a.dark))
+            r.invalidate(2u64)
+        }
+        let panel = panel_spec(a, size)
         let more = r.next(
             mut a,
             { a, mut sh =>
                 sh.window_with(0u64, PICKER_TITLE, picker_spec(a, plan))
                 sh.window_with(1u64, NOTICE_TITLE, notice_spec(a))
+                sh.window_with(2u64, PANEL_TITLE, panel)
             },
-            { id, a, mut v => if id == 0u64 { draw_picker(a, mut v) } else { draw_notice(a, mut v) } },
+            { id, a, mut v => match id { 0u64 => draw_picker(a, mut v), 1u64 => draw_notice(a, mut v), _ => draw_panel(a, mut v) } },
             { mut a, move m, mut c => a.update(move m, mut c) },
         )
         if !more {

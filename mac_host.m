@@ -1,6 +1,7 @@
 // The small part of Hatpeg that only macOS can do. It reports facts and decides nothing.
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -15,14 +16,17 @@ static void hp_wake(void) {
 static NSMutableArray<NSString *> *hp_links;
 static NSMutableArray<NSNumber *> *hp_actions;
 
-// Shared with MacAction in mac.blood.
 // What macOS knows about the keyboard. The test copy puts its own answers here, because a script cannot
 // press real keys.
 double (*hatpeg_since)(CGEventSourceStateID, CGEventType) = CGEventSourceSecondsSinceLastEventType;
 bool (*hatpeg_key_down)(CGEventSourceStateID, CGKeyCode) = CGEventSourceKeyState;
 CGEventFlags (*hatpeg_flags)(CGEventSourceStateID) = CGEventSourceFlagsState;
+static bool hp_is_key(NSWindow *w) { return w.keyWindow; }
+bool (*hatpeg_is_key)(NSWindow *) = hp_is_key;
 
-enum { HP_LOOK_CHANGED = 1, HP_WOKE = 2, HP_QUIT = 3, HP_SCREENS_CHANGED = 4 };
+// Shared with MacAction in mac.blood.
+enum { HP_LOOK_CHANGED = 1, HP_WOKE = 2, HP_QUIT = 3, HP_SCREENS_CHANGED = 4, HP_TOGGLE_PANEL = 5, HP_SHOW_PANEL = 6,
+       HP_PANEL_LOST_KEYS = 7 };
 
 static void hp_push(int32_t action) {
     [hp_actions addObject:@(action)];
@@ -54,6 +58,13 @@ static NSString *hp_text(const uint8_t *bytes, size_t len) {
 @property(nonatomic) NSInteger chosen;
 @end
 static HPHost *hp_host;
+static double hp_panel_lost = -1;
+static int32_t hp_click_command;
+
+static NSWindow *hp_window(const uint8_t *title, size_t len) {
+    for (NSWindow *w in NSApp.windows) if ([w.title isEqualToString:hp_text(title, len)]) return w;
+    return nil;
+}
 
 @implementation HPHost
 - (void)link:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
@@ -73,8 +84,10 @@ static HPHost *hp_host;
     (void)path; (void)object; (void)change; (void)context;
     hp_push(HP_LOOK_CHANGED);
 }
+// Clicking the icon takes the keyboard from the open panel, which closes it. That click must not open it again.
+- (void)icon:(id)sender { (void)sender; if (NSProcessInfo.processInfo.systemUptime - hp_panel_lost > 0.3) hp_push(HP_TOGGLE_PANEL); }
+- (void)reopen:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply { (void)event; (void)reply; hp_push(HP_SHOW_PANEL); }
 - (void)choose:(NSMenuItem *)item { self.chosen = item.tag; }
-- (void)quit:(id)sender { (void)sender; hp_push(HP_QUIT); }
 @end
 
 // Call before the first window. Links that started the app arrive once it has launched.
@@ -95,6 +108,19 @@ void hatpeg_install(void) {
             queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; hp_push(HP_WOKE); }];
         [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil
             queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; hp_push(HP_SCREENS_CHANGED); }];
+        [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResignKeyNotification object:nil queue:nil
+            usingBlock:^(NSNotification *note) {
+                hp_wake();
+                if (![[note.object title] isEqualToString:@"Hatpeg panel"]) return;
+                hp_panel_lost = NSProcessInfo.processInfo.systemUptime;
+                hp_push(HP_PANEL_LOST_KEYS);
+            }];
+        [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp handler:^NSEvent *(NSEvent *e) {
+            hp_click_command = (e.modifierFlags & NSEventModifierFlagCommand) ? 1 : 0;
+            return e;
+        }];
+        [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; hp_push(HP_LOOK_CHANGED); }];
         [NSApp addObserver:hp_host forKeyPath:@"effectiveAppearance" options:0 context:NULL];
     }
 }
@@ -103,16 +129,31 @@ void hatpeg_install_menu_bar(void) {
     @autoreleasepool {
         if (hp_host.item) return;
         NSStatusItem *item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-        NSImage *image = [NSImage imageWithSystemSymbolName:@"hat.cap.fill" accessibilityDescription:@"Hatpeg"]
-            ?: [NSImage imageWithSystemSymbolName:@"arrow.triangle.branch" accessibilityDescription:@"Hatpeg"];
-        image.template = YES;
-        item.button.image = image;
-        item.button.toolTip = @"Hatpeg";
-        NSMenu *menu = [NSMenu new];
-        NSMenuItem *quit = [menu addItemWithTitle:@"Quit Hatpeg" action:@selector(quit:) keyEquivalent:@""];
-        quit.target = hp_host;
-        item.menu = menu;
+        item.button.target = hp_host;
+        item.button.action = @selector(icon:);
+        [item.button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown];
         hp_host.item = item;
+        // Blood gives the hidden app menu ⌘Q and ⌘H. In the picker those were meant for another app.
+        for (NSMenuItem *top in NSApp.mainMenu.itemArray) for (NSMenuItem *i in top.submenu.itemArray)
+            if ([i.keyEquivalent isEqualToString:@"q"] || [i.keyEquivalent isEqualToString:@"h"]) i.keyEquivalent = @"";
+        // Opening Hatpeg again from the Finder.
+        [NSAppleEventManager.sharedAppleEventManager setEventHandler:hp_host andSelector:@selector(reopen:reply:)
+                                                       forEventClass:kCoreEventClass andEventID:kAEReopenApplication];
+    }
+}
+
+// The hat in the menu bar: 0 plain, 1 with a dot for links not opened, 2 crossed out when links do not come here.
+void hatpeg_set_icon(int32_t state) {
+    @autoreleasepool {
+        NSString *cut = @[@"", @"<circle cx='15' cy='3.2' r='3.9' fill='#000'/>", @"<path d='M2.5 1 15.5 15.5' stroke='#000' stroke-width='4' stroke-linecap='round'/>"][state];
+        NSString *top = @[@"", @"<circle cx='15' cy='3.2' r='2.5'/>", @"<path d='M2.5 1 15.5 15.5' stroke='#000' stroke-width='1.7' stroke-linecap='round'/>"][state];
+        NSString *svg = [NSString stringWithFormat:@"<svg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 -1 18 18'><mask id='m' maskUnits='userSpaceOnUse' x='0' y='-1' width='18' height='18'><rect y='-1' width='18' height='18' fill='#fff'/>%@</mask><g mask='url(#m)'><g transform='translate(.2 2) scale(.1465)'><path fill-rule='evenodd' d='M29.5 50C30.6 34 32.6 18 36 8C39-2 50-3 60 3C70-3 81-2 84 8C87.4 18 89.4 34 90.5 50C73 54.5 47 54.5 29.5 50ZM60 17A12 12 0 1 0 60.01 17ZM29 58.5C46 63 74 63 91 58.5C102 57.5 110 56.5 115 57C121 58 121 64 116 67C103 76 82 80 60 80S17 76 4 67C-1 64-1 58 5 57C10 56.5 18 57.5 29 58.5Z'/></g></g>%@</svg>", cut, top];
+        NSImage *image = [[NSImage alloc] initWithData:[svg dataUsingEncoding:NSUTF8StringEncoding]];
+        image.template = YES;
+        NSString *label = @[@"Hatpeg", @"Hatpeg, links not opened", @"Hatpeg, not in use"][state];
+        image.accessibilityDescription = label;
+        hp_host.item.button.image = image;
+        hp_host.item.button.toolTip = label;
     }
 }
 
@@ -196,8 +237,9 @@ void hatpeg_typing(uint64_t *since_key, uint64_t *since_click, int32_t *down) {
     const CGEventSourceStateID all = kCGEventSourceStateCombinedSessionState;
     double click = MIN(hatpeg_since(all, kCGEventLeftMouseDown),
                        hatpeg_since(all, kCGEventRightMouseDown));
-    *since_key = (uint64_t)(hatpeg_since(all, kCGEventKeyDown) * 1000.0);
-    *since_click = (uint64_t)(click * 1000.0);
+    // Without any event since the start, macOS answers with a number too large to convert.
+    *since_key = (uint64_t)(MAX(0, MIN(1e9, hatpeg_since(all, kCGEventKeyDown))) * 1000.0);
+    *since_click = (uint64_t)(MAX(0, MIN(1e9, click)) * 1000.0);
     *down = 0;
     for (CGKeyCode k = 0; k < 127; k++) {
         if (k >= 54 && k <= 63) continue;
@@ -212,21 +254,75 @@ int32_t hatpeg_is_dark(void) {
     }
 }
 
-// Middle and top of the space for the picker, on the screen with the pointer.
-void hatpeg_picker_place(float *x, float *y) {
+int32_t hatpeg_more_contrast(void) {
+    @autoreleasepool { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast ? 1 : 0; }
+}
+
+// Middle and top for the picker, and the bottom of its space, on the screen with the pointer.
+void hatpeg_picker_place(float *x, float *y, float *floor) {
     @autoreleasepool {
         NSScreen *screen = NSScreen.mainScreen;
         for (NSScreen *s in NSScreen.screens) if (NSMouseInRect(NSEvent.mouseLocation, s.frame, NO)) screen = s;
         NSRect area = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1440, 900);
         *x = (float)round(NSMidX(area));
         *y = (float)round(NSMaxY(area) - NSHeight(area) * 0.18);
+        *floor = (float)NSMinY(area);
     }
 }
 
 // The picture of a window includes its shadow, so macOS must not add one.
 void hatpeg_no_shadow(const uint8_t *title, size_t len) {
     @autoreleasepool {
-        for (NSWindow *w in NSApp.windows) if ([w.title isEqualToString:hp_text(title, len)]) w.hasShadow = NO;
+        hp_window(title, len).hasShadow = NO;
+    }
+}
+
+// Whether ⌘ was down at the last click, even if it was let go since.
+int32_t hatpeg_click_command(void) { return hp_click_command; }
+
+int32_t hatpeg_has_keys(const uint8_t *title, size_t len) {
+    @autoreleasepool { return hatpeg_is_key(hp_window(title, len)) ? 1 : 0; }
+}
+
+// Middle and top of the panel's card. macOS moves an icon that does not fit off the screen or behind the notch.
+void hatpeg_panel_place(float width, float *x, float *y) {
+    @autoreleasepool {
+        NSWindow *icon = hp_host.item.button.window;
+        NSScreen *screen = icon.screen;
+        NSRect at = icon.frame;
+        if (!screen || at.size.width < 1 || !(icon.occlusionState & NSWindowOcclusionStateVisible)) {
+            float floor;
+            hatpeg_picker_place(x, y, &floor);
+            return;
+        }
+        NSRect area = screen.visibleFrame;
+        *x = (float)round(MAX(NSMinX(area) + width / 2, MIN(NSMaxX(area) - width / 2, NSMidX(at))));
+        *y = (float)round(NSMinY(at) - 6);
+    }
+}
+
+int64_t hatpeg_pasted_text(uint8_t *buf, size_t cap) {
+    @autoreleasepool { return hp_copy([NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString] ?: @"", buf, cap); }
+}
+
+// Waits for the person to choose an app, and gives the keyboard back to the window.
+int64_t hatpeg_choose_app(const uint8_t *title, size_t len, uint8_t *buf, size_t cap) {
+    @autoreleasepool {
+        static NSString *chosen;
+        if (chosen.length == 0) {
+            NSOpenPanel *open = [NSOpenPanel openPanel];
+            open.directoryURL = [NSURL fileURLWithPath:@"/Applications"];
+            open.allowedContentTypes = @[UTTypeApplicationBundle];
+            open.message = @"Choose the app that links come from.";
+            open.level = NSPopUpMenuWindowLevel;
+            NSModalResponse answer = [open runModal];
+            [hp_window(title, len) makeKeyAndOrderFront:nil];
+            if (answer != NSModalResponseOK) return 0;
+            chosen = [NSBundle bundleWithURL:open.URL].bundleIdentifier ?: @"";
+        }
+        int64_t n = hp_copy(chosen, buf, cap);
+        if (n >= 0) chosen = nil;
+        return n;
     }
 }
 
@@ -256,14 +352,14 @@ void hatpeg_show_file(const uint8_t *path, size_t len) {
 // chosen line, or -1. macOS runs the menu, so arrows, typing a name, Esc and VoiceOver work as everywhere.
 int64_t hatpeg_open_menu(const uint8_t *title, size_t title_len, const uint8_t *lines, size_t lines_len) {
     @autoreleasepool {
-        NSWindow *window = nil;
-        for (NSWindow *w in NSApp.windows) if ([w.title isEqualToString:hp_text(title, title_len)]) window = w;
+        NSWindow *window = hp_window(title, title_len);
         if (!window) return -1;
         NSMenu *menu = [NSMenu new];
         menu.autoenablesItems = NO;
         for (NSString *line in [hp_text(lines, lines_len) componentsSeparatedByString:@"\n"]) {
             NSArray<NSString *> *cells = [line componentsSeparatedByString:@"\t"];
             if (cells.count < 3) continue;
+            if ([cells[2] isEqualToString:@"-"]) { [menu addItem:NSMenuItem.separatorItem]; continue; }
             NSMenuItem *item = [menu addItemWithTitle:cells[2] action:@selector(choose:) keyEquivalent:cells[1]];
             item.target = hp_host;
             item.tag = menu.numberOfItems - 1;

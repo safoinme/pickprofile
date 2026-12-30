@@ -20,7 +20,7 @@ profiles() {
   echo "{\"profile\":{\"info_cache\":{$cache}}}" > "$root/Local State"
 }
 begin() { BAD=""; NAME="$1"; BASE="$(mktemp -d)"; }
-again() { OUT="$(HATPEG_E2E="$BASE" HATPEG_SCRIPT="$(cat)" "$APP" 2>&1)"; }
+again() { OUT="$(HATPEG_E2E="$BASE" HATPEG_SCRIPT="$(cat)" "$APP" 2>&1)" || { echo "FAIL $NAME: the app ended with $?"; BAD=1; touch "$LOGS/failed"; }; }
 opened() {
   local got; got="$(cat "$BASE/opened.txt" 2>/dev/null)"
   if [ "$got" = "$1" ]; then echo "ok   $NAME"; else echo "FAIL $NAME"; echo "  wanted: $1"; echo "  got:    $got"; BAD=1; touch "$LOGS/failed"; fi
@@ -143,7 +143,7 @@ end
 }
 
 rules() { mkdir -p "$BASE/Hatpeg"; echo "{\"rules\":[$1]}" > "$BASE/Hatpeg/rules.json"; }
-file_has() { grep -qF -- "$2" "$BASE/Hatpeg/$1" || { echo "FAIL $NAME: no \"$2\" in $1"; cat "$BASE/Hatpeg/$1"; touch "$LOGS/failed"; }; }
+file_has() { tr -d " \n" < "$BASE/Hatpeg/$1" | grep -qF -- "${2// /}" || { echo "FAIL $NAME: no \"$2\" in $1"; cat "$BASE/Hatpeg/$1"; touch "$LOGS/failed"; }; }
 file_lacks() { ! grep -qF -- "$2" "$BASE/Hatpeg/$1" || { echo "FAIL $NAME: \"$2\" still in $1"; touch "$LOGS/failed"; }; }
 
 scene_8() {
@@ -372,6 +372,238 @@ S
 opened "com.google.Chrome/Profile 2 https://figma.com/ruled
 com.google.Chrome/Profile 2 https://figma.com/asked"
 says "A rule would open this in Studio."
+end
+}
+
+scene_20() {
+begin "the panel shows the last link, its rule and the rules"; six
+rules '{"pattern":"localhost","target":"com.microsoft.edgemac/Profile 1"},{"pattern":"docs.google.com","app":"com.apple.mail","target":"com.google.Chrome/Default"},{"pattern":"github.com/fernhill-studio","target":"com.google.Chrome/Default"}'
+again <<S
+look dark
+link https://github.com/fernhill-studio/site/pull/12
+icon
+use panel
+info panel
+shot $SHOTS/panel-dark.png
+ax
+look light
+wait 0.4
+shot $SHOTS/panel-light.png
+key esc
+info closed
+S
+opened "com.google.Chrome/Default https://github.com/fernhill-studio/site/pull/12"
+says "panel: visible=1"; says "closed: visible=0"; says "Opened in Fernhill: rule for"; [ -n "${SHOW:-}" ] && echo "$OUT"
+end
+}
+
+scene_21() {
+begin "the panel on the first day"; six
+again <<S
+look dark
+icon
+use panel
+shot $SHOTS/panel-new-dark.png
+ax
+S
+opened ""; says "The last link you open appears here."; says "No rules yet."
+end
+}
+
+scene_22() {
+begin "a wrong pick is opened again and becomes a rule in three clicks"; six
+again <<S
+look dark
+link https://figma.com/wrong
+key 2
+icon
+use panel
+shot $SHOTS/panel-wrong-dark.png
+ax
+click Open in Fernhill
+shot $SHOTS/panel-corrected-dark.png
+ax
+click Always open figma.com
+shot $SHOTS/panel-ruled-dark.png
+S
+opened "com.google.Chrome/Profile 1 https://figma.com/wrong
+com.google.Chrome/Default https://figma.com/wrong"
+says "you chose it."; says "The first tab is still open in"; file_has rules.json figma.com
+end
+}
+
+scene_23() {
+begin "a pasted link opens by number, and is never opened by a rule"; six
+rules '{"pattern":"figma.com","target":"com.google.Chrome/Profile 2"}'
+again <<S
+look dark
+clipboard https://www.figma.com/file/abc?x=1
+icon
+use panel
+cmd v
+shot $SHOTS/panel-pasted-dark.png
+ax
+key 1
+wait 0.4
+cmd c
+copied
+S
+opened "com.google.Chrome/Default https://www.figma.com/file/abc?x=1"
+says "Would open in Studio: rule for figma.com."; says "copied https://www.figma.com/file/abc?x=1"
+end
+}
+
+scene_24() {
+begin "numbers typed into the field are text, and a link that must ask waits quietly"; six
+again <<S
+look dark
+icon
+use panel
+click Paste a link
+type 192.168.1.2/x
+ax
+link https://meanwhile.example.com/
+info typing
+shot $SHOTS/panel-typed-dark.png
+use picker
+info picker
+S
+opened ""; says 'value="192.168.1.2/x"'; says "typing: visible=1"; says "picker: visible=0"
+file_has waiting.json meanwhile.example.com
+end
+}
+
+scene_25() {
+begin "links not opened stand in the panel, one opens from there, Clear forgets the rest"; six
+again <<S
+look dark
+link https://one.example.com/a https://two.example.com/b https://three.example.com/c
+key esc
+icon
+use panel
+shot $SHOTS/panel-waiting-dark.png
+ax
+click two.example.com
+key 4
+click Clear
+wait 0.4
+ax
+S
+opened "com.microsoft.edgemac/Default https://two.example.com/b"
+says "3 links not opened"; file_lacks waiting.json example.com
+end
+}
+
+scene_26() {
+begin "rules are changed, removed, brought back, added and replaced in the panel"; six
+rules '{"pattern":"tidewater.example","target":"com.microsoft.edgemac/Default"},{"pattern":"figma.com","target":"com.google.Chrome/Default"}'
+again <<S
+look dark
+icon
+use panel
+click tidewater.example
+wait 0.5
+shot-menu $SHOTS/panel-rule-menu.png
+menu Studio  (Chrome)
+wait 0.4
+click figma.com
+wait 0.5
+menu Remove rule
+wait 0.4
+use notice
+ax
+shot $SHOTS/removed-dark.png
+click Undo
+use panel
+click Add rule
+click github.com or
+type docs.google.com
+click Open in: 
+wait 0.5
+menu Tidewater  (Edge)
+wait 0.4
+shot $SHOTS/panel-add-dark.png
+ax
+click Add rule
+wait 0.4
+click Add rule
+click github.com or
+type figma.com
+click Open in: 
+wait 0.5
+menu Personal  (Chrome)
+wait 0.4
+shot $SHOTS/panel-replace-dark.png
+ax
+click Replace rule
+wait 0.4
+click If no rule matches
+wait 0.5
+menu Safari  (opens its last used profile)
+wait 0.4
+shot $SHOTS/panel-rules-dark.png
+S
+opened ""
+says "Rule for figma.com removed"; says "Links to docs.google.com from any app open in Tidewater."; says "This rule exists and opens in Fernhill."
+file_has rules.json '"pattern":"tidewater.example","target":"com.google.Chrome/Profile 2"'
+file_has rules.json '"pattern":"docs.google.com","target":"com.microsoft.edgemac/Default"'
+file_has rules.json '"pattern":"figma.com","target":"com.google.Chrome/Profile 1"'
+file_has settings.json com.apple.Safari
+end
+}
+
+scene_27() {
+begin "the panel says a rules file has a mistake, and Recent lists what was opened"; six
+rules '{"pattern":"good.example","target":"com.google.Chrome/Default"}'
+again <<S
+look light
+link https://good.example/first
+icon
+use panel
+click Recent
+shot $SHOTS/panel-recent-light.png
+S
+printf '{"rules":[oops]}' > "$BASE/Hatpeg/rules.json"
+again <<S
+look light
+icon
+use panel
+shot $SHOTS/panel-broken-light.png
+ax
+click Use last good copy
+wait 0.4
+S
+opened "com.google.Chrome/Default https://good.example/first"
+says "Your rules are safe but cannot be read."; file_has rules.json good.example
+end
+}
+
+scene_28() {
+begin "a double-click answers one link only, and Command-Q does nothing in the picker"; six
+again <<S
+link https://one.example.com/ https://two.example.com/
+cmd q
+double-click Personal
+info second
+S
+opened "com.google.Chrome/Profile 1 https://one.example.com/"
+says "second: visible=1"
+end
+}
+
+scene_29() {
+begin "a rule that is already there offers no Undo"; six
+rules '{"pattern":"figma.com","target":"com.google.Chrome/Default"}'
+again <<S
+fn yes
+link https://figma.com/same
+fn no
+cmd 1
+use notice
+ax
+S
+opened "com.google.Chrome/Default https://figma.com/same"
+says "figma.com now opens in Fernhill"; ! grep -q Undo <<< "$OUT" || { echo "FAIL $NAME: Undo was offered"; touch "$LOGS/failed"; }
 end
 }
 

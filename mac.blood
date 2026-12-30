@@ -12,13 +12,20 @@ extern service MacSys {
     fn number_keys(mut buf: [u8]) -> i64 = "hatpeg_number_keys"
     fn typing(mut since_key: u64, mut since_click: u64, mut down: i32) = "hatpeg_typing"
     fn is_dark() -> i32 = "hatpeg_is_dark"
-    fn picker_place(mut x: f32, mut y: f32) = "hatpeg_picker_place"
+    fn picker_place(mut x: f32, mut y: f32, mut floor: f32) = "hatpeg_picker_place"
     fn command_down() -> i32 = "hatpeg_command_down"
     fn speak(text: [u8]) = "hatpeg_speak"
     fn copy_text(text: [u8]) = "hatpeg_copy_text"
     fn show_file(path: [u8]) = "hatpeg_show_file"
     fn open_menu(title: [u8], lines: [u8]) -> i64 = "hatpeg_open_menu"
     fn no_shadow(title: [u8]) = "hatpeg_no_shadow"
+    fn more_contrast() -> i32 = "hatpeg_more_contrast"
+    fn click_command() -> i32 = "hatpeg_click_command"
+    fn has_keys(title: [u8]) -> i32 = "hatpeg_has_keys"
+    fn panel_place(width: f32, mut x: f32, mut y: f32) = "hatpeg_panel_place"
+    fn choose_app(title: [u8], mut buf: [u8]) -> i64 = "hatpeg_choose_app"
+    fn pasted_text(mut buf: [u8]) -> i64 = "hatpeg_pasted_text"
+    fn set_icon(state: i32) = "hatpeg_set_icon"
 }
 
 /// Codes match `mac_host.m`.
@@ -28,10 +35,14 @@ pub enum MacAction {
     Woke
     Quit
     ScreensChanged
+    TogglePanel
+    ShowPanel
+    PanelLostKeys
 }
 
 @derive(Eq, Show)
 pub struct MenuLine {
+    /// `-` draws a line between groups.
     pub text: str
     pub ticked: bool = false
     /// Cannot be chosen.
@@ -53,6 +64,9 @@ pub fn take_action() -> Option<MacAction> needs { MacSys } {
         2i32 => .Some(.Woke)
         3i32 => .Some(.Quit)
         4i32 => .Some(.ScreensChanged)
+        5i32 => .Some(.TogglePanel)
+        6i32 => .Some(.ShowPanel)
+        7i32 => .Some(.PanelLostKeys)
         _ => .None
     }
 }
@@ -81,7 +95,7 @@ pub fn take_links() -> Vec<Arrival> needs { MacSys } {
             break
         }
         let cells = line.split("\t")
-        if cells.len() < 3u64 {
+        if cells.len() != 3u64 {
             continue
         }
         if WebLink.parse(cells[2]) is .Some(link) {
@@ -138,11 +152,45 @@ pub fn open_menu(title: str, lines: [MenuLine]) -> Option<u64> needs { MacSys } 
     if chosen < 0i64 { .None } else { .Some(chosen.to_u64()) }
 }
 
+/// The middle and the top for the picker's card.
 pub fn picker_place() -> ui.app.Point needs { MacSys } {
     let x: f32 = 0.0
     let y: f32 = 0.0
-    MacSys.picker_place(mut x, mut y)
+    let floor: f32 = 0.0
+    MacSys.picker_place(mut x, mut y, mut floor)
     ui.app.Point { x, y }
+}
+
+/// The bottom of the space on the picker's screen.
+pub fn picker_floor() -> f32 needs { MacSys } {
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    let floor: f32 = 0.0
+    MacSys.picker_place(mut x, mut y, mut floor)
+    floor
+}
+
+/// Below the menu bar icon, for a card this wide. The middle of the screen when the icon is hidden.
+pub fn panel_place(width: f32) -> ui.app.Point needs { MacSys } {
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    MacSys.panel_place(width, mut x, mut y)
+    ui.app.Point { x, y }
+}
+
+pub fn has_keys(title: str) -> bool needs { MacSys } {
+    let window = std.bytes.of_str(title)
+    MacSys.has_keys(window.view_of()) == 1i32
+}
+
+/// Lets the person choose an app. Gives its bundle ID, or nothing.
+pub fn choose_app(title: str) -> str needs { MacSys } {
+    let window = std.bytes.of_str(title)
+    native_text({ mut buf => MacSys.choose_app(window.view_of(), mut buf) })
+}
+
+pub fn pasted_text() -> str needs { MacSys } {
+    native_text({ mut buf => MacSys.pasted_text(mut buf) })
 }
 
 pub layer BrowserHost.Macos: BrowserHost needs { std.sys.Process, MacSys } {

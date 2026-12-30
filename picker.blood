@@ -9,21 +9,26 @@ fn font(t: Type) -> ui.Font {
     ui.Font { size_pt: t.pt, face, explicit_face: true }
 }
 
+/// No line holds more, so a very long address is not measured whole.
+priv const MOST_CHARS: u64 = 300
+
 /// Cuts from the end, or from the front when the end is what matters, until the text fits.
 fn fit(mut v: ui.View<Msg>, text: str, f: ui.Font, width: f32, keep_end: bool) -> str {
-    if v.measure_text(text, f) <= width {
+    if text.len() <= 2000u64 && v.measure_text(text, f) <= width {
         return text.clone()
     }
     let chars: Vec<str> = []
     let next: u64 = 0
-    while next < text.len() {
+    while next < text.len() && (keep_end || chars.len() < MOST_CHARS) {
         let end = std.text.next_grapheme(text, next)
         chars.push(text[next..end].clone())
         next = end
     }
-    let n = chars.len()
-    while n > 1u64 {
-        n -= 1u64
+    let best = "…"
+    let low: u64 = 1
+    let high = std.num.min(chars.len(), MOST_CHARS)
+    while low <= high {
+        let n = (low + high) / 2u64
         let cut = ""
         let from = if keep_end { chars.len() - n } else { 0u64 }
         for i in from..(from + n) {
@@ -31,10 +36,13 @@ fn fit(mut v: ui.View<Msg>, text: str, f: ui.Font, width: f32, keep_end: bool) -
         }
         let shown = if keep_end { "…${cut}" } else { "${cut.trim()}…" }
         if v.measure_text(shown, f) <= width {
-            return shown
+            best = move shown
+            low = n + 1u64
+        } else {
+            high = n - 1u64
         }
     }
-    "…"
+    best
 }
 
 /// A name on one line, or on two when it is too long, with the rest cut off.
@@ -78,13 +86,13 @@ fn quiet_text(mut v: ui.View<Msg>, key: str, text: str, style: ui.StyleId) {
 }
 
 /// Draws what the theme asked for. None of it can be clicked or is read aloud.
-priv fn draw_paint(mut v: ui.View<Msg>, a: App, paint: [Paint]) {
+fn draw_paint(mut v: ui.View<Msg>, pictures: [ui.ImageId], paint: [Paint]) {
     for i in 0u64..paint.len() {
         let key = "p${i}"
         match paint[i] {
             .Picture { at: r, picture } => {
-                if picture < a.pictures.len() {
-                    let image = a.pictures[picture]
+                if picture < pictures.len() {
+                    let image = pictures[picture]
                     place(mut v, key, r, .Start) { mut v => v.image("i", ui.Size { w: r.w, h: r.h }, image) }
                 }
             }
@@ -122,6 +130,8 @@ priv fn cap(mut v: ui.View<Msg>, key: str, text: str, p: Palette) {
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, style: back }) { mut v => quiet_text(mut v, "t", text, st) }
 }
 
+priv fn cap_width(mut v: ui.View<Msg>, text: str) -> f32 { v.measure_text(text, font(Type { pt: 12.0, weight: .Semibold })) + 12.0 }
+
 pub fn browser_line(p: BrowserProfile) -> str {
     match p.browser.kind {
         .App => "Last used one"
@@ -144,7 +154,7 @@ priv fn App.tiles(a: App, mut v: ui.View<Msg>) -> Vec<TileView> {
         let s = slots[i]
         let id = s.profile.id()
         let line = browser_line(s.profile)
-        let badge = if s.profile.browser.kind is .App { "" } else { line[0u64..1u64].clone() }
+        let badge = if s.profile.browser.kind is .App || line.is_empty() { "" } else { line[0u64..std.text.next_grapheme(line, 0u64)].clone() }
         out.push(TileView {
             number: if i < 9u64 && !s.hidden { .Some(i + 1u64) } else { .None }
             lines: name_lines(mut v, s.profile.name, font(t.name_font), t.name_width)
@@ -161,9 +171,18 @@ priv fn App.tiles(a: App, mut v: ui.View<Msg>) -> Vec<TileView> {
 priv const NOTE: Type = Type { pt: 14.0 }
 priv const LINE: f32 = 20.0
 priv const ROW: f32 = 30.0
+priv const SIGN: f32 = 26.0
+
+fn warning(mut v: ui.View<Msg>, p: Palette) {
+    let sign = ink(mut v, Type { pt: 13.0, weight: .Bold }, p.on_tick)
+    let dot = v.style(ui.Style { bg: .Some(rgb(p.tick)), corners: .Circle, radius: 9.0 })
+    v.row("dot", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: dot }) { mut v => quiet_text(mut v, "t", "!", sign) }
+}
+
+priv const MOST_LINES: u64 = 8
 
 /// Cuts text into lines at any character: an address has no spaces to break at.
-fn wrapped(mut v: ui.View<Msg>, text: str, f: ui.Font, width: f32, most: u64) -> Vec<str> {
+fn wrapped(mut v: ui.View<Msg>, text: str, f: ui.Font, width: f32) -> Vec<str> {
     let out: Vec<str> = []
     let line = ""
     let next: u64 = 0
@@ -173,10 +192,6 @@ fn wrapped(mut v: ui.View<Msg>, text: str, f: ui.Font, width: f32, most: u64) ->
         if !line.is_empty() && v.measure_text(longer, f) > width {
             out.push(move line)
             line = text[next..end].clone()
-            if out.len() == most {
-                out[most - 1u64].push("…")
-                return out
-            }
         } else {
             line = move longer
         }
@@ -207,12 +222,14 @@ fn paragraph(mut v: ui.View<Msg>, text: str, f: ui.Font, width: f32) -> Vec<str>
 struct Above {
     address: Vec<str> = []
     note: Vec<str> = []
+    /// Something is broken.
+    sign: bool = false
     buttons: bool = false
     list: bool = false
 }
 
 priv fn Above.height(b: Above) -> f32 {
-    let h: f32 = LINE * (b.address.len() + b.note.len()).to_f32()
+    let h: f32 = LINE * (std.num.min(b.address.len(), MOST_LINES) + b.note.len()).to_f32()
     if b.buttons { h += ROW + 6.0 }
     if b.list { h += ROW }
     if h > 0.0 { h + 8.0 } else { 0.0 }
@@ -222,15 +239,32 @@ priv fn App.above(a: App, mut v: ui.View<Msg>, width: f32) -> Above {
     let front = a.front()
     let address: Vec<str> = []
     if a.picker.full && front is .Some(w) {
-        address = wrapped(mut v, w.url, font(NOTE), width, 8u64)
+        address = wrapped(mut v, w.url, font(NOTE), width - 12.0)
     }
     let trouble = a.picker.trouble
+    let broken = !(a.picker.why is .Forced)
     Above {
         address: move address
-        note: if trouble.text.is_empty() { [] } else { paragraph(mut v, trouble.text, font(NOTE), width) }
+        note: if trouble.text.is_empty() { [] } else { paragraph(mut v, trouble.text, font(NOTE), if broken { width - SIGN } else { width }) }
+        sign: broken
         buttons: trouble.last_good || !trouble.file.is_empty()
         list: a.asking().len() > 1u64
     }
+}
+
+/// How many of the waiting links have room in the list.
+pub fn App.listed(a: App, mut v: ui.View<Msg>, width: f32) -> u64 {
+    let room = width - 150.0
+    let count: u64 = 0
+    for w in a.asking() {
+        let host = match WebLink.parse(w.url) { .Some(link) => fit(mut v, shown_host(link), font(NOTE), 180.0, true), .None => "" }
+        room -= v.measure_text(host, font(NOTE)) + 21.0
+        if room < 0.0 {
+            break
+        }
+        count += 1u64
+    }
+    count
 }
 
 /// Where everything goes for what there is to show now.
@@ -248,15 +282,24 @@ pub fn App.plan(a: App, mut v: ui.View<Msg>) -> Plan {
     (t.plan)(room).clone()
 }
 
+/// What the number key at place `i` can type: the digit, or something else without Shift, as in France.
+fn digit_chars(a: App, i: u64) -> Vec<u32> {
+    let digit = 49u32 + i.to_u32()
+    let chars: Vec<u32> = [digit]
+    if i < a.keys.len() && !a.keys[i].is_empty() {
+        let typed = std.text.scalar_at(a.keys[i], 0u64)
+        if typed != digit {
+            chars.push(typed)
+        }
+    }
+    chars
+}
+
 priv fn declare_keys(a: App, mut v: ui.View<Msg>) {
     let cmd = ui.Mods { cmd: true }
     for i in 0u64..9u64 {
         let n = i + 1u64
-        let chars: Vec<u32> = [49u32 + i.to_u32()]
-        if i < a.keys.len() && !a.keys[i].is_empty() {
-            chars.push(std.text.scalar_at(a.keys[i], 0u64))
-        }
-        for ch in chars {
+        for ch in digit_chars(a, i) {
             v.key(.Char { ch }, ui.Mods {}, .Digit { n, always: false })
             v.key(.Char { ch }, cmd, .Digit { n, always: true })
         }
@@ -280,12 +323,12 @@ pub fn draw_picker(a: App, mut v: ui.View<Msg>) {
     let .Some(front) = a.front() else { return }
     let .Some(link) = WebLink.parse(front.url) else { return }
     let t = a.theme.theme()
-    let p = if a.dark { t.dark } else { t.light }
+    let p = a.palette()
     let plan = a.plan(mut v)
     declare_keys(a, mut v)
     v.stack("picker", ui.Box.fixed(plan.size.w, plan.size.h)) { mut v =>
         let tiles = a.tiles(mut v)
-        draw_paint(mut v, a, (t.paint)(plan, tiles.view_of(), a.picker.paused, p).view_of())
+        draw_paint(mut v, a.pictures.view_of(), (t.paint)(plan, tiles.view_of(), a.picker.paused, p).view_of())
         draw_header(a, mut v, plan.header, front, link, p)
         draw_above(a, mut v, plan.top, p)
         let slots = a.places()
@@ -316,7 +359,8 @@ priv fn draw_target(mut v: ui.View<Msg>, r: ui.Rect, slot: Slot, tile: TileView,
     place(mut v, "pick-${i}", r, .Start) { mut v =>
         v.on_click(.Pick { id: id.clone() })
         let key = match tile.number { .Some(n) => ", key ${n}", .None => "" }
-        v.describe_label("${slot.profile.name}, ${tile.browser}, ${i + 1u64} of ${count}${key}")
+        let hidden = if tile.availability is .Blocked { ", macOS hides its other profiles" } else { "" }
+        v.describe_label("${slot.profile.name}, ${tile.browser}${hidden}, ${i + 1u64} of ${count}${key}")
         v.describe(if tile.highlighted { ui.SELECTED } else { 0u8 }, "")
     }
 }
@@ -340,7 +384,7 @@ priv fn draw_header(a: App, mut v: ui.View<Msg>, r: ui.Rect, front: WaitingLink,
     let unsafe_site = link.scheme == "http" && link.host != "localhost" && link.host != "127.0.0.1"
     let host = fit(mut v, shown_host(link), font(big), r.w * 0.62, true)
     let used = v.measure_text(host, font(big)) + v.measure_text(from, font(small)) + v.measure_text(count, font(small)) + 72.0 + (if unsafe_site { 90.0 } else { 0.0 })
-    let path = if link.path == "/" { "" } else { fit(mut v, link.path, font(small), std.num.max(0.0, std.num.min(r.w - used, 220.0)), false) }
+    let path = if link.path == "/" || r.w - used < 40.0 { "" } else { fit(mut v, link.path, font(small), std.num.min(r.w - used, 220.0), false) }
     let title = ink(mut v, big, p.text)
     let quiet = ink(mut v, small, p.quiet)
     let left = ui.Rect.new(r.x - 6.0, r.y, r.w + 6.0, r.h)
@@ -369,12 +413,23 @@ priv fn draw_above(a: App, mut v: ui.View<Msg>, r: ui.Rect, p: Palette) {
     let quiet = ink(mut v, NOTE, p.quiet)
     let plain = ink(mut v, NOTE, p.text)
     let y = r.y
-    for i in 0u64..b.address.len() {
-        place(mut v, "full-${i}", ui.Rect.new(r.x, y, r.w, LINE), .Start) { mut v => v.text("t", b.address[i], quiet) }
-        y += LINE
+    if !b.address.is_empty() {
+        let h = LINE * std.num.min(b.address.len(), MOST_LINES).to_f32()
+        place(mut v, "full", ui.Rect.new(r.x, y, r.w, h), .Start) { mut v =>
+            v.scroll("lines", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: h } }) { mut v =>
+                for i in 0u64..b.address.len() {
+                    v.row("line-${i}", ui.Box { w: .Hug, h: .Fixed { pt: LINE }, align: .Center }) { mut v => v.text("t", b.address[i], quiet) }
+                }
+            }
+        }
+        y += h
+    }
+    if b.sign && !b.note.is_empty() {
+        place(mut v, "sign", ui.Rect.new(r.x, y + 1.0, 18.0, 18.0), .Center) { mut v => warning(mut v, p) }
     }
     for i in 0u64..b.note.len() {
-        place(mut v, "note-${i}", ui.Rect.new(r.x, y, r.w, LINE), .Start) { mut v => v.text("t", b.note[i], plain) }
+        let x = if b.sign { SIGN } else { 0.0 }
+        place(mut v, "note-${i}", ui.Rect.new(r.x + x, y, r.w - x, LINE), .Start) { mut v => v.text("t", b.note[i], plain) }
         y += LINE
     }
     if b.buttons {
@@ -392,17 +447,10 @@ priv fn draw_above(a: App, mut v: ui.View<Msg>, r: ui.Rect, p: Palette) {
     if b.list {
         let asking = a.asking()
         place(mut v, "list", ui.Rect.new(r.x - 6.0, y, r.w + 12.0, ROW), .Start) { mut v =>
-            let room = r.w - 130.0
-            let shown: u64 = 0
-            for w in asking {
+            let shown = a.listed(mut v, r.w)
+            for w in asking[0u64..shown] {
                 let .Some(link) = WebLink.parse(w.url) else { continue }
                 let host = fit(mut v, shown_host(link), font(NOTE), 180.0, true)
-                let wide = v.measure_text(host, font(NOTE)) + 18.0
-                if wide > room {
-                    break
-                }
-                room -= wide
-                shown += 1u64
                 let front = a.front() is .Some(f) && f.id == w.id
                 control(a, mut v, "link-${w.id}", .First { id: w.id }, "Open ${host} first", p) { mut v => quiet_text(mut v, "t", host, if front { plain } else { quiet }) }
             }
@@ -436,11 +484,12 @@ priv fn draw_footer(a: App, mut v: ui.View<Msg>, r: ui.Rect, front: WaitingLink,
     let plain = ink(mut v, NOTE, p.text)
     let quiet = ink(mut v, NOTE, p.quiet)
     let ticked = a.picker.always || a.picker.command
+    let right = 32.0 + 21.0 + v.measure_text("Not now", font(NOTE)) + cap_width(mut v, "esc") + 14.0
     place(mut v, "footer", ui.Rect.new(r.x - 6.0, r.y, r.w + 12.0, r.h), .Start) { mut v =>
         if !a.picker.all.is_empty() {
             v.row("all", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(6.0, 0.0) }) { mut v => v.text("t", "Your next choice opens all of them.", quiet) }
         } else if !a.picker.trouble.repair.is_empty() {
-            let text = fit(mut v, a.picker.trouble.repair, font(NOTE), r.w - 190.0, false)
+            let text = fit(mut v, a.picker.trouble.repair, font(NOTE), r.w - right - 41.0, false)
             control(a, mut v, "always", .Always, a.picker.trouble.repair, p) { mut v =>
                 v.describe_switch(a.picker.always)
                 check(mut v, a.picker.always, p)
@@ -448,14 +497,14 @@ priv fn draw_footer(a: App, mut v: ui.View<Msg>, r: ui.Rect, front: WaitingLink,
             }
         } else if a.picker_key(front) is .Some(key) {
             let whole = a.always_words(key)
-            let text = fit(mut v, whole, font(NOTE), r.w - 270.0, false)
+            let text = fit(mut v, whole, font(NOTE), r.w - right - 50.0 - cap_width(mut v, "⌘") - (if a.has_scopes(front) { 41.0 } else { 0.0 }), false)
             control(a, mut v, "always", .Always, whole, p) { mut v =>
                 v.describe_switch(ticked)
                 check(mut v, ticked, p)
                 quiet_text(mut v, "t", text, plain)
                 cap(mut v, "cmd", "⌘", p)
             }
-            if suggested(front).len() > 1u64 {
+            if a.has_scopes(front) {
                 control(a, mut v, "scope", .Scope, "Choose which links", p) { mut v => quiet_text(mut v, "t", "▾", ink(mut v, Type { pt: 20.0 }, p.quiet)) }
             }
         }

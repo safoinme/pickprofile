@@ -20,12 +20,15 @@ pub struct Notice {
 pub enum NoticeAct {
     Undo
     SaveRule { key: RuleKey, target: str }
+    Repair { why: AskWhy, target: str }
 }
 
-pub fn App.notify(mut a: App, text: str, button: str, move act: NoticeAct, mut cmds: ui.Cmds<Msg>) {
+pub fn App.notify(mut a: App, text: str, button: str, move act: NoticeAct, mut cmds: ui.Cmds<Msg>) needs { MacSys } {
     let round = a.notice.round + 1u64
     // Where the picker was, so it is where the person is looking.
-    a.notice = Notice { text: text.clone(), button: button.clone(), act: move act, place: a.picker.place, left_ms: NOTICE_MS, round }
+    let place = if a.panel.visible || a.picker.place.x == 0.0 { picker_place() } else { a.picker.place }
+    let useless = act is .Undo && a.desk.last_change.is_none()
+    a.notice = Notice { text: text.clone(), button: if useless { "" } else { button.clone() }, act: move act, place, left_ms: NOTICE_MS, round }
     cmds.after(std.time.millis(250i64), .NoticeAge { round })
 }
 
@@ -47,8 +50,7 @@ pub fn draw_notice(a: App, mut v: ui.View<Msg>) {
     if a.notice.text.is_empty() {
         return
     }
-    let t = a.theme.theme()
-    let p = if a.dark { t.dark } else { t.light }
+    let p = a.palette()
     let body = Type { pt: 14.0 }
     let words = ink(mut v, body, p.text)
     let bold = ink(mut v, Type { pt: 14.0, weight: .Semibold }, p.on_mark)
