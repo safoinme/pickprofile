@@ -17,8 +17,8 @@ pub struct WaitingLink {
     pub ask: bool
     /// Put off. Only the person opens it, never a rule.
     pub later: bool
-    /// The browser did not start. Ask instead of trying again by itself.
-    pub failed: bool
+    /// The browser that did not start, or empty. Ask instead of trying again by itself.
+    pub failed: str
 }
 
 pub fn WaitingLink.source(w: WaitingLink) -> Option<str> {
@@ -49,7 +49,7 @@ pub enum AskWhy {
     DefaultTarget { state: SlotState }
     RulesUnreadable { line: Option<u64> }
     SettingsUnreadable
-    DidNotOpen
+    DidNotOpen { browser: str }
 }
 
 @derive(Eq, Show)
@@ -63,6 +63,24 @@ pub struct Opened {
     pub link: WaitingLink
     pub target: str
     pub why: Why
+    /// The rule this pick made. It is corrected together with the pick.
+    pub made: Option<RuleKey> = .None
+    /// Where it was opened before it was opened again.
+    pub also: str = ""
+}
+
+@derive(Eq, Show)
+pub struct RuleChange {
+    pub key: RuleKey
+    /// Where it opened. None: there was no rule.
+    pub before: Option<str>
+    pub after: Option<str>
+}
+
+@derive(Eq, Show)
+pub enum Change {
+    Rules { rules: Vec<RuleChange> }
+    Default { before: str, after: str }
 }
 
 @derive(Eq, Show)
@@ -92,6 +110,8 @@ pub struct Desk {
     /// Newest first, forgotten on quit.
     pub recent: Vec<Opened> = []
     pub problems: Vec<Problem> = []
+    /// What "Undo" takes back.
+    pub last_change: Option<Change> = .None
     next_id: u64 = 1u64
     /// The waiting file could not even be read, so it must not be replaced.
     keep_file: bool = false
@@ -117,7 +137,7 @@ pub fn Desk.start(dir: str, now: i64) -> Desk needs { std.sys.Fs, BrowserHost } 
                 for w in saved.links {
                     let link = w.clone()
                     link.later = true
-                    link.failed = false
+                    link.failed = ""
                     // Numbered afresh, so a file edited by hand cannot give two links one number.
                     link.id = d.next_id
                     d.next_id += 1u64
@@ -216,11 +236,11 @@ pub fn Desk.expire(mut d: Desk, now: i64) needs { std.sys.Fs } {
 }
 
 /// Takes links from macOS: saved first, then opened or left to ask about. Links already being asked
-/// are left alone.
-pub fn Desk.receive(mut d: Desk, move arrivals: Vec<Arrival>, now: i64) needs { std.sys.Fs, BrowserHost } {
+/// are left alone. While the person is typing in Hatpeg (`busy`), a link to ask about is put off.
+pub fn Desk.receive(mut d: Desk, move arrivals: Vec<Arrival>, now: i64, busy: bool = false) needs { std.sys.Fs, BrowserHost } {
     let first = d.next_id
     for a in arrivals {
-        d.waiting.push(WaitingLink { id: d.next_id, url: a.link.url.clone(), app: a.app.clone(), arrived: now, ask: a.ask, later: false, failed: false })
+        d.waiting.push(WaitingLink { id: d.next_id, url: a.link.url.clone(), app: a.app.clone(), arrived: now, ask: a.ask, later: false, failed: "" })
         d.next_id += 1u64
     }
     d.save_waiting()
@@ -228,8 +248,9 @@ pub fn Desk.receive(mut d: Desk, move arrivals: Vec<Arrival>, now: i64) needs { 
         if w.id < first {
             continue
         }
-        if d.decide_waiting(w) is .Open { profile, why } {
-            let _ = d.open(w.id, profile, why.clone())
+        let opened = if d.decide_waiting(w) is .Open { profile, why } { d.open(w.id, profile, why.clone()) } else { false }
+        if busy && !opened {
+            d.put_off(w.id)
         }
     }
 }
@@ -249,9 +270,10 @@ priv fn save_settings(dir: str, s: Settings) needs { std.sys.Fs } fails { std.sy
     save_file(std.path.join(dir, "settings.json"), std.json.encode(s))?
 }
 
-pub fn Desk.set_default(d: Desk, target: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let last = match load_settings(d.dir) { .Some(s) => s.last_used.clone(), .None => "" }
-    save_settings(d.dir, Settings { default_target: target.clone(), last_used: move last })?
+pub fn Desk.set_default(mut d: Desk, target: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let old = load_settings(d.dir) ?? Settings { default_target: "", last_used: "" }
+    save_settings(d.dir, Settings { default_target: target.clone(), last_used: old.last_used.clone() })?
+    d.last_change = .Some(.Default { before: old.default_target.clone(), after: target.clone() })
 }
 
 priv fn target_of(c: Catalog, id: str) -> Result<BrowserProfile, SlotState> {
@@ -293,8 +315,8 @@ pub fn Desk.decide(d: Desk, link: WebLink, app: Option<str>) -> Decision needs {
 }
 
 pub fn Desk.decide_waiting(d: Desk, w: WaitingLink) -> Decision needs { std.sys.Fs } {
-    if w.failed {
-        return .Ask { why: .DidNotOpen }
+    if !w.failed.is_empty() {
+        return .Ask { why: .DidNotOpen { browser: w.failed.clone() } }
     }
     let .Some(link) = WebLink.parse(w.url) else { return .Ask { why: .NoRule } }
     let decision = d.decide(link, w.source())
@@ -305,6 +327,16 @@ pub fn Desk.decide_waiting(d: Desk, w: WaitingLink) -> Decision needs { std.sys.
         .Open { profile, why } => .Ask { why: .Forced { would: move why, target: profile.id() } }
         .Ask { why } => .Ask { why: move why }
     }
+}
+
+priv fn Desk.remember(mut d: Desk, move opened: Opened) {
+    let recent: Vec<Opened> = [move opened]
+    for old in d.recent {
+        if recent.len() < KEEP_RECENT {
+            recent.push(old.clone())
+        }
+    }
+    d.recent = move recent
 }
 
 /// Starts the browser, and only then forgets the link. A crash in between leaves it waiting, which
@@ -319,17 +351,11 @@ priv fn Desk.open(mut d: Desk, id: u64, profile: BrowserProfile, move why: Why) 
     let .Some(i) = at else { return false }
     let .Some(link) = WebLink.parse(d.waiting[i].url) else { return false }
     if (try BrowserHost.launch(profile, link)).is_err() {
-        d.waiting[i].failed = true
+        d.waiting[i].failed = profile.browser.name.clone()
         d.save_waiting()
         return false
     }
-    let recent: Vec<Opened> = [Opened { link: d.waiting[i].clone(), target: profile.id(), why: move why }]
-    for old in d.recent {
-        if recent.len() < KEEP_RECENT {
-            recent.push(old.clone())
-        }
-    }
-    d.recent = move recent
+    d.remember(Opened { link: d.waiting[i].clone(), target: profile.id(), why: move why })
     d.waiting = d.waiting.filter { w => w.id != id }
     d.save_waiting()
     true
@@ -342,6 +368,58 @@ pub fn Desk.pick(mut d: Desk, id: u64, target: str, always: Option<RuleKey>) -> 
     if !d.open(id, profile, .Picked) {
         return .DidNotOpen
     }
+    d.picked(id, target, always)
+}
+
+/// Opens a link that never waited, such as a pasted one.
+pub fn Desk.open_now(mut d: Desk, link: WebLink, target: str, always: Option<RuleKey>, now: i64) -> PickResult needs { std.sys.Fs, BrowserHost } {
+    let .Ok(profile) = target_of(d.catalog, target) else { return .DidNotOpen }
+    if (try BrowserHost.launch(profile, link)).is_err() {
+        return .DidNotOpen
+    }
+    let id = d.next_id
+    d.next_id += 1u64
+    d.remember(Opened { link: WaitingLink { id, url: link.url.clone(), app: "", arrived: now, ask: false, later: false, failed: "" }, target: target.clone(), why: .Picked })
+    d.picked(id, target, always)
+}
+
+/// Opens a recent link again somewhere else. A rule made by the wrong pick moves along, unless it was
+/// changed since; an older rule stays.
+pub fn Desk.reopen(mut d: Desk, id: u64, target: str, always: Option<RuleKey>) -> PickResult needs { std.sys.Fs, BrowserHost } {
+    let .Ok(profile) = target_of(d.catalog, target) else { return .DidNotOpen }
+    let .Some(i) = d.recent_at(id) else { return .DidNotOpen }
+    let .Some(link) = WebLink.parse(d.recent[i].link.url) else { return .DidNotOpen }
+    if (try BrowserHost.launch(profile, link)).is_err() {
+        return .DidNotOpen
+    }
+    let old = d.recent[i].clone()
+    d.recent[i].target = target.clone()
+    d.recent[i].why = .Picked
+    if old.target != target {
+        d.recent[i].also = old.target.clone()
+    }
+    if always.is_none() && old.made is .Some(key) {
+        if (try load_rules(d.dir)) is .Ok(book) {
+            if book.target(key) == .Some(old.target.clone()) {
+                return d.picked(id, target, .Some(key.clone()))
+            }
+        }
+        return .Opened
+    }
+    d.picked(id, target, always)
+}
+
+priv fn Desk.recent_at(d: Desk, id: u64) -> Option<u64> {
+    for i in 0..d.recent.len() {
+        if d.recent[i].link.id == id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// What follows an opened pick: remembering the profile, and the rule if one was asked for.
+priv fn Desk.picked(mut d: Desk, id: u64, target: str, always: Option<RuleKey>) -> PickResult needs { std.sys.Fs, BrowserHost } {
     if load_settings(d.dir) is .Some(s) {
         if s.last_used != target {
             let saved = try save_settings(d.dir, Settings { default_target: s.default_target.clone(), last_used: target.clone() })
@@ -354,28 +432,95 @@ pub fn Desk.pick(mut d: Desk, id: u64, target: str, always: Option<RuleKey>) -> 
     }
     let .Some(key) = always else { return .Opened }
     let saved: Option<()> = try d.save_rule(key, target)
-    if saved.is_some() { .Opened } else { .RuleNotSaved }
+    if saved.is_none() {
+        return .RuleNotSaved
+    }
+    if d.recent_at(id) is .Some(i) {
+        d.recent[i].made = .Some(key.clone())
+    }
+    .Opened
 }
 
 /// Saves a rule, then opens the links being asked that this rule decides. Put-off links stay put.
 pub fn Desk.save_rule(mut d: Desk, key: RuleKey, target: str) needs { std.sys.Fs, BrowserHost } fails { RulesUnreadable, std.sys.IoError, std.json.Bad, std.Malformed } {
+    d.change_rules([(key.clone(), .Some(target.clone()))])?
+}
+
+/// Changes a rule's site or app. If a rule for the new ones exists, it is replaced.
+pub fn Desk.replace_rule(mut d: Desk, old: RuleKey, key: RuleKey, target: str) needs { std.sys.Fs, BrowserHost } fails { RulesUnreadable, std.sys.IoError, std.json.Bad, std.Malformed } {
+    d.change_rules([(old.clone(), .None), (key.clone(), .Some(target.clone()))])?
+}
+
+/// Repairs every rule that opens in `from`, such as a deleted profile.
+pub fn Desk.move_rules(mut d: Desk, from: str, to: str) needs { std.sys.Fs, BrowserHost } fails { RulesUnreadable, std.sys.IoError, std.json.Bad, std.Malformed } {
+    let wanted: Vec<(RuleKey, Option<str>)> = []
+    for rule in load_rules(d.dir)?.rules {
+        if rule.target == from && rule.key() is .Some(key) {
+            wanted.push((key.clone(), .Some(to.clone())))
+        }
+    }
+    d.change_rules(move wanted)?
+}
+
+pub fn Desk.remove_rule(mut d: Desk, key: RuleKey) needs { std.sys.Fs, BrowserHost } fails { RulesUnreadable, std.sys.IoError, std.json.Bad, std.Malformed } {
+    d.change_rules([(key.clone(), .None)])?
+}
+
+/// Saves a group of changes in one write: a target for each rule, or none to remove it.
+priv fn Desk.change_rules(mut d: Desk, move wanted: Vec<(RuleKey, Option<str>)>) needs { std.sys.Fs, BrowserHost } fails { RulesUnreadable, std.sys.IoError, std.json.Bad, std.Malformed } {
     let book = load_rules(d.dir)?
-    save_rules(d.dir, book.with(key, target))?
+    let start = book.clone()
+    let keys: Vec<RuleKey> = []
+    for (key, target) in wanted {
+        book = match target { .Some(t) => book.with(key, t), .None => book.without(key) }
+        if !keys.contains(key) {
+            keys.push(key.clone())
+        }
+    }
+    if book == start {
+        return
+    }
+    save_rules(d.dir, book)?
+    let rules: Vec<RuleChange> = []
+    for key in keys {
+        rules.push(RuleChange { key: key.clone(), before: start.target(key), after: book.target(key) })
+    }
+    d.last_change = .Some(.Rules { rules: move rules })
     for w in d.waiting.clone() {
         if w.later {
             continue
         }
         if d.decide_waiting(w) is .Open { profile, why: .Rule { rule } } {
-            if rule.key() == .Some(key.clone()) {
+            if rule.key() is .Some(key) && keys.contains(key) {
                 let _ = d.open(w.id, profile, .Rule { rule: rule.clone() })
             }
         }
     }
 }
 
-pub fn Desk.remove_rule(d: Desk, key: RuleKey) needs { std.sys.Fs } fails { RulesUnreadable, std.sys.IoError, std.json.Bad, std.Malformed } {
-    let book = load_rules(d.dir)?
-    save_rules(d.dir, book.without(key))?
+/// Takes back the last change of rules or of the default, except what was changed again since. Opens
+/// nothing.
+pub fn Desk.undo(mut d: Desk) needs { std.sys.Fs } fails { RulesUnreadable, std.sys.IoError, std.json.Bad, std.Malformed } {
+    let .Some(change) = d.last_change.clone() else { return }
+    match change {
+        .Rules { rules } => {
+            let book = load_rules(d.dir)?
+            for r in rules {
+                if book.target(r.key) == r.after {
+                    book = match r.before { .Some(t) => book.with(r.key, t), .None => book.without(r.key) }
+                }
+            }
+            save_rules(d.dir, book)?
+        }
+        .Default { before, after } => {
+            if load_settings(d.dir) is .Some(s) {
+                if s.default_target == after {
+                    save_settings(d.dir, Settings { default_target: before.clone(), last_used: s.last_used.clone() })?
+                }
+            }
+        }
+    }
+    d.last_change = .None
 }
 
 /// "Not now": every link being asked is kept for later.

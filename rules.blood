@@ -200,6 +200,16 @@ pub fn RuleBook.find(book: RuleBook, link: WebLink, app: Option<str>) -> Option<
     }
 }
 
+/// Where exactly this rule opens, if there is one.
+pub fn RuleBook.target(book: RuleBook, key: RuleKey) -> Option<str> {
+    for rule in book.rules {
+        if rule.key() == .Some(key.clone()) {
+            return .Some(rule.target.clone())
+        }
+    }
+    .None
+}
+
 pub fn RuleBook.without(book: RuleBook, key: RuleKey) -> RuleBook {
     let kept: Vec<Rule> = []
     for rule in book.rules {

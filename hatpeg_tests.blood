@@ -317,6 +317,108 @@ test "a new default, rule or link never opens another link that is being asked" 
     }
 }
 
+test "a wrong pick is corrected with the rule it made, and older rules stay" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        provide { BrowserHost.Stand(dir) } {
+            let d = Desk.start(dir, NOW)
+            let figma = site("figma.com", "")
+            d.receive(from("", "https://figma.com/a"), NOW)
+            assert d.pick(d.waiting[0].id, HOME, .Some(figma.clone())) is .Opened
+            let id = d.recent[0].link.id
+            assert d.reopen(id, WORK, .None) is .Opened
+            assert Stand.opened() == ["${HOME} https://figma.com/a", "${WORK} https://figma.com/a"]
+            assert d.recent.len() == 1u64 && d.recent[0].target == WORK && d.recent[0].also == HOME
+            assert load_rules(dir)?.target(figma) == .Some(WORK)
+            d.undo()?
+            assert load_rules(dir)?.target(figma) == .Some(HOME)
+
+            // Changed by hand since: it is no longer the same mistake.
+            d.save_rule(figma, LAB)?
+            assert d.reopen(id, HOME, .None) is .Opened
+            assert load_rules(dir)?.target(figma) == .Some(LAB)
+
+            // A rule sent this one, so only the link moves until the person says otherwise.
+            d.receive(from("", "https://figma.com/b"), NOW)
+            assert d.reopen(d.recent[0].link.id, WORK, .None) is .Opened
+            assert load_rules(dir)?.target(figma) == .Some(LAB)
+            assert d.reopen(d.recent[0].link.id, WORK, .Some(figma.clone())) is .Opened
+            assert load_rules(dir)?.target(figma) == .Some(WORK)
+
+            // A pasted link opens only here, and can be corrected in the same way.
+            assert d.open_now(link("https://example.org/"), HOME, .None, NOW) is .Opened
+            assert d.recent[0].link.url == "https://example.org/" && d.waiting.is_empty()
+        }
+    }
+}
+
+test "one repair moves every rule of a deleted profile, and one undo takes it all back" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        provide { BrowserHost.Stand(dir) } {
+            let d = Desk.start(dir, NOW)
+            let gone = "${CHROME_ID}/Profile 7"
+            for name in ["a.example", "b.example", "c.example"] {
+                d.save_rule(site(name, ""), gone)?
+            }
+            d.save_rule(site("other.example", ""), LAB)?
+            d.receive([Arrival { link: link("https://a.example/") }, Arrival { link: link("https://b.example/") }], NOW)
+            assert Stand.opened().is_empty()
+            d.move_rules(gone, WORK)?
+            assert Stand.opened() == ["${WORK} https://a.example/", "${WORK} https://b.example/"]
+            assert load_rules(dir)?.target(site("other.example", "")) == .Some(LAB)
+
+            // One of the three is changed again before Undo; that one stays.
+            let book = load_rules(dir)?.with(site("c.example", ""), HOME)
+            save_rules(dir, book)?
+            d.receive([Arrival { link: link("https://a.example/2"), ask: true }], NOW)
+            d.undo()?
+            let after = load_rules(dir)?
+            assert after.target(site("a.example", "")) == .Some(gone.clone()) && after.target(site("b.example", "")) == .Some(gone.clone())
+            assert after.target(site("c.example", "")) == .Some(HOME)
+            assert Stand.opened().len() == 2u64
+
+            // Renaming onto an existing rule replaces it, and Undo brings both back.
+            d.replace_rule(site("a.example", ""), site("other.example", ""), WORK)?
+            assert load_rules(dir)?.target(site("a.example", "")) is .None
+            d.undo()?
+            let both = load_rules(dir)?
+            assert both.target(site("a.example", "")) == .Some(gone.clone()) && both.target(site("other.example", "")) == .Some(LAB)
+
+            d.set_default(HOME)?
+            d.set_default(LAB)?
+            d.undo()?
+            assert d.last_change is .None
+            d.undo()?
+            let .Some(s) = load_settings(dir) else { assert false; return }
+            assert s.default_target == HOME
+        }
+    }
+}
+
+test "a link that must ask while the person types in Hatpeg is put off; a rule still opens" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        provide { BrowserHost.Stand(dir) } {
+            let d = Desk.start(dir, NOW)
+            d.save_rule(site("a.example", ""), WORK)?
+            d.receive([Arrival { link: link("https://a.example/") }, Arrival { link: link("https://b.example/") }], NOW, true)
+            assert Stand.opened() == ["${WORK} https://a.example/"]
+            assert urls(d) == ["https://b.example/"] && d.waiting[0].later
+            assert Desk.start(dir, NOW).waiting.len() == 1u64
+        }
+    }
+}
+
 test "a browser that does not start keeps only its own link, and is not retried by itself" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
@@ -331,7 +433,7 @@ test "a browser that does not start keeps only its own link, and is not retried 
             d.receive([Arrival { link: link("https://a.example/") }, Arrival { link: link("https://b.example/") }], NOW)
             assert Stand.opened() == ["${LAB} https://b.example/"]
             assert urls(d) == ["https://a.example/"]
-            assert d.decide_waiting(d.waiting[0]) == .Ask { why: .DidNotOpen }
+            assert d.decide_waiting(d.waiting[0]) == .Ask { why: .DidNotOpen { browser: "Google Chrome" } }
             Stand.fail_for("")
             d.receive(from("", "https://b.example/2"), NOW)
             assert Stand.opened().len() == 2u64
@@ -540,7 +642,7 @@ test "damaged files are never overwritten, and the last good rules come back" {
             assert std.sys.Fs.read_text(std.path.join(dir, "profiles-damaged-${NOW}.json"))? == "[]"
 
             // Two links that share a number in the file are still two links.
-            let twice = "\"app\":\"\",\"arrived\":${NOW},\"ask\":true,\"later\":false,\"failed\":false"
+            let twice = "\"app\":\"\",\"arrived\":${NOW},\"ask\":true,\"later\":false,\"failed\":\"\""
             std.sys.write_text(std.path.join(dir, "waiting.json"), "{\"links\":[{\"id\":7,\"url\":\"https://one.example/\",${twice}},{\"id\":7,\"url\":\"https://two.example/\",${twice}}]}")?
             let both = Desk.start(dir, NOW)
             assert both.pick(both.waiting[0].id, LAB, .None) is .Opened
