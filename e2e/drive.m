@@ -2,11 +2,29 @@
 // its own windows, so it needs no permission.
 #import <AppKit/AppKit.h>
 #import <dlfcn.h>
+#import <objc/runtime.h>
 
 static void say(NSString *s) { printf("%s\n", s.UTF8String); fflush(stdout); }
 
+static NSString *used = @"Hatpeg picker";
+static NSMenu *menu;
+static BOOL command;
+
+// Someone typing in another app, and the Fn key, as `mac_host.m` would see them.
+extern double (*hatpeg_since)(CGEventSourceStateID, CGEventType);
+extern bool (*hatpeg_key_down)(CGEventSourceStateID, CGKeyCode);
+extern CGEventFlags (*hatpeg_flags)(CGEventSourceStateID);
+static double last_key, last_click;
+static BOOL key_held, fn_held;
+static double since(CGEventSourceStateID s, CGEventType t) {
+    (void)s;
+    return NSProcessInfo.processInfo.systemUptime - (t == kCGEventKeyDown ? last_key : last_click);
+}
+static bool key_down(CGEventSourceStateID s, CGKeyCode k) { (void)s; return key_held && k == 0; }
+static CGEventFlags flags(CGEventSourceStateID s) { (void)s; return fn_held ? kCGEventFlagMaskSecondaryFn : 0; }
+
 static NSWindow *window(void) {
-    for (NSWindow *w in NSApp.windows) if ([w.title hasPrefix:@"Hatpeg"] && w.visible) return w;
+    for (NSWindow *w in NSApp.windows) if ([w.title isEqual:used] && w.visible) return w;
     return nil;
 }
 
@@ -21,9 +39,34 @@ static void shot(NSString *path) {
     CGImageRelease(img);
 }
 
+// The open menu, which is a window of its own.
+static void shot_menu(NSString *path) {
+    CGImageRef (*grab)(CGRect, uint32_t, uint32_t, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+    NSArray *all = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID));
+    for (NSDictionary *w in all) {
+        if ([w[(id)kCGWindowOwnerPID] intValue] != getpid() || [w[(id)kCGWindowLayer] intValue] != kCGPopUpMenuWindowLevel) continue;
+        CGImageRef img = grab(CGRectNull, kCGWindowListOptionIncludingWindow, [w[(id)kCGWindowNumber] unsignedIntValue], 1u | 8u);
+        if (!img || CGImageGetWidth(img) < 50) continue;
+        [[[[NSBitmapImageRep alloc] initWithCGImage:img] representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+        say([@"shot " stringByAppendingString:path.lastPathComponent]);
+        return;
+    }
+    say(@"shot: no menu");
+}
+
+static void choose(NSString *title) {
+    if (!menu) { say(@"menu: none open"); return; }
+    for (NSMenuItem *i in menu.itemArray)
+        say([NSString stringWithFormat:@"menu %@%@%@", i.state ? @"[x] " : @"", i.title, i.enabled ? @"" : @" (off)"]);
+    NSInteger at = [menu indexOfItemWithTitle:title];
+    if (at >= 0) [menu performActionForItemAtIndex:at]; else say(@"menu: no such line");
+    [menu cancelTrackingWithoutAnimation];
+}
+
 static void key(NSString *name, NSEventModifierFlags flags) {
     NSDictionary *codes = @{ @"left": @[@123, @"\uF702"], @"right": @[@124, @"\uF703"], @"down": @[@125, @"\uF701"], @"up": @[@126, @"\uF700"],
-        @"esc": @[@53, @"\x1b"], @"space": @[@49, @" "], @"enter": @[@36, @"\r"] };
+        @"esc": @[@53, @"\x1b"], @"space": @[@49, @" "], @"enter": @[@36, @"\r"], @"tab": @[@48, @"\t"], @"delete": @[@51, @"\x7f"],
+        @"1": @[@18, @"1"], @"2": @[@19, @"2"], @"3": @[@20, @"3"], @"4": @[@21, @"4"], @"9": @[@25, @"9"], @"c": @[@8, @"c"] };
     NSArray *k = codes[name] ?: @[@0, name];
     for (NSNumber *t in @[ @(NSEventTypeKeyDown), @(NSEventTypeKeyUp) ])
         [NSApp postEvent:[NSEvent keyEventWithType:t.unsignedIntegerValue location:NSZeroPoint modifierFlags:flags
@@ -49,6 +92,13 @@ static void tree(id e, int depth) {
     if ([e respondsToSelector:@selector(accessibilityChildren)]) for (id c in [e accessibilityChildren]) tree(c, depth + 1);
 }
 
+static void send_link(NSString *url) {
+    NSAppleEventDescriptor *event = [NSAppleEventDescriptor appleEventWithEventClass:kInternetEventClass eventID:kAEGetURL
+        targetDescriptor:NSAppleEventDescriptor.currentProcessDescriptor returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+    [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:url] forKeyword:keyDirectObject];
+    [event sendEventWithOptions:NSAppleEventSendNoReply timeout:1 error:nil];
+}
+
 static void step(NSArray<NSString *> *todo, NSUInteger i) {
     if (i >= todo.count) { say(@"end"); exit(0); }
     NSString *line = todo[i];
@@ -66,12 +116,7 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
         wait = 0.8;
     } else if ([op isEqual:@"link"]) {
         // The same event, sent by this app to itself, so several copies can run at once.
-        for (NSString *url in xy) {
-            NSAppleEventDescriptor *event = [NSAppleEventDescriptor appleEventWithEventClass:kInternetEventClass eventID:kAEGetURL
-                targetDescriptor:NSAppleEventDescriptor.currentProcessDescriptor returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
-            [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:url] forKeyword:keyDirectObject];
-            [event sendEventWithOptions:NSAppleEventSendNoReply timeout:1 error:nil];
-        }
+        for (NSString *url in xy) send_link(url);
         wait = 0.4;
     } else if ([op isEqual:@"shot"]) {
         // On a locked Mac nothing is shown, so a picture has the frame before the last one. Ask for one more.
@@ -81,6 +126,28 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
         wait = 0.4;
     }
     else if ([op isEqual:@"key"]) key(arg, 0);
+    else if ([op isEqual:@"use"]) used = [@"Hatpeg " stringByAppendingString:arg];
+    else if ([op isEqual:@"menu"]) choose(arg);
+    else if ([op isEqual:@"shot-menu"]) shot_menu(arg);
+    else if ([op isEqual:@"hold"]) {
+        command = [arg isEqual:@"cmd"];
+        [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint modifierFlags:command ? NSEventModifierFlagCommand : 0
+            timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window().windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:55] atStart:NO];
+    }
+    else if ([op isEqual:@"typed"]) last_key = NSProcessInfo.processInfo.systemUptime;
+    else if ([op isEqual:@"clicked"]) last_click = NSProcessInfo.processInfo.systemUptime;
+    else if ([op isEqual:@"key-held"]) { key_held = [arg isEqual:@"yes"]; last_key = NSProcessInfo.processInfo.systemUptime; }
+    else if ([op isEqual:@"fn"]) fn_held = [arg isEqual:@"yes"];
+    else if ([op isEqual:@"storm"]) {
+        // Someone types numbers while links keep arriving: a link, then a key 20 ms later, 20 times.
+        for (int n = 0; n < 20; n++) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(n * 60 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            last_key = NSProcessInfo.processInfo.systemUptime;
+            send_link([NSString stringWithFormat:@"https://storm%d.example.com/", n]);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ last_key = NSProcessInfo.processInfo.systemUptime; key(@"1", 0); });
+        });
+        wait = 1.5;
+    }
+    else if ([op isEqual:@"copied"]) say([NSString stringWithFormat:@"copied %@", [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString]]);
     else if ([op isEqual:@"cmd"]) key(arg, NSEventModifierFlagCommand);
     else if ([op isEqual:@"move"]) mouse(NSEventTypeMouseMoved, xy[0].doubleValue, xy[1].doubleValue);
     else if ([op isEqual:@"press"]) mouse(NSEventTypeLeftMouseDown, xy[0].doubleValue, xy[1].doubleValue);
@@ -96,6 +163,12 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
 void drive_start(void) {
     NSString *script = NSProcessInfo.processInfo.environment[@"HATPEG_SCRIPT"];
     if (!script) return;
+    [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { menu = n.object; }];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; menu = nil; }];
+    hatpeg_since = since; hatpeg_key_down = key_down; hatpeg_flags = flags;
+    // The real ⌘ key cannot be held by a script.
+    method_setImplementation(class_getClassMethod(NSEvent.class, @selector(modifierFlags)),
+        imp_implementationWithBlock(^NSEventModifierFlags(id c) { (void)c; return command ? NSEventModifierFlagCommand : 0; }));
     NSArray *todo = [[script stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsSeparatedByString:@"\n"];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ step(todo, 0); });
 }

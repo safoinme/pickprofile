@@ -13,6 +13,11 @@ extern service MacSys {
     fn typing(mut since_key: u64, mut since_click: u64, mut down: i32) = "hatpeg_typing"
     fn is_dark() -> i32 = "hatpeg_is_dark"
     fn picker_place(mut x: f32, mut y: f32) = "hatpeg_picker_place"
+    fn command_down() -> i32 = "hatpeg_command_down"
+    fn speak(text: [u8]) = "hatpeg_speak"
+    fn copy_text(text: [u8]) = "hatpeg_copy_text"
+    fn show_file(path: [u8]) = "hatpeg_show_file"
+    fn open_menu(title: [u8], lines: [u8]) -> i64 = "hatpeg_open_menu"
     fn no_shadow(title: [u8]) = "hatpeg_no_shadow"
 }
 
@@ -22,6 +27,17 @@ pub enum MacAction {
     LookChanged
     Woke
     Quit
+    ScreensChanged
+}
+
+@derive(Eq, Show)
+pub struct MenuLine {
+    pub text: str
+    pub ticked: bool = false
+    /// Cannot be chosen.
+    pub off: bool = false
+    /// Shown with ⌘.
+    pub key: str = ""
 }
 
 @derive(Copy, Eq, Show)
@@ -36,6 +52,7 @@ pub fn take_action() -> Option<MacAction> needs { MacSys } {
         1i32 => .Some(.LookChanged)
         2i32 => .Some(.Woke)
         3i32 => .Some(.Quit)
+        4i32 => .Some(.ScreensChanged)
         _ => .None
     }
 }
@@ -91,6 +108,34 @@ pub fn typing() -> Typing needs { MacSys } {
     let down: i32 = 0
     MacSys.typing(mut key, mut click, mut down)
     Typing { since_key_ms: key, since_click_ms: click, key_down: down != 0i32 }
+}
+
+/// Says it with VoiceOver, if that is on.
+pub fn speak(text: str) needs { MacSys } {
+    let bytes = std.bytes.of_str(text)
+    MacSys.speak(bytes.view_of())
+}
+
+pub fn copy_text(text: str) needs { MacSys } {
+    let bytes = std.bytes.of_str(text)
+    MacSys.copy_text(bytes.view_of())
+}
+
+pub fn show_file(path: str) needs { MacSys } {
+    let bytes = std.bytes.of_str(path)
+    MacSys.show_file(bytes.view_of())
+}
+
+/// Opens a menu at the pointer or, from the keyboard, at the bottom of the window. Waits for the choice.
+pub fn open_menu(title: str, lines: [MenuLine]) -> Option<u64> needs { MacSys } {
+    let text = ""
+    for l in lines {
+        text.push("${if l.off { "-" } else if l.ticked { "x" } else { " " }}\t${l.key}\t${l.text}\n")
+    }
+    let window = std.bytes.of_str(title)
+    let bytes = std.bytes.of_str(text)
+    let chosen = MacSys.open_menu(window.view_of(), bytes.view_of())
+    if chosen < 0i64 { .None } else { .Some(chosen.to_u64()) }
 }
 
 pub fn picker_place() -> ui.app.Point needs { MacSys } {

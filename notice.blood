@@ -1,0 +1,79 @@
+namespace hatpeg
+
+pub const NOTICE_TITLE: str = "Hatpeg notice"
+pub const NOTICE_SIZE: ui.Size = ui.Size { w: 460.0, h: 60.0 }
+priv const NOTICE_MS: u64 = 6000
+
+/// One line that says what just happened, with one way back. It never takes the keyboard.
+pub struct Notice {
+    pub text: str = ""
+    pub button: str = ""
+    pub act: NoticeAct = .Undo
+    pub place: ui.app.Point = ui.app.Point { x: 0.0, y: 0.0 }
+    pub left_ms: u64 = 0u64
+    /// The pointer is over it, so it stays.
+    pub held: bool = false
+    pub round: u64 = 0u64
+}
+
+@derive(Eq, Show)
+pub enum NoticeAct {
+    Undo
+    SaveRule { key: RuleKey, target: str }
+}
+
+pub fn App.notify(mut a: App, text: str, button: str, move act: NoticeAct, mut cmds: ui.Cmds<Msg>) {
+    let round = a.notice.round + 1u64
+    // Where the picker was, so it is where the person is looking.
+    a.notice = Notice { text: text.clone(), button: button.clone(), act: move act, place: a.picker.place, left_ms: NOTICE_MS, round }
+    cmds.after(std.time.millis(250i64), .NoticeAge { round })
+}
+
+pub fn App.age_notice(mut a: App, round: u64, mut cmds: ui.Cmds<Msg>) {
+    if round != a.notice.round || a.notice.text.is_empty() {
+        return
+    }
+    if !a.notice.held {
+        a.notice.left_ms -= 250u64
+    }
+    if a.notice.left_ms == 0u64 {
+        a.notice.text = ""
+        return
+    }
+    cmds.after(std.time.millis(250i64), .NoticeAge { round })
+}
+
+pub fn draw_notice(a: App, mut v: ui.View<Msg>) {
+    if a.notice.text.is_empty() {
+        return
+    }
+    let t = a.theme.theme()
+    let p = if a.dark { t.dark } else { t.light }
+    let body = Type { pt: 14.0 }
+    let words = ink(mut v, body, p.text)
+    let bold = ink(mut v, Type { pt: 14.0, weight: .Semibold }, p.on_mark)
+    let card = v.style(ui.Style { bg: .Some(rgb(p.card)), border: .Some(rgb(p.soft)), border_w: 1.0, corners: .Squircle, radius: 16.0, pad: ui.Insets { left: 18.0, right: 10.0, top: 0.0, bottom: 0.0 } })
+    let press = v.style(ui.Style { bg: .Some(rgb(p.mark)), corners: .Squircle, radius: 9.0, pad: ui.Insets.xy(12.0, 0.0) })
+    v.stack("notice", ui.Box.fixed(NOTICE_SIZE.w, NOTICE_SIZE.h)) { mut v =>
+        place(mut v, "line", ui.Rect.new(4.0, 6.0, NOTICE_SIZE.w - 8.0, 48.0), .Center) { mut v =>
+            v.row("card", ui.Box { w: .Hug, h: .Fixed { pt: 48.0 }, gap: 16.0, align: .Center, style: card }) { mut v =>
+                let room = NOTICE_SIZE.w - 8.0 - 28.0 - (if a.notice.button.is_empty() { 0.0 } else { v.measure_text(a.notice.button, font(Type { pt: 14.0, weight: .Semibold })) + 40.0 })
+                let shown = fit(mut v, a.notice.text, font(body), room, false)
+                v.text("text", shown, words)
+                if !a.notice.button.is_empty() {
+                    v.row("act", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, style: press }) { mut v =>
+                        v.on_click(.NoticeAct)
+                        v.describe_label(a.notice.button)
+                        quiet_text(mut v, "t", a.notice.button, bold)
+                    }
+                }
+            }
+        }
+    }
+    let held = a.notice.held
+    v.on_input { move e => match e.kind {
+        .Move => if held { .Pass } else { .Send(.NoticeHold { over: true }) }
+        .Leave => .Send(.NoticeHold { over: false })
+        _ => .Pass
+    } }
+}

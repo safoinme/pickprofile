@@ -20,6 +20,10 @@ layer hatpeg.BrowserHost.Recorder(base: str): hatpeg.BrowserHost needs { std.sys
     }
 
     fn launch(profile: hatpeg.BrowserProfile, link: hatpeg.WebLink) fails { hatpeg.LaunchError } {
+        // This address stands for a browser that refuses to start: Chrome does, the others work.
+        if link.url.ends_with("/fail-once") && profile.browser.id == "com.google.Chrome" {
+            fail hatpeg.LaunchError { message: "refused" }
+        }
         let path = std.path.join(base, "opened.txt")
         let before: str = std.sys.Fs.read_text(path) catch { _ => "" }
         std.sys.write_text(path, "${before}${profile.id()} ${link.url}\n") catch { _ => fail hatpeg.LaunchError { message: "not recorded" } }

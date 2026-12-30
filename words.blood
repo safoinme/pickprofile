@@ -1,0 +1,100 @@
+namespace hatpeg
+
+// What Hatpeg says about rules and problems. The picker, the notice and the panel share these.
+
+/// The site as people know it, without `www.`.
+pub fn shown_host(link: WebLink) -> str {
+    if link.host.starts_with("www.") && link.host[4u64..].contains(".") { link.host[4u64..].clone() } else { link.host.clone() }
+}
+
+pub fn App.app_label(a: App, id: str) -> str {
+    let name = a.apps.get(id) ?? ""
+    if name.is_empty() { id.clone() } else { name }
+}
+
+/// What a rule covers, as the start of a sentence: `figma.com from Slack`.
+pub fn App.rule_words(a: App, key: RuleKey) -> str {
+    let site = match key.site { .Some(s) => s.text(), .None => "" }
+    if key.app.is_empty() {
+        return site
+    }
+    if site.is_empty() { "Links from ${a.app_label(key.app)}" } else { "${site} from ${a.app_label(key.app)}" }
+}
+
+/// The checkbox under the profiles.
+pub fn App.always_words(a: App, key: RuleKey) -> str {
+    let what = a.rule_words(key)
+    "Always open ${if key.site.is_none() { "links${what[5u64..]}" } else { what }} here"
+}
+
+/// One choice in the menu beside the checkbox.
+pub fn App.scope_words(a: App, key: RuleKey, all: [RuleKey]) -> str {
+    let .Some(site) = key.site else { return "Everything from ${a.app_label(key.app)}" }
+    let text = site.text()
+    if !key.app.is_empty() {
+        return "${text}, only from ${a.app_label(key.app)}"
+    }
+    if is_local(site.host) {
+        return if site.port.is_none() { "${text}, any port" } else { "${text} only" }
+    }
+    // Wider than another choice, so say that it is.
+    for other in all {
+        if other.site is .Some(s) {
+            if s.path != site.path && site.path.len() < s.path.len() {
+                return "All of ${text}"
+            }
+        }
+    }
+    text
+}
+
+priv fn is_local(host: str) -> bool { host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]" }
+
+pub fn App.profile_name(a: App, id: str) -> str {
+    match a.desk.catalog.find(id) { .Some(slot) => slot.profile.name.clone(), .None => "a deleted profile" }
+}
+
+pub struct Trouble {
+    pub text: str = ""
+    /// Instead of "Always": a ticked box that repairs what is broken.
+    pub repair: str = ""
+    pub last_good: bool = false
+    /// A file to show in the Finder.
+    pub file: str = ""
+}
+
+/// Why Hatpeg asks although a rule or default should have answered. Empty when nothing is wrong.
+pub fn App.trouble(a: App, link: WaitingLink, why: AskWhy) -> Trouble needs { std.sys.Fs } {
+    match why {
+        .NoRule => Trouble {}
+        .Forced { would, target } => match would {
+            .Rule { .. } => Trouble { text: "A rule would open this in ${a.profile_name(target)}." }
+            .Default => Trouble { text: "Your default would open this in ${a.profile_name(target)}." }
+            _ => Trouble {}
+        }
+        .RuleTarget { rule, state } => {
+            let what = match rule.key() { .Some(key) => a.rule_words(key), .None => "this link" }
+            let users: u64 = 0
+            if (try load_rules(a.desk.dir)) is .Ok(book) {
+                users = book.rules.filter { r => r.target == rule.target }.len()
+            }
+            let others = if users > 2u64 { " and ${users - 1u64} others that used it" } else if users == 2u64 { " and another that used it" } else { "" }
+            let browser = match a.desk.catalog.find(rule.target) { .Some(slot) => slot.profile.browser.name.clone(), .None => "Its browser" }
+            Trouble {
+                text: if state is .BrowserGone { "${browser} is not installed any more, so the rule for ${what} cannot work." } else { "The profile in your rule for ${what} no longer exists." }
+                repair: "Use my choice for this rule${others} from now on"
+            }
+        }
+        .DefaultTarget { .. } => Trouble { text: "Your default profile no longer exists.", repair: "Use my choice as the new default" }
+        .RulesUnreadable { line } => {
+            let place = match line { .Some(n) => " on line ${n}", .None => "" }
+            Trouble {
+                text: "Your rules file has a mistake${place}, so links ask first. Nothing was deleted."
+                last_good: (try std.sys.Fs.exists(std.path.join(a.desk.dir, "rules-last-good.json"))) == .Ok(true)
+                file: "rules.json"
+            }
+        }
+        .SettingsUnreadable => Trouble { text: "Your settings file has a mistake, so links ask first.", file: "settings.json" }
+        .DidNotOpen { browser } => Trouble { text: "${browser} did not open. Your link is still here." }
+    }
+}

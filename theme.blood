@@ -16,6 +16,8 @@ pub struct Type {
 /// different from the design.
 @derive(Copy, Eq, Show)
 pub struct Palette {
+    /// The surface behind everything.
+    pub card: u32
     pub text: u32
     pub quiet: u32
     /// Behind key caps.
@@ -28,6 +30,17 @@ pub struct Palette {
     pub on_tick: u32
 }
 
+/// What the picker needs room for.
+@derive(Copy, Eq, Show)
+pub struct Room {
+    pub count: u64
+    /// Lines of the longest name.
+    pub lines: u64
+    /// Height of what is said under the address, and above the footer. Often nothing.
+    pub top: f32 = 0.0
+    pub bottom: f32 = 0.0
+}
+
 /// Where everything goes in the window. The space around `card` is for the shadow.
 @derive(Eq)
 pub struct Plan {
@@ -35,6 +48,9 @@ pub struct Plan {
     pub card: ui.Rect
     pub header: ui.Rect
     pub footer: ui.Rect
+    /// The rooms asked for in `Room`.
+    pub top: ui.Rect
+    pub bottom: ui.Rect
     pub places: Vec<ui.Rect>
     pub columns: u64
 }
@@ -91,8 +107,7 @@ pub struct Theme {
     pub name_width: f32
     pub dark: Palette
     pub light: Palette
-    /// From the number of places and the lines of the longest name.
-    pub plan: fn(u64, u64) -> Plan
+    pub plan: fn(Room) -> Plan
     /// Slow, so the window keeps the result until the plan or the look changes.
     pub pictures: fn(Plan, bool) -> Vec<svg.Surface>
     pub paint: fn(Plan, [TileView], bool, Palette) -> Vec<Paint>

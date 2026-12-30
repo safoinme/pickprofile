@@ -5,18 +5,45 @@ priv const PAUSE_MS: u64 = 300
 /// Typing this recently before a link arrives was probably meant for another app.
 priv const TYPED_MS: u64 = 1000
 
+/// Everything in the picker that Tab stops at. The profiles are one stop.
+@derive(Copy, Eq, Show)
+pub enum Stop {
+    Address
+    LastGood
+    ShowFile
+    First { id: u64 }
+    All
+    Profiles
+    Always
+    Scope
+    More
+    NotNow
+}
+
 @derive(Eq, Show)
 pub enum Msg {
     Links
     Mac { action: MacAction }
+    /// ⌘ went down or up.
+    Command { down: bool }
     /// The number key at this place, 1 to 9.
     Digit { n: u64, always: bool }
     Pick { id: str }
     Enter { always: bool }
+    Space
     Step { dx: i64, dy: i64 }
-    Point { id: str }
-    Always
-    NotNow
+    Tab { back: bool }
+    /// A click on a control, or the key that stands for it.
+    Press { stop: Stop }
+    Key { stop: Stop }
+    /// Puts off only the link in front.
+    Skip
+    Copy
+    /// The person chose this line of the open menu.
+    Chose { line: u64 }
+    NoticeAct
+    NoticeHold { over: bool }
+    NoticeAge { round: u64 }
     /// Checks whether the person stopped typing.
     Settle { round: u64 }
     /// Drops links kept for a day.
@@ -28,19 +55,40 @@ pub struct Picker {
     pub visible: bool = false
     /// The middle and the top of the card on the screen.
     pub place: ui.app.Point = ui.app.Point { x: 0.0, y: 0.0 }
+    /// The link the person wants to do first, or 0.
+    pub first: u64 = 0u64
     pub highlighted: str = ""
-    pub hovered: str = ""
+    pub stop: Stop = .Profiles
+    /// The box is ticked. When something is broken, the box repairs it instead.
     pub always: bool = false
+    /// Which of the suggested rules "Always" makes.
+    pub scope: u64 = 0u64
+    /// ⌘ is held, which shows the box ticked.
+    pub command: bool = false
+    /// The links the next choice opens together, or none. Links that arrive later are not added.
+    pub all: Vec<u64> = []
+    pub full: bool = false
+    pub hidden: bool = false
+    /// Shown until the first pick ever.
+    pub hint: bool = false
+    pub why: AskWhy = .NoRule
+    pub trouble: Trouble = Trouble {}
     pub paused: bool = false
     /// Counts the links that came to the front, so an old timer cannot end a new pause.
     pub round: u64 = 0u64
     pub paused_ms: u64 = 0u64
 }
 
+@derive(Copy, Eq, Show)
+pub enum MenuId { Scope, More }
+
 /// One state behind every window. All keys and clicks end up in `App.update`.
 pub struct App {
     pub desk: Desk
     pub picker: Picker = Picker {}
+    pub notice: Notice = Notice {}
+    /// A menu to open once this message is handled.
+    pub menu: Option<MenuId> = .None
     pub theme: ThemeId = .Pegs
     pub dark: bool = true
     /// What the nine number keys type on this keyboard.
@@ -54,32 +102,46 @@ pub fn now_seconds() -> i64 needs { std.sys.Clock } {
     std.sys.Clock.wall().ns / 1_000_000_000i64
 }
 
-/// The link being asked about.
+/// The links being asked about, in order.
+pub fn App.asking(a: App) -> Vec<WaitingLink> {
+    a.desk.waiting.filter { w => !w.later }
+}
+
+/// The link in front.
 pub fn App.front(a: App) -> Option<WaitingLink> {
-    for w in a.desk.waiting {
-        if !w.later {
+    let asking = a.asking()
+    for w in asking {
+        if w.id == a.picker.first {
             return .Some(w.clone())
         }
     }
-    .None
+    if asking.is_empty() { .None } else { .Some(asking[0].clone()) }
 }
 
-/// Every profile that is not hidden, in order. The place decides the number.
+/// Every profile in the picker, in order. The place decides the number. Hidden ones come last, without one.
 pub fn App.places(a: App) -> Vec<Slot> {
-    a.desk.catalog.slots.filter { s => !s.hidden }
+    let out = a.desk.catalog.slots.filter { s => !s.hidden }
+    if a.picker.hidden {
+        for s in a.desk.catalog.slots {
+            if s.hidden {
+                out.push(s.clone())
+            }
+        }
+    }
+    out
 }
 
 priv fn opens(a: App, id: str) -> bool {
-    match a.desk.catalog.find(id) { .Some(slot) => slot.opens() && !slot.hidden, .None => false }
+    match a.desk.catalog.find(id) { .Some(slot) => slot.opens() && (!slot.hidden || a.picker.hidden), .None => false }
 }
 
-/// Where Return opens: what Fn held back, else the last used profile, else the first. A rule whose own
-/// profile is missing highlights nothing, so Return cannot repair it by accident.
-priv fn first_highlight(a: App, link: WaitingLink) -> str needs { std.sys.Fs } {
-    match a.desk.decide_waiting(link) {
-        .Ask { why: .Forced { target, .. } } => if opens(a, target) { return target.clone() }
-        .Ask { why: .RuleTarget { .. } } => return ""
-        .Ask { why: .DefaultTarget { .. } } => return ""
+/// Where Return opens: what Fn held back, else the last used profile, else the first. When a rule or the
+/// default is broken nothing is highlighted, so Return cannot repair it by accident.
+priv fn first_highlight(a: App, why: AskWhy) -> str needs { std.sys.Fs } {
+    match why {
+        .Forced { target, .. } => if opens(a, target) { return target.clone() }
+        .RuleTarget { .. } => return ""
+        .DefaultTarget { .. } => return ""
         _ => {}
     }
     if load_settings(a.desk.dir) is .Some(s) {
@@ -95,23 +157,32 @@ priv fn first_highlight(a: App, link: WaitingLink) -> str needs { std.sys.Fs } {
     ""
 }
 
-/// Asks about the first waiting link, or closes the picker when none is left.
+/// Asks about the link in front, or closes the picker when none is left.
 priv fn App.ask(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } {
     let .Some(link) = a.front() else {
         a.picker.visible = false
+        a.picker.first = 0u64
+        a.picker.hidden = false
         return
     }
     if !link.app.is_empty() && !a.apps.contains(link.app) {
         a.apps.insert(link.app.clone(), app_name(link.app))
     }
-    if !a.picker.visible {
+    let new = !a.picker.visible
+    if new {
         a.picker.place = picker_place()
         a.picker.visible = true
+        a.keys = number_keys()
     }
-    a.keys = number_keys()
-    a.picker.highlighted = first_highlight(a, link)
-    a.picker.hovered = ""
-    a.picker.always = false
+    a.picker.why = match a.desk.decide_waiting(link) { .Ask { why } => why.clone(), .Open { .. } => .NoRule }
+    a.picker.trouble = a.trouble(link, a.picker.why)
+    a.picker.highlighted = first_highlight(a, a.picker.why)
+    a.picker.stop = .Profiles
+    a.picker.always = !a.picker.trouble.repair.is_empty()
+    a.picker.scope = 0u64
+    a.picker.all = []
+    a.picker.full = false
+    a.picker.hint = match load_settings(a.desk.dir) { .Some(s) => s.last_used.is_empty(), .None => false }
     a.picker.round += 1u64
     a.picker.paused_ms = 0u64
     let t = typing()
@@ -119,6 +190,37 @@ priv fn App.ask(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys }
     if a.picker.paused {
         cmds.after(std.time.millis(50i64), .Settle { round: a.picker.round })
     }
+    a.speak_question(link)
+}
+
+priv fn App.speak_question(a: App, link: WaitingLink) needs { MacSys } {
+    let .Some(web) = WebLink.parse(link.url) else { return }
+    let text = "Choose where to open ${shown_host(web)}"
+    if !(a.apps.get(link.app) ?? "").is_empty() {
+        text.push(", from ${a.app_label(link.app)}")
+    }
+    text.push(". ")
+    if !a.picker.trouble.text.is_empty() {
+        text.push("${a.picker.trouble.text} ")
+    }
+    text.push(a.spoken_highlight(true))
+    let waiting = a.asking().len()
+    if waiting > 1u64 {
+        text.push(" ${waiting} links waiting.")
+    }
+    speak(text)
+}
+
+priv fn App.spoken_highlight(a: App, first: bool) -> str {
+    let slots = a.places()
+    for i in 0u64..slots.len() {
+        let s = slots[i]
+        if s.profile.id() == a.picker.highlighted {
+            let key = if i < 9u64 && !s.hidden { ", key ${i + 1u64}" } else { "" }
+            return if first { "${s.profile.name} selected, ${i + 1u64} of ${slots.len()}." } else { "${s.profile.name}, ${browser_line(s.profile)}, ${i + 1u64} of ${slots.len()}${key}." }
+        }
+    }
+    "Nothing selected."
 }
 
 priv fn App.settle(mut a: App, round: u64, mut cmds: ui.Cmds<Msg>) needs { MacSys } {
@@ -134,27 +236,82 @@ priv fn App.settle(mut a: App, round: u64, mut cmds: ui.Cmds<Msg>) needs { MacSy
     cmds.after(std.time.millis(50i64), .Settle { round })
 }
 
+/// The rules "Always" can make for this link, best first.
+pub fn suggested(w: WaitingLink) -> Vec<RuleKey> {
+    let .Some(link) = WebLink.parse(w.url) else { return [] }
+    suggested_rules(link, w.source())
+}
+
+/// The rule that "Always" makes now.
+pub fn App.picker_key(a: App, w: WaitingLink) -> Option<RuleKey> {
+    let offers = suggested(w)
+    if a.picker.scope < offers.len() { .Some(offers[a.picker.scope].clone()) } else { .None }
+}
+
+/// The person chose a profile. `always` comes from ⌘; the box counts too.
 priv fn App.pick(mut a: App, id: str, always: bool, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, BrowserHost, MacSys } {
     let .Some(link) = a.front() else { return }
     if !opens(a, id) {
         return
     }
-    let key: Option<RuleKey> = if always || a.picker.always { always_key(link) } else { .None }
-    let _ = a.desk.pick(link.id, id, key)
+    let into = a.profile_name(id)
+    if !a.picker.all.is_empty() {
+        for one in a.picker.all.clone() {
+            let _ = a.desk.pick(one, id, .None)
+        }
+        a.ask(mut cmds)
+        return
+    }
+    if !a.picker.trouble.repair.is_empty() {
+        let repair = a.picker.always
+        let why = a.picker.why.clone()
+        if a.desk.pick(link.id, id, .None) is .Opened && repair {
+            a.repair(why, id, into, mut cmds)
+        }
+        a.ask(mut cmds)
+        return
+    }
+    let key: Option<RuleKey> = if always || a.picker.always { a.picker_key(link) } else { .None }
+    let result = a.desk.pick(link.id, id, key)
+    if key is .Some(k) {
+        match result {
+            .Opened => a.notify("${a.rule_words(k)} now ${if k.site.is_none() { "open" } else { "opens" }} in ${into}", "Undo", .Undo, mut cmds)
+            .RuleNotSaved => a.notify("Could not save the rule. Your link opened anyway.", "Try again", .SaveRule { key: k.clone(), target: id.clone() }, mut cmds)
+            .DidNotOpen => {}
+        }
+    }
     a.ask(mut cmds)
 }
 
-/// The rule that "Always" makes.
-pub fn always_key(w: WaitingLink) -> Option<RuleKey> {
-    let .Some(link) = WebLink.parse(w.url) else { return .None }
-    let offers = suggested_rules(link, w.source())
-    if offers.is_empty() { .None } else { .Some(offers[0].clone()) }
+/// Puts the chosen profile where the missing one was: in every rule that used it, or as the default.
+priv fn App.repair(mut a: App, why: AskWhy, id: str, into: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, BrowserHost } {
+    match why {
+        .RuleTarget { rule, .. } => {
+            let saved: Option<()> = try a.desk.move_rules(rule.target, id)
+            if saved.is_none() {
+                a.notify("Could not save the rule. Your link opened anyway.", "", .Undo, mut cmds)
+                return
+            }
+            let what = match rule.key() { .Some(k) => a.rule_words(k), .None => "This rule" }
+            let count: u64 = match a.desk.last_change { .Some(.Rules { rules }) => rules.len(), _ => 1u64 }
+            a.notify(if count > 1u64 { "${count} rules now open in ${into}" } else { "${what} now opens in ${into}" }, "Undo", .Undo, mut cmds)
+        }
+        .DefaultTarget { .. } => {
+            let saved: Option<()> = try a.desk.set_default(id)
+            if saved.is_none() {
+                a.notify("Could not save the default. Your link opened anyway.", "", .Undo, mut cmds)
+            } else {
+                a.notify("Links without a rule now open in ${into}", "Undo", .Undo, mut cmds)
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Moves the highlight. Empty places are skipped, and nothing wraps around.
-priv fn App.step(mut a: App, dx: i64, dy: i64) {
+priv fn App.step(mut a: App, dx: i64, dy: i64) needs { MacSys } {
     let slots = a.places()
-    let columns = (a.theme.theme().plan)(slots.len(), 1u64).columns.to_i64()
+    let columns = (a.theme.theme().plan)(Room { count: slots.len(), lines: 1u64 }).columns.to_i64()
     let at: i64 = -1
     for i in 0u64..slots.len() {
         if slots[i].profile.id() == a.picker.highlighted {
@@ -163,16 +320,172 @@ priv fn App.step(mut a: App, dx: i64, dy: i64) {
     }
     let by = dx + dy * columns
     let next = if at < 0i64 && by > 0i64 { 0i64 } else { at + by }
+    let jump = if at < 0i64 { 1i64 } else { by }
     while next >= 0i64 && next < slots.len().to_i64() {
         if slots[next.to_u64()].opens() {
             a.picker.highlighted = slots[next.to_u64()].profile.id()
+            a.picker.stop = .Profiles
+            speak(a.spoken_highlight(false))
             return
         }
-        next += by
+        next += jump
+    }
+}
+
+/// Where Tab stops now, in reading order.
+priv fn App.stops(a: App) -> Vec<Stop> {
+    let out: Vec<Stop> = [.Address]
+    if a.picker.trouble.last_good {
+        out.push(.LastGood)
+    }
+    if !a.picker.trouble.file.is_empty() {
+        out.push(.ShowFile)
+    }
+    let asking = a.asking()
+    if asking.len() > 1u64 {
+        for w in asking {
+            out.push(.First { id: w.id })
+        }
+        out.push(.All)
+    }
+    out.push(.Profiles)
+    if a.picker.all.is_empty() {
+        let offers = match a.front() { .Some(w) => suggested(w).len(), .None => 0u64 }
+        if offers > 0u64 || !a.picker.trouble.repair.is_empty() {
+            out.push(.Always)
+        }
+        if offers > 1u64 && a.picker.trouble.repair.is_empty() {
+            out.push(.Scope)
+        }
+    }
+    out.push(.More)
+    out.push(.NotNow)
+    out
+}
+
+priv fn App.tab(mut a: App, back: bool) needs { MacSys } {
+    let stops = a.stops()
+    let at: u64 = 0
+    for i in 0u64..stops.len() {
+        if stops[i] == a.picker.stop {
+            at = i
+        }
+    }
+    a.picker.stop = stops[(at + (if back { stops.len() - 1u64 } else { 1u64 })) % stops.len()]
+    speak(match a.picker.stop {
+        .Address => "Address"
+        .LastGood => "Use last good copy, button"
+        .ShowFile => "Show file, button"
+        .First { id } => {
+            let host = ""
+            for w in a.desk.waiting {
+                if w.id == id && WebLink.parse(w.url) is .Some(link) {
+                    host = shown_host(link)
+                }
+            }
+            "Open ${host} first, button"
+        }
+        .All => "All links with one choice, checkbox"
+        .Profiles => a.spoken_highlight(false)
+        .Always => "Always, checkbox"
+        .Scope => "Choose which links, menu"
+        .More => "More, menu"
+        .NotNow => "Not now, button"
+    })
+}
+
+priv fn App.press(mut a: App, stop: Stop, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    match stop {
+        .Address => { a.picker.full = !a.picker.full }
+        .LastGood => {
+            let restored: Option<()> = try restore_rules(a.desk.dir, now_seconds())
+            if restored.is_none() {
+                a.notify("Could not bring back the last good copy.", "", .Undo, mut cmds)
+            }
+            a.ask(mut cmds)
+        }
+        .ShowFile => show_file(std.path.join(a.desk.dir, a.picker.trouble.file))
+        .First { id } => {
+            a.picker.first = id
+            a.ask(mut cmds)
+        }
+        .All => {
+            let asking = a.asking()
+            if a.picker.all.is_empty() && asking.len() > 1u64 {
+                for w in asking {
+                    a.picker.all.push(w.id)
+                }
+            } else {
+                a.picker.all = []
+            }
+        }
+        .Profiles => {}
+        .Always => {
+            if a.picker.all.is_empty() {
+                a.picker.always = !a.picker.always
+            }
+        }
+        .Scope => { a.menu = .Some(.Scope) }
+        .More => { a.menu = .Some(.More) }
+        .NotNow => {
+            a.desk.put_off_all()
+            a.ask(mut cmds)
+        }
+    }
+}
+
+/// The lines of a menu, and which one is ticked.
+pub fn App.menu_lines(a: App, menu: MenuId) -> Vec<MenuLine> {
+    let out: Vec<MenuLine> = []
+    let .Some(front) = a.front() else { return out }
+    match menu {
+        .Scope => {
+            let offers = suggested(front)
+            for i in 0u64..offers.len() {
+                out.push(MenuLine { text: a.scope_words(offers[i], offers.view_of()), ticked: i == a.picker.scope })
+            }
+            if front.app.is_empty() && WebLink.parse(front.url) is .Some(link) && is_shared_site(shown_host(link)) {
+                out.push(MenuLine { text: "Several accounts often share this site.", off: true })
+            }
+        }
+        .More => {
+            out.push(MenuLine { text: "Copy link", key: "c" })
+            out.push(MenuLine { text: if a.picker.full { "Hide full address" } else { "Show full address" } })
+            if !(a.desk.catalog.slots.filter { s => s.hidden }).is_empty() {
+                out.push(MenuLine { text: "Show hidden profiles", ticked: a.picker.hidden })
+            }
+        }
+    }
+    out
+}
+
+priv fn App.chose(mut a: App, menu: MenuId, line: u64) needs { MacSys } {
+    match menu {
+        .Scope => {
+            a.picker.scope = line
+            a.picker.always = true
+        }
+        .More => match line {
+            0u64 => a.copy_link()
+            1u64 => { a.picker.full = !a.picker.full }
+            _ => { a.picker.hidden = !a.picker.hidden }
+        }
+    }
+}
+
+priv fn App.copy_link(a: App) needs { MacSys } {
+    if a.front() is .Some(link) {
+        copy_text(link.url)
+        speak("Link copied.")
     }
 }
 
 pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    // While someone types for another app, no key does anything. Clicks always work.
+    let key = msg is .Digit | .Enter | .Space | .Step | .Tab | .Key | .Skip | .Copy
+    if key && a.picker.paused {
+        return
+    }
     match msg {
         .Links => {
             let front = a.front()
@@ -190,38 +503,68 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std
         .Mac { action } => match action {
             .LookChanged => { a.dark = MacSys.is_dark() == 1i32 }
             .Woke => a.desk.expire(now_seconds())
+            .ScreensChanged => { a.picker.place = picker_place() }
             .Quit => cmds.quit()
         }
+        .Command { down } => { a.picker.command = down }
         .Digit { n, always } => {
             let slots = a.places()
-            if !a.picker.paused && n >= 1u64 && n <= slots.len() {
+            if n <= slots.len() && !slots[n - 1u64].hidden {
                 a.pick(slots[n - 1u64].profile.id(), always, mut cmds)
             }
         }
-        .Pick { id } => a.pick(id, false, mut cmds)
+        .Pick { id } => a.pick(id, MacSys.command_down() == 1i32, mut cmds)
         .Enter { always } => {
-            if !a.picker.paused {
+            if always || a.picker.stop is .Profiles {
                 let id = a.picker.highlighted.clone()
                 a.pick(id, always, mut cmds)
+            } else {
+                let stop = a.picker.stop
+                a.press(stop, mut cmds)
             }
         }
-        .Step { dx, dy } => {
-            if !a.picker.paused {
-                a.step(dx, dy)
-            }
+        .Space => {
+            let stop = if a.picker.stop is .Profiles { Stop.Always } else { a.picker.stop }
+            a.press(stop, mut cmds)
         }
-        .Point { id } => { a.picker.hovered = id.clone() }
-        .Always => {
-            if !a.picker.paused {
-                a.picker.always = !a.picker.always
-            }
-        }
-        .NotNow => {
-            if !a.picker.paused {
-                a.desk.put_off_all()
+        .Step { dx, dy } => a.step(dx, dy)
+        .Tab { back } => a.tab(back)
+        .Press { stop } => a.press(stop, mut cmds)
+        .Key { stop } => a.press(stop, mut cmds)
+        .Skip => {
+            if a.asking().len() > 1u64 && a.front() is .Some(link) {
+                a.desk.put_off(link.id)
                 a.ask(mut cmds)
             }
         }
+        .Copy => a.copy_link()
+        .Chose { line } => {
+            if a.menu is .Some(menu) {
+                a.chose(menu, line)
+            }
+        }
+        .NoticeAct => {
+            let act = a.notice.act.clone()
+            a.notice.text = ""
+            match act {
+                .Undo => {
+                    let undone: Option<()> = try a.desk.undo()
+                    if undone.is_none() {
+                        a.notify("Could not undo that.", "", .Undo, mut cmds)
+                    }
+                }
+                .SaveRule { key, target } => {
+                    let saved: Option<()> = try a.desk.save_rule(key, target)
+                    if saved.is_none() {
+                        a.notify("Could not save the rule.", "Try again", .SaveRule { key: key.clone(), target: target.clone() }, mut cmds)
+                    } else {
+                        a.notify("${a.rule_words(key)} now opens in ${a.profile_name(target)}", "Undo", .Undo, mut cmds)
+                    }
+                }
+            }
+        }
+        .NoticeHold { over } => { a.notice.held = over }
+        .NoticeAge { round } => a.age_notice(round, mut cmds)
         .Settle { round } => a.settle(round, mut cmds)
         .Tick => {
             let front = a.front()

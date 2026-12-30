@@ -16,6 +16,24 @@ priv fn picker_spec(a: App, plan: Plan) -> ui.app.WindowSpec {
     }
 }
 
+/// Glass this thin removes a window's own backing, so what is drawn is its outline.
+priv fn clear(dark: bool) -> ui.GlassKnobs {
+    ui.GlassKnobs { glass_opacity: 0.003, frost_opacity: 0.0, tint_alpha: 0.0, corner_radius: 0.0, tint_rgb: 0u32, style: .Clear, appearance: if dark { ui.GlassAppearance.Dark } else { ui.GlassAppearance.Light } }
+}
+
+priv fn notice_spec(a: App) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        kind: ui.app.WindowKind.FloatingPanel {
+            size: NOTICE_SIZE
+            origin: .Some(ui.app.Point { x: a.notice.place.x - NOTICE_SIZE.w / 2.0, y: a.notice.place.y + 10.0 })
+            focus: .NoKey
+            close: .Hide
+            visible: !a.notice.text.is_empty()
+        }
+        theme: if a.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+    }
+}
+
 /// Runs Hatpeg until it is asked to quit. `dir` holds its files; the browsers' folders are beside it.
 pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys, ui.WindowHost } {
     MacSys.install()
@@ -54,20 +72,34 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
             let pictures = (a.theme.theme().pictures)(plan, a.dark == false)
             let ids: Vec<ui.ImageId> = []
             let _ = r.with_window(0u64) { mut w =>
-                // Glass this thin removes the window's own backing, so the picture alone is its outline.
-                let _ = w.set_glass(ui.GlassKnobs { glass_opacity: 0.003, frost_opacity: 0.0, tint_alpha: 0.0, corner_radius: 0.0, tint_rgb: 0u32, style: .Clear, appearance: if a.dark { ui.GlassAppearance.Dark } else { ui.GlassAppearance.Light } })
+                let _ = w.set_glass(clear(a.dark))
                 for p in pictures {
                     ids.push(w.upload_image(p.pixels.view_of(), p.width, p.height))
                 }
             }
+            let _ = r.with_window(1u64) { mut w => let _ = w.set_glass(clear(a.dark)) }
             a.pictures = move ids
             drawn = .Some((plan.clone(), a.dark))
             r.invalidate(0u64)
         }
+        if a.picker.visible && (MacSys.command_down() == 1i32) != a.picker.command {
+            let _ = r.send(mut a, 0u64, .Command { down: !a.picker.command }, { mut a, move m, mut c => a.update(move m, mut c) })
+        }
+        if a.menu is .Some(menu) {
+            let lines = a.menu_lines(menu)
+            if open_menu(PICKER_TITLE, lines.view_of()) is .Some(line) {
+                let _ = r.send(mut a, 0u64, .Chose { line }, { mut a, move m, mut c => a.update(move m, mut c) })
+            }
+            a.menu = .None
+            continue
+        }
         let more = r.next(
             mut a,
-            { a, mut sh => sh.window_with(0u64, PICKER_TITLE, picker_spec(a, plan)) },
-            { _id, a, mut v => draw_picker(a, mut v) },
+            { a, mut sh =>
+                sh.window_with(0u64, PICKER_TITLE, picker_spec(a, plan))
+                sh.window_with(1u64, NOTICE_TITLE, notice_spec(a))
+            },
+            { id, a, mut v => if id == 0u64 { draw_picker(a, mut v) } else { draw_notice(a, mut v) } },
             { mut a, move m, mut c => a.update(move m, mut c) },
         )
         if !more {

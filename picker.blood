@@ -2,9 +2,9 @@ namespace hatpeg
 
 pub const PICKER_TITLE: str = "Hatpeg picker"
 
-priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
 
-priv fn font(t: Type) -> ui.Font {
+fn font(t: Type) -> ui.Font {
     let face = match t.weight { .Regular => ui.FACE_REGULAR, .Semibold => ui.FACE_SEMIBOLD, .Bold => ui.FACE_BOLD }
     ui.Font { size_pt: t.pt, face, explicit_face: true }
 }
@@ -59,18 +59,18 @@ fn name_lines(mut v: ui.View<Msg>, name: str, f: ui.Font, width: f32) -> Vec<str
 }
 
 /// Puts one box at an exact place in the window.
-priv fn place(mut v: ui.View<Msg>, key: str, r: ui.Rect, justify: ui.Justify, body: |mut ui.View<Msg>| -> ()) {
+fn place(mut v: ui.View<Msg>, key: str, r: ui.Rect, justify: ui.Justify, body: |mut ui.View<Msg>| -> ()) {
     v.col("${key}-at", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.row(key, ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, align: .Center, justify }) { mut v => body(mut v) }
     }
 }
 
-priv fn ink(mut v: ui.View<Msg>, t: Type, colour: u32) -> ui.StyleId {
+fn ink(mut v: ui.View<Msg>, t: Type, colour: u32) -> ui.StyleId {
     v.style(ui.Style { color: .Some(rgb(colour)), font: font(t) })
 }
 
 /// Text that VoiceOver skips, because a control or a sentence elsewhere says it.
-priv fn quiet_text(mut v: ui.View<Msg>, key: str, text: str, style: ui.StyleId) {
+fn quiet_text(mut v: ui.View<Msg>, key: str, text: str, style: ui.StyleId) {
     v.row(key, ui.Box { w: .Hug, h: .Hug }) { mut v =>
         v.decorative()
         v.text("t", text, style)
@@ -122,11 +122,6 @@ priv fn cap(mut v: ui.View<Msg>, key: str, text: str, p: Palette) {
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, style: back }) { mut v => quiet_text(mut v, "t", text, st) }
 }
 
-/// The site as people know it, without `www.`.
-pub fn shown_host(link: WebLink) -> str {
-    if link.host.starts_with("www.") && link.host[4u64..].contains(".") { link.host[4u64..].clone() } else { link.host.clone() }
-}
-
 pub fn browser_line(p: BrowserProfile) -> str {
     match p.browser.kind {
         .App => "Last used one"
@@ -138,36 +133,119 @@ pub fn browser_line(p: BrowserProfile) -> str {
     }
 }
 
+/// Call it where the tiles are drawn, or `hovered` is wrong.
 priv fn App.tiles(a: App, mut v: ui.View<Msg>) -> Vec<TileView> {
     let out: Vec<TileView> = []
     let slots = a.places()
     let t = a.theme.theme()
+    let under = v.hovered()
+    let here = v.scope_id()
     for i in 0u64..slots.len() {
         let s = slots[i]
         let id = s.profile.id()
         let line = browser_line(s.profile)
         let badge = if s.profile.browser.kind is .App { "" } else { line[0u64..1u64].clone() }
         out.push(TileView {
-            number: if i < 9u64 { .Some(i + 1u64) } else { .None }
+            number: if i < 9u64 && !s.hidden { .Some(i + 1u64) } else { .None }
             lines: name_lines(mut v, s.profile.name, font(t.name_font), t.name_width)
             browser: move line
             badge: move badge
             availability: match s.state { .Here => .Open, .Blocked => .Blocked, _ => .Empty }
             highlighted: id == a.picker.highlighted
-            hovered: id == a.picker.hovered
+            hovered: under == here.child("pick-${i}-at").child("pick-${i}")
         })
     }
     out
 }
 
-/// Where everything goes for the profiles there are now.
+priv const NOTE: Type = Type { pt: 14.0 }
+priv const LINE: f32 = 20.0
+priv const ROW: f32 = 30.0
+
+/// Cuts text into lines at any character: an address has no spaces to break at.
+fn wrapped(mut v: ui.View<Msg>, text: str, f: ui.Font, width: f32, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    let next: u64 = 0
+    while next < text.len() {
+        let end = std.text.next_grapheme(text, next)
+        let longer = "${line}${text[next..end]}"
+        if !line.is_empty() && v.measure_text(longer, f) > width {
+            out.push(move line)
+            line = text[next..end].clone()
+            if out.len() == most {
+                out[most - 1u64].push("…")
+                return out
+            }
+        } else {
+            line = move longer
+        }
+        next = end
+    }
+    out.push(move line)
+    out
+}
+
+/// Lines cut at spaces.
+fn paragraph(mut v: ui.View<Msg>, text: str, f: ui.Font, width: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    for word in text.split(" ") {
+        let longer = if line.is_empty() { word.clone() } else { "${line} ${word}" }
+        if !line.is_empty() && v.measure_text(longer, f) > width {
+            out.push(move line)
+            line = word.clone()
+        } else {
+            line = move longer
+        }
+    }
+    out.push(move line)
+    out
+}
+
+/// What stands between the address and the profiles.
+struct Above {
+    address: Vec<str> = []
+    note: Vec<str> = []
+    buttons: bool = false
+    list: bool = false
+}
+
+priv fn Above.height(b: Above) -> f32 {
+    let h: f32 = LINE * (b.address.len() + b.note.len()).to_f32()
+    if b.buttons { h += ROW + 6.0 }
+    if b.list { h += ROW }
+    if h > 0.0 { h + 8.0 } else { 0.0 }
+}
+
+priv fn App.above(a: App, mut v: ui.View<Msg>, width: f32) -> Above {
+    let front = a.front()
+    let address: Vec<str> = []
+    if a.picker.full && front is .Some(w) {
+        address = wrapped(mut v, w.url, font(NOTE), width, 8u64)
+    }
+    let trouble = a.picker.trouble
+    Above {
+        address: move address
+        note: if trouble.text.is_empty() { [] } else { paragraph(mut v, trouble.text, font(NOTE), width) }
+        buttons: trouble.last_good || !trouble.file.is_empty()
+        list: a.asking().len() > 1u64
+    }
+}
+
+/// Where everything goes for what there is to show now.
 pub fn App.plan(a: App, mut v: ui.View<Msg>) -> Plan {
     let t = a.theme.theme()
     let lines: u64 = 1
     for slot in a.places() {
         lines = std.num.max(lines, name_lines(mut v, slot.profile.name, font(t.name_font), t.name_width).len())
     }
-    (t.plan)(a.places().len(), lines)
+    let room = Room { count: a.places().len(), lines }
+    // The width does not depend on what is said, so ask for it first.
+    let width = (t.plan)(room).top.w
+    room.top = a.above(mut v, width).height()
+    room.bottom = if a.hints() { 28.0 } else { 0.0 }
+    (t.plan)(room).clone()
 }
 
 priv fn declare_keys(a: App, mut v: ui.View<Msg>) {
@@ -187,10 +265,15 @@ priv fn declare_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Right, ui.Mods {}, .Step { dx: 1, dy: 0 })
     v.key(.Up, ui.Mods {}, .Step { dx: 0, dy: -1 })
     v.key(.Down, ui.Mods {}, .Step { dx: 0, dy: 1 })
+    v.key(.Tab, ui.Mods {}, .Tab { back: false })
+    v.key(.Tab, ui.Mods { shift: true }, .Tab { back: true })
     v.key(.Enter, ui.Mods {}, .Enter { always: false })
     v.key(.Enter, cmd, .Enter { always: true })
-    v.key(.Space, ui.Mods {}, .Always)
-    v.key(.Escape, ui.Mods {}, .NotNow)
+    v.key(.Space, ui.Mods {}, .Space)
+    v.key(.Escape, ui.Mods {}, .Key { stop: .NotNow })
+    v.key(.Backspace, ui.Mods {}, .Skip)
+    v.key(.Char { ch: 97u32 }, ui.Mods {}, .Key { stop: .All })
+    v.key(.Char { ch: 99u32 }, cmd, .Copy)
 }
 
 pub fn draw_picker(a: App, mut v: ui.View<Msg>) {
@@ -199,17 +282,29 @@ pub fn draw_picker(a: App, mut v: ui.View<Msg>) {
     let t = a.theme.theme()
     let p = if a.dark { t.dark } else { t.light }
     let plan = a.plan(mut v)
-    let tiles = a.tiles(mut v)
     declare_keys(a, mut v)
     v.stack("picker", ui.Box.fixed(plan.size.w, plan.size.h)) { mut v =>
+        let tiles = a.tiles(mut v)
         draw_paint(mut v, a, (t.paint)(plan, tiles.view_of(), a.picker.paused, p).view_of())
         draw_header(a, mut v, plan.header, front, link, p)
+        draw_above(a, mut v, plan.top, p)
         let slots = a.places()
         for i in 0u64..slots.len() {
             draw_target(mut v, plan.places[i], slots[i], tiles[i], i, slots.len())
         }
+        if a.hints() {
+            draw_hint(mut v, plan.bottom, p)
+        }
         draw_footer(a, mut v, plan.footer, front, p)
     }
+}
+
+/// The first-time hint gives way to anything that needs reading.
+priv fn App.hints(a: App) -> bool { a.picker.hint && a.picker.all.is_empty() && a.picker.trouble.text.is_empty() }
+
+priv fn draw_hint(mut v: ui.View<Msg>, r: ui.Rect, p: Palette) {
+    let quiet = ink(mut v, NOTE, p.quiet)
+    place(mut v, "hint", r, .Start) { mut v => v.text("t", "Press a number. Hold ⌘ to always use that profile for this site.", quiet) }
 }
 
 /// The clear button over a tile: the only part of it that can be clicked or is read aloud.
@@ -226,27 +321,38 @@ priv fn draw_target(mut v: ui.View<Msg>, r: ui.Rect, slot: Slot, tile: TileView,
     }
 }
 
+/// Anything else that can be clicked. Tab reaches it, and a ring shows where Tab is.
+priv fn control(a: App, mut v: ui.View<Msg>, key: str, stop: Stop, label: str, p: Palette, body: |mut ui.View<Msg>| -> ()) {
+    let ring = v.style(ui.Style { border: .Some(rgb(if a.picker.stop == stop { p.text } else { p.card })), border_w: 2.0, corners: .Squircle, radius: 9.0, pad: ui.Insets.xy(6.0, 0.0) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: ROW }, gap: 9.0, align: .Center, style: ring }) { mut v =>
+        v.on_click(.Press { stop: stop.clone() })
+        v.describe_label(label)
+        body(mut v)
+    }
+}
+
 priv fn draw_header(a: App, mut v: ui.View<Msg>, r: ui.Rect, front: WaitingLink, link: WebLink, p: Palette) {
     let big = Type { pt: 26.0, weight: .Bold }
     let small = Type { pt: 15.0 }
-    let app = a.apps.get(front.app) ?? ""
-    let from = if app.is_empty() { "" } else { "from ${app}" }
-    let waiting = a.desk.waiting.filter { w => !w.later }.len()
-    let count = if waiting > 1u64 { "1 of ${waiting}" } else { "" }
+    let from = if front.app.is_empty() || (a.apps.get(front.app) ?? "").is_empty() { "" } else { "from ${a.app_label(front.app)}" }
+    let waiting = a.asking().len()
+    let count = if a.picker.all.len() > 1u64 { "${a.picker.all.len()} links" } else if waiting > 1u64 { "1 of ${waiting}" } else { "" }
     let unsafe_site = link.scheme == "http" && link.host != "localhost" && link.host != "127.0.0.1"
     let host = fit(mut v, shown_host(link), font(big), r.w * 0.62, true)
-    let used = v.measure_text(host, font(big)) + v.measure_text(from, font(small)) + v.measure_text(count, font(small)) + 60.0 + (if unsafe_site { 90.0 } else { 0.0 })
+    let used = v.measure_text(host, font(big)) + v.measure_text(from, font(small)) + v.measure_text(count, font(small)) + 72.0 + (if unsafe_site { 90.0 } else { 0.0 })
     let path = if link.path == "/" { "" } else { fit(mut v, link.path, font(small), std.num.max(0.0, std.num.min(r.w - used, 220.0)), false) }
     let title = ink(mut v, big, p.text)
     let quiet = ink(mut v, small, p.quiet)
-    place(mut v, "header", r, .Start) { mut v =>
-        v.row("link", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-            v.text("site", host, title)
-            v.text("path", path, quiet)
+    let left = ui.Rect.new(r.x - 6.0, r.y, r.w + 6.0, r.h)
+    place(mut v, "header", left, .Start) { mut v =>
+        control(a, mut v, "link", .Address, "${host}${path}, ${if a.picker.full { "hide" } else { "show" }} the full address", p) { mut v =>
+            quiet_text(mut v, "site", host, title)
+            quiet_text(mut v, "path", path, quiet)
             if unsafe_site {
                 cap(mut v, "unsafe", "Not secure", p)
             }
         }
+        v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
         v.row("about", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }) { mut v =>
             if !from.is_empty() {
                 v.text("from", from, quiet)
@@ -258,31 +364,104 @@ priv fn draw_header(a: App, mut v: ui.View<Msg>, r: ui.Rect, front: WaitingLink,
     }
 }
 
-priv fn draw_footer(a: App, mut v: ui.View<Msg>, r: ui.Rect, front: WaitingLink, p: Palette) {
-    let plain = ink(mut v, Type { pt: 14.0 }, p.text)
-    let tick = ink(mut v, Type { pt: 12.0, weight: .Bold }, p.on_tick)
-    let box = v.style(if a.picker.always { ui.Style { bg: .Some(rgb(p.tick)), corners: .Squircle, radius: 6.0 } } else { ui.Style { border: .Some(rgb(p.quiet)), border_w: 1.5, corners: .Squircle, radius: 6.0 } })
-    place(mut v, "footer", r, .Start) { mut v =>
-        if always_key(front) is .Some(key) {
-            let what = match key.site { .Some(s) => s.text(), .None => "links from this app" }
-            let text = fit(mut v, "Always open ${what} here", font(Type { pt: 14.0 }), r.w - 200.0, false)
-            v.row("always", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, gap: 10.0, align: .Center }) { mut v =>
-                v.on_click(.Always)
-                v.describe_label("Always open ${what} here")
-                v.describe_switch(a.picker.always)
-                v.row("box", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: box }) { mut v =>
-                    if a.picker.always {
-                        quiet_text(mut v, "t", "✓", tick)
-                    }
+priv fn draw_above(a: App, mut v: ui.View<Msg>, r: ui.Rect, p: Palette) {
+    let b = a.above(mut v, r.w)
+    let quiet = ink(mut v, NOTE, p.quiet)
+    let plain = ink(mut v, NOTE, p.text)
+    let y = r.y
+    for i in 0u64..b.address.len() {
+        place(mut v, "full-${i}", ui.Rect.new(r.x, y, r.w, LINE), .Start) { mut v => v.text("t", b.address[i], quiet) }
+        y += LINE
+    }
+    for i in 0u64..b.note.len() {
+        place(mut v, "note-${i}", ui.Rect.new(r.x, y, r.w, LINE), .Start) { mut v => v.text("t", b.note[i], plain) }
+        y += LINE
+    }
+    if b.buttons {
+        y += 6.0
+        place(mut v, "fixes", ui.Rect.new(r.x - 6.0, y, r.w, ROW), .Start) { mut v =>
+            if a.picker.trouble.last_good {
+                control(a, mut v, "good", .LastGood, "Use last good copy", p) { mut v => cap(mut v, "t", "Use last good copy", p) }
+            }
+            if !a.picker.trouble.file.is_empty() {
+                control(a, mut v, "file", .ShowFile, "Show file", p) { mut v => cap(mut v, "t", "Show file", p) }
+            }
+        }
+        y += ROW
+    }
+    if b.list {
+        let asking = a.asking()
+        place(mut v, "list", ui.Rect.new(r.x - 6.0, y, r.w + 12.0, ROW), .Start) { mut v =>
+            let room = r.w - 130.0
+            let shown: u64 = 0
+            for w in asking {
+                let .Some(link) = WebLink.parse(w.url) else { continue }
+                let host = fit(mut v, shown_host(link), font(NOTE), 180.0, true)
+                let wide = v.measure_text(host, font(NOTE)) + 18.0
+                if wide > room {
+                    break
                 }
+                room -= wide
+                shown += 1u64
+                let front = a.front() is .Some(f) && f.id == w.id
+                control(a, mut v, "link-${w.id}", .First { id: w.id }, "Open ${host} first", p) { mut v => quiet_text(mut v, "t", host, if front { plain } else { quiet }) }
+            }
+            if shown < asking.len() {
+                v.text("more", "+${asking.len() - shown}", quiet)
+            }
+            v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+            let every = if a.picker.all.is_empty() { asking.len() } else { a.picker.all.len() }
+            let words = if every > 10u64 { "Open all ${every}" } else { "All ${every}" }
+            control(a, mut v, "all", .All, "${words} links with one choice", p) { mut v =>
+                v.describe_switch(!a.picker.all.is_empty())
+                check(mut v, !a.picker.all.is_empty(), p)
+                quiet_text(mut v, "t", words, plain)
+                cap(mut v, "key", "A", p)
+            }
+        }
+    }
+}
+
+priv fn check(mut v: ui.View<Msg>, on: bool, p: Palette) {
+    let tick = ink(mut v, Type { pt: 12.0, weight: .Bold }, p.on_tick)
+    let box = v.style(if on { ui.Style { bg: .Some(rgb(p.tick)), corners: .Squircle, radius: 6.0 } } else { ui.Style { border: .Some(rgb(p.quiet)), border_w: 1.5, corners: .Squircle, radius: 6.0 } })
+    v.row("box", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: box }) { mut v =>
+        if on {
+            quiet_text(mut v, "t", "✓", tick)
+        }
+    }
+}
+
+priv fn draw_footer(a: App, mut v: ui.View<Msg>, r: ui.Rect, front: WaitingLink, p: Palette) {
+    let plain = ink(mut v, NOTE, p.text)
+    let quiet = ink(mut v, NOTE, p.quiet)
+    let ticked = a.picker.always || a.picker.command
+    place(mut v, "footer", ui.Rect.new(r.x - 6.0, r.y, r.w + 12.0, r.h), .Start) { mut v =>
+        if !a.picker.all.is_empty() {
+            v.row("all", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(6.0, 0.0) }) { mut v => v.text("t", "Your next choice opens all of them.", quiet) }
+        } else if !a.picker.trouble.repair.is_empty() {
+            let text = fit(mut v, a.picker.trouble.repair, font(NOTE), r.w - 190.0, false)
+            control(a, mut v, "always", .Always, a.picker.trouble.repair, p) { mut v =>
+                v.describe_switch(a.picker.always)
+                check(mut v, a.picker.always, p)
+                quiet_text(mut v, "t", text, plain)
+            }
+        } else if a.picker_key(front) is .Some(key) {
+            let whole = a.always_words(key)
+            let text = fit(mut v, whole, font(NOTE), r.w - 270.0, false)
+            control(a, mut v, "always", .Always, whole, p) { mut v =>
+                v.describe_switch(ticked)
+                check(mut v, ticked, p)
                 quiet_text(mut v, "t", text, plain)
                 cap(mut v, "cmd", "⌘", p)
             }
+            if suggested(front).len() > 1u64 {
+                control(a, mut v, "scope", .Scope, "Choose which links", p) { mut v => quiet_text(mut v, "t", "▾", ink(mut v, Type { pt: 20.0 }, p.quiet)) }
+            }
         }
         v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
-        v.row("not-now", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, gap: 9.0, align: .Center }) { mut v =>
-            v.on_click(.NotNow)
-            v.describe_label("Not now")
+        control(a, mut v, "more", .More, "More", p) { mut v => quiet_text(mut v, "t", "⋯", ink(mut v, Type { pt: 20.0, weight: .Bold }, p.text)) }
+        control(a, mut v, "not-now", .NotNow, "Not now", p) { mut v =>
             quiet_text(mut v, "t", "Not now", plain)
             cap(mut v, "esc", "esc", p)
         }

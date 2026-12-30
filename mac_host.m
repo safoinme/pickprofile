@@ -16,7 +16,13 @@ static NSMutableArray<NSString *> *hp_links;
 static NSMutableArray<NSNumber *> *hp_actions;
 
 // Shared with MacAction in mac.blood.
-enum { HP_LOOK_CHANGED = 1, HP_WOKE = 2, HP_QUIT = 3 };
+// What macOS knows about the keyboard. The test copy puts its own answers here, because a script cannot
+// press real keys.
+double (*hatpeg_since)(CGEventSourceStateID, CGEventType) = CGEventSourceSecondsSinceLastEventType;
+bool (*hatpeg_key_down)(CGEventSourceStateID, CGKeyCode) = CGEventSourceKeyState;
+CGEventFlags (*hatpeg_flags)(CGEventSourceStateID) = CGEventSourceFlagsState;
+
+enum { HP_LOOK_CHANGED = 1, HP_WOKE = 2, HP_QUIT = 3, HP_SCREENS_CHANGED = 4 };
 
 static void hp_push(int32_t action) {
     [hp_actions addObject:@(action)];
@@ -45,6 +51,7 @@ static NSString *hp_text(const uint8_t *bytes, size_t len) {
 
 @interface HPHost : NSObject
 @property(nonatomic, strong) NSStatusItem *item;
+@property(nonatomic) NSInteger chosen;
 @end
 static HPHost *hp_host;
 
@@ -58,7 +65,7 @@ static HPHost *hp_host;
     NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
     BOOL real = app.activationPolicy != NSApplicationActivationPolicyProhibited
         && [app.bundleURL.path rangeOfString:@".app/Contents/"].location == NSNotFound;
-    BOOL fn = (CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) & kCGEventFlagMaskSecondaryFn) != 0;
+    BOOL fn = (hatpeg_flags(kCGEventSourceStateCombinedSessionState) & kCGEventFlagMaskSecondaryFn) != 0;
     [hp_links addObject:[NSString stringWithFormat:@"%d\t%@\t%@", fn, real ? (app.bundleIdentifier ?: @"") : @"", url]];
     hp_wake();
 }
@@ -66,6 +73,7 @@ static HPHost *hp_host;
     (void)path; (void)object; (void)change; (void)context;
     hp_push(HP_LOOK_CHANGED);
 }
+- (void)choose:(NSMenuItem *)item { self.chosen = item.tag; }
 - (void)quit:(id)sender { (void)sender; hp_push(HP_QUIT); }
 @end
 
@@ -85,6 +93,8 @@ void hatpeg_install(void) {
             usingBlock:^(NSNotification *note) { (void)note; [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]; }];
         [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidWakeNotification object:nil
             queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; hp_push(HP_WOKE); }];
+        [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil
+            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; hp_push(HP_SCREENS_CHANGED); }];
         [NSApp addObserver:hp_host forKeyPath:@"effectiveAppearance" options:0 context:NULL];
     }
 }
@@ -184,14 +194,14 @@ int64_t hatpeg_number_keys(uint8_t *buf, size_t cap) {
 // Shift, Command and the like is down. None of this says which key, or needs a permission.
 void hatpeg_typing(uint64_t *since_key, uint64_t *since_click, int32_t *down) {
     const CGEventSourceStateID all = kCGEventSourceStateCombinedSessionState;
-    double click = MIN(CGEventSourceSecondsSinceLastEventType(all, kCGEventLeftMouseDown),
-                       CGEventSourceSecondsSinceLastEventType(all, kCGEventRightMouseDown));
-    *since_key = (uint64_t)(CGEventSourceSecondsSinceLastEventType(all, kCGEventKeyDown) * 1000.0);
+    double click = MIN(hatpeg_since(all, kCGEventLeftMouseDown),
+                       hatpeg_since(all, kCGEventRightMouseDown));
+    *since_key = (uint64_t)(hatpeg_since(all, kCGEventKeyDown) * 1000.0);
     *since_click = (uint64_t)(click * 1000.0);
     *down = 0;
     for (CGKeyCode k = 0; k < 127; k++) {
         if (k >= 54 && k <= 63) continue;
-        if (CGEventSourceKeyState(all, k)) *down = 1;
+        if (hatpeg_key_down(all, k)) *down = 1;
     }
 }
 
@@ -217,5 +227,53 @@ void hatpeg_picker_place(float *x, float *y) {
 void hatpeg_no_shadow(const uint8_t *title, size_t len) {
     @autoreleasepool {
         for (NSWindow *w in NSApp.windows) if ([w.title isEqualToString:hp_text(title, len)]) w.hasShadow = NO;
+    }
+}
+
+int32_t hatpeg_command_down(void) {
+    @autoreleasepool { return (NSEvent.modifierFlags & NSEventModifierFlagCommand) ? 1 : 0; }
+}
+
+void hatpeg_speak(const uint8_t *text, size_t len) {
+    @autoreleasepool {
+        NSAccessibilityPostNotificationWithUserInfo(NSApp, NSAccessibilityAnnouncementRequestedNotification,
+            @{ NSAccessibilityAnnouncementKey: hp_text(text, len), NSAccessibilityPriorityKey: @(NSAccessibilityPriorityHigh) });
+    }
+}
+
+void hatpeg_copy_text(const uint8_t *text, size_t len) {
+    @autoreleasepool {
+        [NSPasteboard.generalPasteboard clearContents];
+        [NSPasteboard.generalPasteboard setString:hp_text(text, len) forType:NSPasteboardTypeString];
+    }
+}
+
+void hatpeg_show_file(const uint8_t *path, size_t len) {
+    @autoreleasepool { [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:hp_text(path, len)]]]; }
+}
+
+// Each line is "state<TAB>key<TAB>text"; state is x for ticked and - for not selectable. Returns the
+// chosen line, or -1. macOS runs the menu, so arrows, typing a name, Esc and VoiceOver work as everywhere.
+int64_t hatpeg_open_menu(const uint8_t *title, size_t title_len, const uint8_t *lines, size_t lines_len) {
+    @autoreleasepool {
+        NSWindow *window = nil;
+        for (NSWindow *w in NSApp.windows) if ([w.title isEqualToString:hp_text(title, title_len)]) window = w;
+        if (!window) return -1;
+        NSMenu *menu = [NSMenu new];
+        menu.autoenablesItems = NO;
+        for (NSString *line in [hp_text(lines, lines_len) componentsSeparatedByString:@"\n"]) {
+            NSArray<NSString *> *cells = [line componentsSeparatedByString:@"\t"];
+            if (cells.count < 3) continue;
+            NSMenuItem *item = [menu addItemWithTitle:cells[2] action:@selector(choose:) keyEquivalent:cells[1]];
+            item.target = hp_host;
+            item.tag = menu.numberOfItems - 1;
+            item.enabled = ![cells[0] isEqualToString:@"-"];
+            item.state = [cells[0] isEqualToString:@"x"] ? NSControlStateValueOn : NSControlStateValueOff;
+        }
+        hp_host.chosen = -1;
+        NSPoint at = NSEvent.mouseLocation;
+        if (!NSPointInRect(at, window.frame)) at = NSMakePoint(NSMidX(window.frame), NSMidY(window.frame));
+        [menu popUpMenuPositioningItem:nil atLocation:at inView:nil];
+        return hp_host.chosen;
     }
 }

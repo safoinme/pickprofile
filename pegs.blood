@@ -17,8 +17,8 @@ pub fn pegs() -> Theme {
         name: "Pegs"
         name_font: NAME
         name_width: 106.0
-        dark: Palette { text: 0xF5F7F6, quiet: 0xB7C1BE, soft: 0x3F4544, mark: 0xF6F5F1, on_mark: 0x1A1E1D, tick: 0xF7B92F, on_tick: 0x1A1E1D }
-        light: Palette { text: 0x1A1E1D, quiet: 0x4A5553, soft: 0xDADEDD, mark: 0x1A1E1D, on_mark: 0xFFFFFF, tick: 0xF7B92F, on_tick: 0x1A1E1D }
+        dark: Palette { card: 0x1D2423, text: 0xF5F7F6, quiet: 0xB7C1BE, soft: 0x3F4544, mark: 0xF6F5F1, on_mark: 0x1A1E1D, tick: 0xF7B92F, on_tick: 0x1A1E1D }
+        light: Palette { card: 0xF4F7F6, text: 0x1A1E1D, quiet: 0x4A5553, soft: 0xDADEDD, mark: 0x1A1E1D, on_mark: 0xFFFFFF, tick: 0xF7B92F, on_tick: 0x1A1E1D }
         plan: pegs_plan
         pictures: pegs_pictures
         paint: pegs_paint
@@ -26,22 +26,25 @@ pub fn pegs() -> Theme {
 }
 
 /// Six to a row, and the rows as even as they can be.
-fn pegs_plan(count: u64, lines: u64) -> Plan {
+fn pegs_plan(room: Room) -> Plan {
+    let count = room.count
     let rows = std.num.max(1u64, (count + PER_ROW - 1u64) / PER_ROW)
     let columns = std.num.max(1u64, (count + rows - 1u64) / rows)
-    let row_h = ROW_H + LINE_H * (lines - 1u64).to_f32()
-    let card = ui.Rect.new(MARGIN_X, MARGIN_TOP, std.num.max(560.0, 36.0 + 124.667 * columns.to_f32()), 309.0 - ROW_H + row_h * rows.to_f32())
+    let row_h = ROW_H + LINE_H * (room.lines - 1u64).to_f32()
+    let card = ui.Rect.new(MARGIN_X, MARGIN_TOP, std.num.max(560.0, 36.0 + 124.667 * columns.to_f32()), 309.0 - ROW_H + row_h * rows.to_f32() + room.top + room.bottom)
     let slot = (card.w - 36.0) / columns.to_f32()
     let places: Vec<ui.Rect> = []
     for i in 0u64..count {
         let x = card.x + 18.0 + slot * ((i % columns).to_f32() + 0.5)
-        places.push(ui.Rect.new(x - 62.0, card.y + 70.0 + row_h * (i / columns).to_f32(), 124.0, row_h - 8.0))
+        places.push(ui.Rect.new(x - 62.0, card.y + 70.0 + room.top + row_h * (i / columns).to_f32(), 124.0, row_h - 8.0))
     }
     Plan {
         size: ui.Size { w: card.w + 2.0 * MARGIN_X, h: card.h + MARGIN_TOP + MARGIN_BOTTOM }
         card
         header: ui.Rect.new(card.x + 26.0, card.y + 20.0, card.w - 52.0, 36.0)
         footer: ui.Rect.new(card.x + 26.0, card.y + card.h - 56.0, card.w - 52.0, 46.0)
+        top: ui.Rect.new(card.x + 26.0, card.y + 60.0, card.w - 52.0, room.top)
+        bottom: ui.Rect.new(card.x + 26.0, card.y + card.h - 68.0 - room.bottom, card.w - 52.0, room.bottom)
         places: move places
         columns
     }
@@ -79,6 +82,8 @@ fn pegs_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<Pa
             let line = ui.Rect.new(at.x, y + LINE_H * k.to_f32(), at.w, 26.0)
             if t.highlighted {
                 out.push(.Plate { at: line, text: t.lines[k].clone(), font: NAME, ink: p.on_mark, fill: p.mark, radius: 9.0 })
+            } else if t.hovered {
+                out.push(.Plate { at: line, text: t.lines[k].clone(), font: NAME, ink: p.text, fill: p.soft, radius: 9.0 })
             } else {
                 out.push(.Words { at: line, text: t.lines[k].clone(), font: NAME, ink: p.text, align: .Center })
             }
