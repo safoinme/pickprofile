@@ -365,9 +365,9 @@ int32_t hatpeg_confirm_loss(int32_t count) {
     @autoreleasepool {
         NSAlert *ask = [NSAlert new];
         ask.messageText = count == 1 ? @"1 link not opened yet cannot be saved." : [NSString stringWithFormat:@"%d links not opened yet cannot be saved.", (int)count];
-        ask.informativeText = @"Your disk may be full. If you quit now, they are lost.";
+        ask.informativeText = count == 1 ? @"Your disk may be full. If you quit now, it is lost." : @"Your disk may be full. If you quit now, they are lost.";
         [ask addButtonWithTitle:@"Keep running"];
-        [ask addButtonWithTitle:@"Quit and lose them"].hasDestructiveAction = YES;
+        [ask addButtonWithTitle:@"Quit anyway"].hasDestructiveAction = YES;
         ask.window.level = NSPopUpMenuWindowLevel;
         [NSApp activateIgnoringOtherApps:YES];
         return [ask runModal] == NSAlertSecondButtonReturn ? 1 : 0;

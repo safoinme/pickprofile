@@ -5,6 +5,7 @@
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleDisplayName</key><string>Hatpeg</string>
   <key>CFBundleExecutable</key><string>Hatpeg</string>
+  <key>CFBundleIconFile</key><string>Hatpeg</string>
   <key>CFBundleIdentifier</key><string>local.Hatpeg</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Hatpeg</string>
