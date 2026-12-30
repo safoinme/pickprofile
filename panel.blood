@@ -65,6 +65,9 @@ pub struct Panel {
     pub pictures: Vec<ui.ImageId> = []
 }
 
+@derive(Copy, Eq, Show)
+pub enum Fix { LastGood, File, Folder, Role }
+
 @derive(Eq, Show)
 pub enum PanelMsg {
     Toggle
@@ -87,7 +90,7 @@ pub enum PanelMsg {
     Rule { key: RuleKey }
     Default
     NoteButton
-    Fix { file: bool }
+    Fix { how: Fix }
     AddRule
     Site { text: str }
     FormApp
@@ -202,6 +205,13 @@ priv fn App.lasting_problem(a: App) -> Trouble needs { std.sys.Fs } {
     }
     if load_settings(a.desk.dir).is_none() {
         return Trouble { text: "Your settings file has a mistake, so links ask first. Choosing below what happens if no rule matches writes a new one.", file: "settings.json" }
+    }
+    if !a.role {
+        let to = if a.holder_name.is_empty() { "another app" } else { a.holder_name.clone() }
+        return Trouble { text: if a.setup_done { "Your links now open in ${to}." } else { "Your links do not come to Hatpeg yet. They open in ${to}." }, role: true }
+    }
+    for id in a.blocked() {
+        return Trouble { text: "macOS is blocking ${a.short_name(id)} profile names. Your rules still work with the last known list.", folder: id.clone() }
     }
     for p in a.desk.problems {
         return match p {
@@ -462,12 +472,11 @@ pub fn App.panel_update(mut a: App, msg: PanelMsg, mut cmds: ui.Cmds<Msg>) needs
                 a.say_rule(note.key, a.profile_name(note.target), "", mut cmds)
             }
         }
-        .Fix { file } => {
-            if file {
-                show_file(std.path.join(a.desk.dir, a.panel.problem.file))
-            } else {
-                a.last_good(mut cmds)
-            }
+        .Fix { how } => match how {
+            .File => show_file(std.path.join(a.desk.dir, a.panel.problem.file))
+            .LastGood => a.last_good(mut cmds)
+            .Folder => a.home_update(.AskFolder { browser: a.panel.problem.folder.clone() }, mut cmds)
+            .Role => a.home_update(.TakeLinks, mut cmds)
         }
         .AddRule => {
             a.panel.form = Form {}
@@ -497,6 +506,7 @@ pub fn App.panel_update(mut a: App, msg: PanelMsg, mut cmds: ui.Cmds<Msg>) needs
 }
 
 priv fn App.show_panel(mut a: App) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    a.check_role()
     a.desk.refresh_profiles(now_seconds())
     a.panel.place = panel_place(CARD_W + 24.0)
     a.panel.visible = true
@@ -509,7 +519,7 @@ priv fn App.show_panel(mut a: App) needs { std.sys.Fs, std.sys.Clock, BrowserHos
     a.keys = number_keys()
 }
 
-priv fn App.close_panel(mut a: App) {
+pub fn App.close_panel(mut a: App) {
     a.panel.visible = false
     a.panel.typed = ""
 }
@@ -777,7 +787,7 @@ priv fn App.parts(a: App, mut v: ui.View<Msg>) -> Vec<Part> {
         .Main => {}
     }
     if !a.panel.problem.text.is_empty() {
-        out.push(.Problem { lines: paragraph(mut v, a.panel.problem.text, f, TEXT_W - 50.0), buttons: a.panel.problem.last_good || !a.panel.problem.file.is_empty() })
+        out.push(.Problem { lines: paragraph(mut v, a.panel.problem.text, f, TEXT_W - 50.0), buttons: a.panel.problem.last_good || !a.panel.problem.file.is_empty() || !a.panel.problem.folder.is_empty() || a.panel.problem.role })
     }
     out.push(.Field)
     if a.panel.typed.contains("://") && typed_link(a.panel.typed).is_none() {
@@ -936,6 +946,7 @@ priv fn App.panel_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .Panel { msg: .Escape })
     v.key(.Char { ch: 118u32 }, cmd, .Panel { msg: .Paste })
     v.key(.Char { ch: 99u32 }, cmd, .Panel { msg: .Copy })
+    v.key(.Char { ch: 44u32 }, cmd, .Home { msg: .ShowSettings })
     v.key(.Char { ch: 113u32 }, cmd, .Mac { action: .Quit })
 }
 
@@ -951,29 +962,31 @@ priv fn list_row(a: App, mut v: ui.View<Msg>, key: str, top: str, below: str, ta
                 quiet_text(mut v, "b", below, small)
             }
         }
-        draw_mark(a, mut v, target)
+        draw_mark(a, mut v, a.panel.pictures.view_of(), a.place_of(target))
         v.row("space", ui.Box { w: .Fixed { pt: 8.0 }, h: .Hug }) { mut v => v.decorative() }
         quiet_text(mut v, "to", name, if when.is_empty() { n.plain } else { n.quiet })
     }
 }
 
 /// A profile's small picture, the same as in the picker.
-priv fn draw_mark(a: App, mut v: ui.View<Msg>, target: str) {
-    let t = a.theme.theme()
-    let at: Option<u64> = .None
+fn draw_mark(a: App, mut v: ui.View<Msg>, pictures: [ui.ImageId], at: Option<u64>) {
+    let picture = (a.theme.theme().mark)(at)
+    v.row("mark", ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center }) { mut v =>
+        v.decorative()
+        if picture < pictures.len() {
+            v.image("i", ui.Size { w: 38.0, h: 34.6 }, pictures[picture])
+        }
+    }
+}
+
+priv fn App.place_of(a: App, target: str) -> Option<u64> {
     let slots = a.places()
     for i in 0u64..slots.len() {
         if slots[i].profile.id() == target && slots[i].opens() {
-            at = .Some(i)
+            return .Some(i)
         }
     }
-    let picture = (t.mark)(at)
-    v.row("mark", ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center }) { mut v =>
-        v.decorative()
-        if picture < a.panel.pictures.len() {
-            v.image("i", ui.Size { w: 38.0, h: 34.6 }, a.panel.pictures[picture])
-        }
-    }
+    .None
 }
 
 priv fn lines_of(mut v: ui.View<Msg>, lines: [str], r: ui.Rect, st: ui.StyleId) {
@@ -998,10 +1011,16 @@ priv fn draw_part(a: App, mut v: ui.View<Msg>, key: str, part: Part, r: ui.Rect,
             if buttons {
                 place(mut v, "fixes", ui.Rect.new(r.x + 22.0, r.y + 14.0 + 20.0 * lines.len().to_f32(), r.w - 40.0, 32.0), .Start) { mut v =>
                     if a.panel.problem.last_good {
-                        text_button(mut v, "good", "Use last good copy", n, .Soft, .Panel { msg: .Fix { file: false } })
+                        text_button(mut v, "good", "Use last good copy", n, .Soft, .Panel { msg: .Fix { how: .LastGood } })
                     }
                     if !a.panel.problem.file.is_empty() {
-                        text_button(mut v, "file", "Show file", n, .Soft, .Panel { msg: .Fix { file: true } })
+                        text_button(mut v, "file", "Show file", n, .Soft, .Panel { msg: .Fix { how: .File } })
+                    }
+                    if !a.panel.problem.folder.is_empty() {
+                        text_button(mut v, "folder", "Restore access", n, .Soft, .Panel { msg: .Fix { how: .Folder } })
+                    }
+                    if a.panel.problem.role {
+                        text_button(mut v, "role", if a.setup_done { "Use Hatpeg again" } else { "Open my links here" }, n, .Soft, .Panel { msg: .Fix { how: .Role } })
                     }
                 }
             }
@@ -1129,6 +1148,7 @@ priv fn draw_part(a: App, mut v: ui.View<Msg>, key: str, part: Part, r: ui.Rect,
         }
         .Footer => place(mut v, "footer", ui.Rect.new(r.x - 6.0, r.y + 4.0, r.w + 12.0, 32.0), .Start) { mut v =>
             text_button(mut v, "recent", "Recent", n, .Text, .Panel { msg: .Go { page: .Recent } })
+            text_button(mut v, "settings", "Settings…", n, .Text, .Home { msg: .ShowSettings })
             v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
             text_button(mut v, "quit", "Quit", n, .Text, .Mac { action: .Quit })
         }

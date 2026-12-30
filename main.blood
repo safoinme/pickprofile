@@ -32,6 +32,14 @@ priv fn panel_spec(a: App, size: ui.Size) -> ui.app.WindowSpec {
     }
 }
 
+priv fn home_spec(a: App, size: ui.Size, visible: bool) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        kind: ui.app.WindowKind.Standard { initial_size: size, close: .Hide, visible }
+        theme: if a.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+        capacity: 2048u64
+    }
+}
+
 /// Uploads pictures over the old ones. The renderer has few places, so they are used again.
 priv fn show_pictures(mut w: ui.Window, mut ids: Vec<ui.ImageId>, from: u64, pictures: [svg.Surface]) needs { ui.WindowHost } {
     for i in 0u64..pictures.len() {
@@ -79,11 +87,20 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
     r.sh.window_with(0u64, PICKER_TITLE, picker_spec(a, plan))
     r.sh.window_with(1u64, NOTICE_TITLE, notice_spec(a))
     r.sh.window_with(2u64, PANEL_TITLE, panel_spec(a, a.panel_size(mut measure)))
+    r.sh.window_with(3u64, SETUP_TITLE, home_spec(a, a.setup_plan(mut measure).size, false))
+    r.sh.window_with(4u64, SETTINGS_TITLE, home_spec(a, SETTINGS_SIZE, false))
     r.reconcile_windows()
     if !r.is_open(0u64) {
         return 2u8
     }
     MacSys.install_menu_bar()
+    fit_window(SETTINGS_TITLE, SETTINGS_SIZE)
+    a.check_role()
+    let _ = set_shortcut(a.shortcut_letter())
+    if !a.setup_done {
+        a.open_setup()
+        a.before = a.before_name()
+    }
     a.dark = MacSys.is_dark() == 1i32
     a.contrast = MacSys.more_contrast() == 1i32
     let title = std.bytes.of_str(PICKER_TITLE)
@@ -93,6 +110,7 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
 
     let drawn: Option<(Plan, bool)> = .None
     let look: Option<bool> = .None
+    let shelved: Option<(Plan, bool)> = .None
     let shaded: Option<(ui.Size, bool)> = .None
     let icon: i32 = -1
     let _ = r.send(mut a, 0u64, .Tick, { mut a, move m, mut c => a.update(move m, mut c) })
@@ -131,10 +149,26 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
                 show_pictures(mut w, mut small, 1u64, pictures.view_of())
             }
             a.panel.pictures = move small
+            let more = a.setup.pictures.clone()
+            let _ = r.with_window(3u64) { mut w => show_pictures(mut w, mut more, 1u64, pictures.view_of()) }
+            a.setup.pictures = move more
+            let last = a.prefs.pictures.clone()
+            let _ = r.with_window(4u64) { mut w => show_pictures(mut w, mut last, 1u64, pictures.view_of()) }
+            a.prefs.pictures = move last
             look = .Some(a.dark)
             r.invalidate_all()
         }
-        let state = if (a.desk.waiting.filter { w => w.later }).is_empty() { 0i32 } else { 1i32 }
+        let home = a.setup_plan(mut measure)
+        if a.setup.visible && shelved != .Some((home.clone(), a.dark)) {
+            let shelf: Vec<svg.Surface> = [(a.theme.theme().shelf)(home, !a.dark).clone()]
+            let ids = a.setup.pictures.clone()
+            let _ = r.with_window(3u64) { mut w => show_pictures(mut w, mut ids, 0u64, shelf.view_of()) }
+            a.setup.pictures = move ids
+            shelved = .Some((home.clone(), a.dark))
+            fit_window(SETUP_TITLE, home.size)
+            r.invalidate(3u64)
+        }
+        let state = if !a.role { 2i32 } else if (a.desk.waiting.filter { w => w.later }).is_empty() { 0i32 } else { 1i32 }
         if state != icon {
             MacSys.set_icon(state)
             icon = state
@@ -143,9 +177,13 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
         if a.picker.visible && (MacSys.command_down() == 1i32 && has_keys(PICKER_TITLE)) != a.picker.command {
             let _ = r.send(mut a, 0u64, .Command { down: !a.picker.command }, { mut a, move m, mut c => a.update(move m, mut c) })
         }
+        if a.errand.is_some() {
+            let _ = r.send(mut a, 0u64, .Home { msg: .Run }, { mut a, move m, mut c => a.update(move m, mut c) })
+            continue
+        }
         if a.menu.clone() is .Some(menu) {
             let lines = a.menu_lines(menu)
-            if open_menu(if menu is .Scope | .More { PICKER_TITLE } else { PANEL_TITLE }, lines.view_of()) is .Some(line) {
+            if open_menu(if menu is .Scope | .More { PICKER_TITLE } else if menu is .Place | .Shortcut | .Heir { SETTINGS_TITLE } else { PANEL_TITLE }, lines.view_of()) is .Some(line) {
                 let _ = r.send(mut a, 0u64, .Chose { line }, { mut a, move m, mut c => a.update(move m, mut c) })
             }
             a.menu = .None
@@ -167,13 +205,24 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
                 sh.window_with(0u64, PICKER_TITLE, picker_spec(a, plan))
                 sh.window_with(1u64, NOTICE_TITLE, notice_spec(a))
                 sh.window_with(2u64, PANEL_TITLE, panel)
+                sh.window_with(3u64, SETUP_TITLE, home_spec(a, home.size, a.setup.visible))
+                sh.on_close(.Home { msg: .CloseSetup })
+                sh.window_with(4u64, SETTINGS_TITLE, home_spec(a, SETTINGS_SIZE, a.prefs.visible))
+                sh.on_close(.Home { msg: .CloseSettings })
             },
-            { id, a, mut v => match id { 0u64 => draw_picker(a, mut v), 1u64 => draw_notice(a, mut v), _ => draw_panel(a, mut v) } },
+            { id, a, mut v => match id { 0u64 => draw_picker(a, mut v), 1u64 => draw_notice(a, mut v), 2u64 => draw_panel(a, mut v), 3u64 => draw_setup(a, mut v), _ => draw_settings(a, mut v) } },
             { mut a, move m, mut c => a.update(move m, mut c) },
         )
         if !more {
             break
         }
+        if !a.raise.is_empty() {
+            bring_forward(a.raise)
+            a.raise = ""
+        }
+    }
+    if a.erase {
+        erase_files(dir)
     }
     0u8
 }

@@ -2,6 +2,7 @@
 # Drives the test copy of Hatpeg (./build-app.sh e2e) with real links and checks what it would have opened.
 # Pictures go to $1 (default build/shots). It uses made-up browsers in a temporary folder.
 set -u
+SHOW="${SHOW:-}"
 cd "$(dirname "$0")/.."
 SHOTS="${1:-$PWD/build/shots}"; mkdir -p "$SHOTS"; SHOTS="$(cd "$SHOTS" && pwd)"
 APP="$PWD/build/Hatpeg E2E.app/Contents/MacOS/Hatpeg"
@@ -19,14 +20,16 @@ profiles() {
   done
   echo "{\"profile\":{\"info_cache\":{$cache}}}" > "$root/Local State"
 }
-begin() { BAD=""; NAME="$1"; BASE="$(mktemp -d)"; }
+# A scene starts after the first day: setup is done and links come to Hatpeg. `newcomer` takes that back.
+begin() { BAD=""; NAME="$1"; BASE="$(mktemp -d)"; mkdir -m 700 "$BASE/Hatpeg"; echo '{"setup_done":true}' > "$BASE/Hatpeg/settings.json"; }
+newcomer() { rm "$BASE/Hatpeg/settings.json"; export HATPEG_AWAY=1; }
 again() { OUT="$(HATPEG_E2E="$BASE" HATPEG_SCRIPT="$(cat)" "$APP" 2>&1)" || { echo "FAIL $NAME: the app ended with $?"; BAD=1; touch "$LOGS/failed"; }; }
 opened() {
   local got; got="$(cat "$BASE/opened.txt" 2>/dev/null)"
   if [ "$got" = "$1" ]; then echo "ok   $NAME"; else echo "FAIL $NAME"; echo "  wanted: $1"; echo "  got:    $got"; BAD=1; touch "$LOGS/failed"; fi
 }
 says() { if ! grep -qF -- "$1" <<< "$OUT"; then echo "FAIL $NAME: no \"$1\""; BAD=1; touch "$LOGS/failed"; fi; }
-end() { [ -z "$BAD" ] || sed 's/^/  | /' <<< "$OUT"; rm -r "$BASE"; }
+end() { [ -z "$BAD$SHOW" ] || sed 's/^/  | /' <<< "$OUT"; rm -r "$BASE"; }
 
 six() { profiles Google/Chrome Fernhill Personal Studio; profiles "Microsoft Edge" Tidewater Accounts; }
 
@@ -46,7 +49,7 @@ key 2
 info after
 S
 opened "com.google.Chrome/Profile 1 https://github.com/fernhill/app/pull/418"
-says "picker: visible=1"; says "after: visible=0"; [ -n "${SHOW:-}" ] && echo "$OUT"
+says "picker: visible=1"; says "after: visible=0"
 end
 }
 
@@ -97,7 +100,7 @@ info second
 S
 opened "com.google.Chrome/Profile 1 https://github.com/a/b
 com.google.Chrome/Profile 1 https://github.com/a/c"
-says "second: visible=0"; [ -n "${SHOW:-}" ] && echo "$OUT"
+says "second: visible=0"
 end
 }
 
@@ -393,7 +396,7 @@ key esc
 info closed
 S
 opened "com.google.Chrome/Default https://github.com/fernhill-studio/site/pull/12"
-says "panel: visible=1"; says "closed: visible=0"; says "Opened in Fernhill: rule for"; [ -n "${SHOW:-}" ] && echo "$OUT"
+says "panel: visible=1"; says "closed: visible=0"; says "Opened in Fernhill: rule for"
 end
 }
 
@@ -607,6 +610,182 @@ says "figma.com now opens in Fernhill"; ! grep -q Undo <<< "$OUT" || { echo "FAI
 end
 }
 
+scene_30() {
+begin "setup: refused, then accepted, then done at the first link"; six; newcomer
+again <<S
+look light
+use setup
+info setup
+shot $SHOTS/setup-light.png
+ax
+answer no
+click Open my links here
+shot $SHOTS/setup-refused-light.png
+ax
+answer later
+click Open my links here
+shot $SHOTS/setup-waiting-light.png
+S
+says "setup: visible=1"; says "Your links still open in Safari."
+again <<S
+look dark
+use setup
+shot $SHOTS/setup-dark.png
+click Start Hatpeg when I log in
+click Open my links here
+shot $SHOTS/setup-ready-dark.png
+ax
+link https://first.example.com/
+use picker
+key 1
+use setup
+info after
+S
+opened "com.google.Chrome/Default https://first.example.com/"
+says "Ready. Now click any link"; says "after: visible=0"; file_has settings.json '"setup_done":true'; file_has settings.json com.apple.Safari
+end
+}
+
+scene_31() {
+begin "setup with a browser that macOS hides, and with one profile only"; six; newcomer
+chmod 000 "$BASE/Google/Chrome"
+again <<S
+look light
+use setup
+shot $SHOTS/setup-blocked-light.png
+ax
+answer wrong
+click Show my Chrome profiles
+ax
+answer yes
+click Show my Chrome profiles
+wait 0.4
+ax
+shot $SHOTS/setup-shown-light.png
+S
+says "macOS asks before an app can read another app's folder."; says "That is not the Chrome folder."; says "Studio, Chrome"
+rm -r "$BASE/Google" "$BASE/Microsoft Edge" "$BASE/Hatpeg"
+again <<S
+look light
+use setup
+shot $SHOTS/setup-one-light.png
+click Keep it anyway
+ax
+S
+says "Open my links here"; [ -n "$BAD" ] || echo "ok   $NAME"
+end
+}
+
+scene_32() {
+begin "settings: order, hide, shortcut, privacy"; six
+again <<S
+look dark
+icon
+use panel
+click Settings
+use Settings
+info settings
+shot $SHOTS/settings-dark.png
+ax
+drag Move Fernhill 90
+wait 0.4
+click Show Tidewater
+click Open the panel with
+wait 0.5
+menu ⌃⌘J
+wait 0.4
+shot $SHOTS/settings-changed-dark.png
+scroll 900
+wait 0.4
+click Privacy
+scroll 900
+wait 0.4
+shot $SHOTS/settings-end-dark.png
+ax
+look light
+wait 0.4
+shot $SHOTS/settings-light.png
+link https://order.example.com/
+use picker
+key 3
+S
+opened "com.google.Chrome/Default https://order.example.com/"
+says "settings: visible=1"; says "shortcut key 38"; file_has settings.json '"shortcut":"J"'
+end
+}
+
+scene_33() {
+begin "links that go elsewhere are said so, and come back"; six
+again <<S
+look dark
+away
+icon
+use panel
+shot $SHOTS/panel-away-dark.png
+ax
+click Use Hatpeg again
+use setup
+wait 0.4
+shot $SHOTS/setup-again-dark.png
+ax
+S
+says "Your links now open in Safari."; says "Ready. Now click any link"; [ -n "$BAD" ] || echo "ok   $NAME"
+end
+}
+
+scene_34() {
+begin "Quit explains itself, and leaving gives the links back and deletes on request"; six
+rules '{"pattern":"figma.com","target":"com.google.Chrome/Default"}'
+again <<S
+look dark
+icon
+use panel
+click Quit
+wait 0.6
+shot-alert $SHOTS/quit-dark.png
+alert Cancel
+click Quit
+wait 0.6
+alert Stop using Hatpeg…
+wait 0.5
+use Settings
+shot $SHOTS/leave-dark.png
+ax
+answer no
+click Give links back
+ax
+answer yes
+click Give links back
+wait 0.4
+shot $SHOTS/left-dark.png
+ax
+click Keep it installed
+info kept
+S
+says "macOS is asked to use Safari.app"; says "Your links still open in Hatpeg."; says "Done. Your links open in Safari."; says "kept: visible=0"; file_has rules.json figma.com
+again <<S
+icon
+use panel
+click Settings
+use Settings
+scroll 900
+wait 0.4
+click Stop using Hatpeg
+click Give links back
+wait 0.4
+click Also delete
+click Quit and show in Finder
+wait 1
+info still-here
+S
+says "Finder shows Hatpeg E2E.app"
+if grep -q still-here <<< "$OUT" || ls "$BASE/Hatpeg" | grep -q json; then echo "FAIL $NAME: it did not quit, or files are left"; BAD=1; touch "$LOGS/failed"; fi
+[ -n "$BAD" ] || echo "ok   $NAME"
+end
+}
+
+# "ONLY=scene_34 SHOW=1 e2e/run.sh" runs one scene and prints what the app said.
+if [ -n "${ONLY:-}" ]; then $ONLY; rm -r "$LOGS"; exit; fi
 scene_1 > "$LOGS/scene_1" 2>&1
 for scene in $(compgen -A function scene_ | grep -v '_1$'); do $scene > "$LOGS/$scene" 2>&1 & done
 wait

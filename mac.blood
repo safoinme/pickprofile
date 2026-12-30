@@ -22,9 +22,21 @@ extern service MacSys {
     fn more_contrast() -> i32 = "hatpeg_more_contrast"
     fn click_command() -> i32 = "hatpeg_click_command"
     fn has_keys(title: [u8]) -> i32 = "hatpeg_has_keys"
+    fn fit_window(title: [u8], w: f32, h: f32) = "hatpeg_fit_window"
     fn panel_place(width: f32, mut x: f32, mut y: f32) = "hatpeg_panel_place"
     fn choose_app(title: [u8], mut buf: [u8]) -> i64 = "hatpeg_choose_app"
     fn pasted_text(mut buf: [u8]) -> i64 = "hatpeg_pasted_text"
+    fn has_role() -> i32 = "hatpeg_has_role"
+    fn link_holder(mut buf: [u8]) -> i64 = "hatpeg_link_holder"
+    fn take_role() = "hatpeg_take_role"
+    fn give_role(id: [u8]) = "hatpeg_give_role"
+    fn starts_at_login() -> i32 = "hatpeg_starts_at_login"
+    fn set_login(on: i32) -> i32 = "hatpeg_set_login"
+    fn set_shortcut(letter: [u8]) -> i32 = "hatpeg_set_shortcut"
+    fn choose_folder(path: [u8], message: [u8], mut buf: [u8]) -> i64 = "hatpeg_choose_folder"
+    fn confirm_quit() -> i32 = "hatpeg_confirm_quit"
+    fn bring_forward(title: [u8]) = "hatpeg_bring_forward"
+    fn own_path(mut buf: [u8]) -> i64 = "hatpeg_own_path"
     fn set_icon(state: i32) = "hatpeg_set_icon"
 }
 
@@ -38,6 +50,8 @@ pub enum MacAction {
     TogglePanel
     ShowPanel
     PanelLostKeys
+    /// macOS answered who opens links.
+    RoleAnswered
 }
 
 @derive(Eq, Show)
@@ -67,6 +81,7 @@ pub fn take_action() -> Option<MacAction> needs { MacSys } {
         5i32 => .Some(.TogglePanel)
         6i32 => .Some(.ShowPanel)
         7i32 => .Some(.PanelLostKeys)
+        8i32 => .Some(.RoleAnswered)
         _ => .None
     }
 }
@@ -183,11 +198,49 @@ pub fn has_keys(title: str) -> bool needs { MacSys } {
     MacSys.has_keys(window.view_of()) == 1i32
 }
 
+/// Gives an ordinary window its size, which only Hatpeg changes. Its top stays where it is.
+pub fn fit_window(title: str, size: ui.Size) needs { MacSys } {
+    let window = std.bytes.of_str(title)
+    MacSys.fit_window(window.view_of(), size.w, size.h)
+}
+
 /// Lets the person choose an app. Gives its bundle ID, or nothing.
 pub fn choose_app(title: str) -> str needs { MacSys } {
     let window = std.bytes.of_str(title)
     native_text({ mut buf => MacSys.choose_app(window.view_of(), mut buf) })
 }
+
+/// Who opens web links now: bundle ID and name.
+pub fn link_holder() -> (str, str) needs { MacSys } {
+    let cells = native_text({ mut buf => MacSys.link_holder(mut buf) }).split("\t")
+    if cells.len() == 2u64 { (cells[0].clone(), cells[1].clone()) } else { ("", "") }
+}
+
+/// Asks macOS to let this browser open links. macOS asks the person.
+pub fn give_role(id: str) needs { MacSys } {
+    let bytes = std.bytes.of_str(id)
+    MacSys.give_role(bytes.view_of())
+}
+
+/// Makes ⌃⌘ and this letter open the panel from any app. `off` for none. False when another app has it.
+pub fn set_shortcut(letter: str) -> bool needs { MacSys } {
+    let bytes = std.bytes.of_str(letter)
+    MacSys.set_shortcut(bytes.view_of()) == 1i32
+}
+
+/// Shows a folder in the usual macOS window, ready to allow. Gives what the person chose, or nothing.
+pub fn choose_folder(path: str, message: str) -> str needs { MacSys } {
+    let at = std.bytes.of_str(path)
+    let words = std.bytes.of_str(message)
+    native_text({ mut buf => MacSys.choose_folder(at.view_of(), words.view_of(), mut buf) })
+}
+
+pub fn bring_forward(title: str) needs { MacSys } {
+    let bytes = std.bytes.of_str(title)
+    MacSys.bring_forward(bytes.view_of())
+}
+
+pub fn own_path() -> str needs { MacSys } { native_text({ mut buf => MacSys.own_path(mut buf) }) }
 
 pub fn pasted_text() -> str needs { MacSys } {
     native_text({ mut buf => MacSys.pasted_text(mut buf) })

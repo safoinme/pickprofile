@@ -1,0 +1,780 @@
+namespace hatpeg
+
+// The two ordinary windows: setup on the first day, and settings with the way out.
+
+pub const SETUP_TITLE: str = "Welcome to Hatpeg"
+pub const SETTINGS_TITLE: str = "Hatpeg Settings"
+pub const VERSION: str = "0.1.0"
+pub const SETTINGS_SIZE: ui.Size = ui.Size { w: 560.0, h: 620.0 }
+priv const SETUP_W: f32 = 784.0
+priv const SETUP_EDGE: f32 = 47.0
+priv const LINE_ROW: f32 = 44.0
+/// More would not fit on a small screen.
+priv const MOST_SHOWN: u64 = 12
+
+@derive(Copy, Eq, Show)
+pub enum SetupPage { Profiles, Waiting, Ready }
+
+pub struct Setup {
+    pub visible: bool = false
+    pub page: SetupPage = .Profiles
+    /// With one profile Hatpeg is of little use; the person wants it all the same.
+    pub keep: bool = false
+    /// What came of the last answer, when it needs saying.
+    pub note: str = ""
+    pub pictures: Vec<ui.ImageId> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum PrefsPage { Main, Leave, Leaving, Left }
+
+pub struct Drag {
+    pub id: str
+    pub by: i64
+}
+
+pub struct Prefs {
+    pub visible: bool = false
+    pub page: PrefsPage = .Main
+    pub drag: Option<Drag> = .None
+    pub privacy: bool = false
+    /// The browser that gets the links back.
+    pub heir: str = ""
+    pub erase: bool = false
+    pub note: str = ""
+    pub pictures: Vec<ui.ImageId> = []
+}
+
+/// Questions that macOS asks in a window of its own. The main loop runs them, between two frames.
+@derive(Eq, Show)
+pub enum Errand {
+    Quit
+    Folder { browser: str }
+}
+
+@derive(Eq, Show)
+pub enum HomeMsg {
+    CloseSetup
+    CloseSettings
+    ShowSettings
+    KeepAnyway
+    TakeLinks
+    /// macOS answered, or its question went away.
+    RoleAnswered
+    Login
+    AskFolder { browser: str }
+    Drag { id: str, by: i64, done: bool }
+    Place { id: str }
+    Show { id: str }
+    Shortcut
+    Privacy
+    Leave
+    Heir
+    GiveBack
+    Erase
+    LeaveNow
+    BackToMain
+    Run
+}
+
+/// Reads again what macOS knows: who opens links, and whether Hatpeg starts at login.
+pub fn App.check_role(mut a: App) needs { std.sys.Fs, MacSys } {
+    a.role = MacSys.has_role() == 1i32
+    a.login = MacSys.starts_at_login() == 1i32
+    let (id, name) = link_holder()
+    a.holder = move id
+    a.holder_name = move name
+    a.setup_done = match load_settings(a.desk.dir) { .Some(s) => s.setup_done, .None => true }
+}
+
+/// The browser that opened links before Hatpeg, by name.
+pub fn App.before_name(a: App) -> str needs { std.sys.Fs, MacSys } {
+    if !a.role {
+        return a.holder_name.clone()
+    }
+    let before = match load_settings(a.desk.dir) { .Some(s) => s.before.clone(), .None => "" }
+    let name = if before.is_empty() { "" } else { app_name(before) }
+    if name.is_empty() { "Safari" } else { name }
+}
+
+pub fn App.open_setup(mut a: App) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    a.desk.refresh_profiles(now_seconds())
+    a.check_role()
+    a.setup.visible = true
+    a.setup.page = .Profiles
+    a.setup.note = ""
+    a.raise = SETUP_TITLE
+}
+
+priv fn App.take_links_here(mut a: App) needs { std.sys.Fs, MacSys } {
+    if !a.role && !a.holder.is_empty() {
+        let id = a.holder.clone()
+        let _: Option<()> = try a.desk.change_settings({ mut s => s.before = id.clone() })
+    }
+    a.setup.note = ""
+    a.setup.page = .Waiting
+    MacSys.take_role()
+}
+
+pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    match msg {
+        .CloseSetup => { a.setup.visible = false }
+        .CloseSettings => {
+            a.prefs.visible = false
+            a.prefs.drag = .None
+            a.desk.seen()
+        }
+        .ShowSettings => {
+            a.desk.refresh_profiles(now_seconds())
+            a.check_role()
+            a.prefs.visible = true
+            a.prefs.page = .Main
+            a.prefs.note = ""
+            a.raise = SETTINGS_TITLE
+            a.close_panel()
+        }
+        .KeepAnyway => { a.setup.keep = true }
+        .TakeLinks => {
+            // From the panel or settings the same page of setup says what happens.
+            if !a.setup.visible {
+                a.open_setup()
+                a.close_panel()
+            }
+            a.take_links_here()
+        }
+        .RoleAnswered => {
+            a.check_role()
+            if a.setup.page is .Waiting {
+                if a.role {
+                    a.setup.page = .Ready
+                    let _: Option<()> = try a.desk.change_settings({ mut s => s.setup_done = true })
+                } else {
+                    a.setup.page = .Profiles
+                    a.setup.note = "Your links still open in ${a.holder_name}. You can change this any time."
+                }
+            }
+            if a.prefs.page is .Leaving {
+                if a.role {
+                    a.prefs.page = .Leave
+                    a.prefs.note = "Your links still open in Hatpeg. Try again, or choose a browser in System Settings > Desktop & Dock."
+                } else {
+                    a.prefs.page = .Left
+                    a.prefs.note = ""
+                    let _ = MacSys.set_login(0i32)
+                    a.check_role()
+                }
+            }
+        }
+        .Login => {
+            let on = !a.login
+            if MacSys.set_login(if on { 1i32 } else { 0i32 }) == 0i32 {
+                a.notify("macOS did not change that. Look in System Settings > General > Login Items.", "", .Undo, mut cmds)
+            }
+            a.check_role()
+        }
+        .AskFolder { browser } => { a.errand = .Some(.Folder { browser: browser.clone() }) }
+        .Drag { id, by, done } => {
+            if !done {
+                a.prefs.drag = .Some(Drag { id: id.clone(), by })
+                return
+            }
+            a.prefs.drag = .None
+            if a.desk.catalog.number_place(id) is .Some(from) && by != 0i64 {
+                a.desk.reorder(id, a.place_after(from, by))
+            }
+        }
+        .Place { id } => { a.menu = .Some(.Place { id: id.clone() }) }
+        .Show { id } => if a.desk.catalog.find(id) is .Some(slot) { a.desk.hide(id, !slot.hidden) }
+        .Shortcut => { a.menu = .Some(.Shortcut) }
+        .Privacy => { a.prefs.privacy = !a.prefs.privacy }
+        .Leave => {
+            a.prefs.page = .Leave
+            a.prefs.note = ""
+            let before = match load_settings(a.desk.dir) { .Some(s) => s.before.clone(), .None => "" }
+            a.prefs.heir = if before.is_empty() || app_name(before).is_empty() { "com.apple.Safari" } else { before }
+        }
+        .Heir => { a.menu = .Some(.Heir) }
+        .GiveBack => {
+            a.prefs.page = .Leaving
+            a.prefs.note = ""
+            give_role(a.prefs.heir)
+        }
+        .Erase => { a.prefs.erase = !a.prefs.erase }
+        .LeaveNow => {
+            show_file(own_path())
+            a.erase = a.prefs.erase
+            cmds.quit()
+        }
+        .BackToMain => { a.prefs.page = .Main }
+        .Run => a.run_errand(mut cmds)
+    }
+}
+
+priv fn App.place_after(a: App, from: u64, by: i64) -> u64 {
+    let last = (a.desk.catalog.slots.filter { s => s.opens() && !s.hidden }).len().to_i64() - 1i64
+    let to = from.to_i64() + by
+    if to < 0i64 { 0u64 } else if to > last { last.to_u64() } else { to.to_u64() }
+}
+
+/// Runs the question that is due. It waits for the person's answer.
+priv fn App.run_errand(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    let .Some(errand) = a.errand.clone() else { return }
+    a.errand = .None
+    match errand {
+        .Quit => {
+            let quiet = match load_settings(a.desk.dir) { .Some(s) => s.quit_quietly, .None => false }
+            a.check_role()
+            if quiet || !a.role {
+                cmds.quit()
+                return
+            }
+            let answer = MacSys.confirm_quit()
+            if answer >= 10i32 {
+                let _: Option<()> = try a.desk.change_settings({ mut s => s.quit_quietly = true })
+            }
+            match answer % 10i32 {
+                1i32 => cmds.quit()
+                2i32 => {
+                    a.home_update(.ShowSettings, mut cmds)
+                    a.home_update(.Leave, mut cmds)
+                }
+                _ => {}
+            }
+        }
+        .Folder { browser } => {
+            let .Some(b) = a.desk.known_browser(browser) else { return }
+            let short = browser_line(BrowserProfile { browser: b.clone(), directory: "", name: "" })
+            let chosen = choose_folder(b.root, "The ${short} folder is already selected. Press Allow Access, and Hatpeg can show your ${short} profiles.")
+            let note = ""
+            if chosen.is_empty() {
+                note = "No problem. ${short} works as one choice. You can show its profiles later."
+            } else if chosen != b.root {
+                note = "That is not the ${short} folder. Try again and press Allow Access without choosing another one."
+            } else {
+                a.desk.refresh_profiles(now_seconds())
+                if !a.setup_done {
+                    a.desk.order_afresh()
+                }
+                if a.blocked().contains(browser) {
+                    note = "macOS still hides them. In System Settings > Privacy & Security > Files & Folders, turn on Hatpeg, then open Hatpeg again."
+                }
+            }
+            a.setup.note = note.clone()
+            a.prefs.note = move note
+        }
+    }
+}
+
+/// Browsers whose folder macOS hides, by ID.
+pub fn App.blocked(a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in a.desk.catalog.slots {
+        if s.state is .Blocked && !out.contains(s.profile.browser.id) {
+            out.push(s.profile.browser.id.clone())
+        }
+    }
+    out
+}
+
+pub fn App.short_name(a: App, browser: str) -> str {
+    for s in a.desk.catalog.slots {
+        if s.profile.browser.id == browser {
+            return short_browser(s.profile.browser.name)
+        }
+    }
+    "browser"
+}
+
+// ---- Menus of settings ----
+
+priv const SHORTCUTS: [str; 4] = ["L", "J", "K", "O"]
+
+pub fn App.home_menu(a: App, menu: MenuId) -> Vec<MenuLine> needs { std.sys.Fs } {
+    let out: Vec<MenuLine> = []
+    match menu {
+        .Place { .. } => {
+            out.push(MenuLine { text: "Move up" })
+            out.push(MenuLine { text: "Move down" })
+            out.push(MenuLine { text: "Move to the top" })
+        }
+        .Shortcut => {
+            let now = a.shortcut_letter()
+            for letter in SHORTCUTS {
+                out.push(MenuLine { text: "⌃⌘${letter}", ticked: letter == now })
+            }
+            out.push(MenuLine { text: "No shortcut", ticked: now == "off" })
+        }
+        .Heir => for (id, name) in a.heirs() {
+            out.push(MenuLine { text: name.clone(), ticked: id == a.prefs.heir })
+        }
+        _ => {}
+    }
+    out
+}
+
+pub fn App.shortcut_letter(a: App) -> str needs { std.sys.Fs } {
+    let set = match load_settings(a.desk.dir) { .Some(s) => s.shortcut.clone(), .None => "" }
+    if set.is_empty() { "L" } else { set }
+}
+
+/// Every browser that can take the links.
+priv fn App.heirs(a: App) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let seen: Vec<str> = []
+    for s in a.desk.catalog.slots {
+        let b = s.profile.browser
+        if !(s.state is .BrowserGone) && !seen.contains(b.id) {
+            seen.push(b.id.clone())
+            out.push((b.id.clone(), b.name.clone()))
+        }
+    }
+    out
+}
+
+pub fn App.home_chose(mut a: App, menu: MenuId, line: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } {
+    match menu {
+        .Place { id } => if a.desk.catalog.number_place(id) is .Some(from) {
+            a.desk.reorder(id, match line { 0u64 => a.place_after(from, -1), 1u64 => a.place_after(from, 1), _ => 0u64 })
+        }
+        .Shortcut => {
+            let letter = if line < 4u64 { SHORTCUTS[line].clone() } else { "off" }
+            if set_shortcut(letter) {
+                let _: Option<()> = try a.desk.change_settings({ mut s => s.shortcut = letter.clone() })
+            } else {
+                let _ = set_shortcut(a.shortcut_letter())
+                a.notify("Another app already uses ⌃⌘${letter}.", "", .Undo, mut cmds)
+            }
+        }
+        .Heir => {
+            let all = a.heirs()
+            if line < all.len() {
+                a.prefs.heir = all[line].0.clone()
+            }
+        }
+        _ => {}
+    }
+}
+
+// ---- Setup ----
+
+/// Where the profiles stand in the setup window, as the theme places them in the picker.
+pub fn App.setup_plan(a: App, mut v: ui.View<Msg>) -> Plan {
+    let t = a.theme.theme()
+    let shown = a.setup_places()
+    let lines: u64 = 1
+    for slot in shown {
+        lines = std.num.max(lines, name_lines(mut v, slot.profile.name, font(t.name_font), t.name_width).len())
+    }
+    let plan = (t.plan)(Room { count: shown.len(), lines }).clone()
+    if plan.places.is_empty() {
+        plan.places.push(plan.card)
+    }
+    let dx = (SETUP_W - plan.card.w) / 2.0 - plan.card.x
+    let dy = SHELF_Y - plan.places[0].y
+    let bottom: f32 = 0.0
+    for i in 0u64..plan.places.len() {
+        let r = plan.places[i]
+        plan.places[i] = ui.Rect.new(r.x + dx, r.y + dy, r.w, r.h)
+        bottom = std.num.max(bottom, r.y + dy + r.h)
+    }
+    plan.card = ui.Rect.new(plan.card.x + dx, SHELF_Y, plan.card.w, bottom - SHELF_Y)
+    plan.size = ui.Size { w: SETUP_W, h: bottom + 190.0 }
+    plan
+}
+
+priv const SHELF_Y: f32 = 150.0
+
+priv fn App.setup_places(a: App) -> Vec<Slot> {
+    let all = a.places()
+    let out: Vec<Slot> = []
+    for s in all {
+        if out.len() < MOST_SHOWN {
+            out.push(s.clone())
+        }
+    }
+    out
+}
+
+priv fn App.lonely(a: App) -> bool { !a.setup.keep && only_choice(a.desk.catalog).is_some() }
+
+pub fn draw_setup(a: App, mut v: ui.View<Msg>) {
+    if !a.setup.visible {
+        return
+    }
+    let p = a.palette()
+    let n = pen(mut v, p)
+    let plan = a.setup_plan(mut v)
+    let back = v.style(ui.Style { bg: .Some(rgb(p.card)) })
+    let title = ink(mut v, Type { pt: 28.0, weight: .Bold }, p.text)
+    let body = Type { pt: 15.0 }
+    let quiet = ink(mut v, body, p.quiet)
+    let ready = a.setup.page is .Ready
+    let blocked = a.blocked()
+    v.key(.Char { ch: 113u32 }, ui.Mods { cmd: true }, .Mac { action: .Quit })
+    v.key(.Char { ch: 119u32 }, ui.Mods { cmd: true }, .Home { msg: .CloseSetup })
+    v.stack("setup", ui.Box { w: .Fixed { pt: plan.size.w }, h: .Fixed { pt: plan.size.h }, style: back }) { mut v =>
+        let head = if ready { "Ready. Now click any link" } else if a.lonely() { "You have one profile" } else { "Every link, in the right profile" }
+        let text = if ready {
+            "In Slack, Mail, Messages or anywhere outside your browser. Links you click inside a browser stay there. Hatpeg lives in the menu bar, under the small hat."
+        } else if a.lonely() {
+            "Hatpeg helps when you have two or more, so you may not need it yet."
+        } else {
+            "Click a link in Slack or Mail and choose where it opens. Hatpeg can remember, so you are asked less and less."
+        }
+        place(mut v, "title", ui.Rect.new(SETUP_EDGE, 34.0, plan.size.w - 2.0 * SETUP_EDGE, 40.0), .Start) { mut v => v.text("t", head, title) }
+        let lines = paragraph(mut v, text, font(body), 610.0)
+        for i in 0u64..lines.len() {
+            place(mut v, "text-${i}", ui.Rect.new(SETUP_EDGE, 80.0 + 23.0 * i.to_f32(), 660.0, 23.0), .Start) { mut v => v.text("t", lines[i], quiet) }
+        }
+        setup_profiles(a, mut v, plan)
+        let y = plan.size.h - 172.0
+        let promise = if !a.setup.note.is_empty() {
+            a.setup.note.clone()
+        } else if !blocked.is_empty() {
+            "macOS asks before an app can read another app's folder. The right folder is already selected; press Allow Access."
+        } else {
+            "Hatpeg reads profile names only. It cannot see your history, passwords or pages, and it sends nothing."
+        }
+        let said = paragraph(mut v, promise, font(Type { pt: 14.0 }), plan.size.w - 2.0 * SETUP_EDGE)
+        for i in 0u64..said.len() {
+            place(mut v, "said-${i}", ui.Rect.new(SETUP_EDGE, y + 20.0 * i.to_f32(), plan.size.w - 2.0 * SETUP_EDGE, 20.0), .Start) { mut v => v.text("t", said[i], if a.setup.note.is_empty() { n.quiet } else { n.plain }) }
+        }
+        place(mut v, "buttons", ui.Rect.new(SETUP_EDGE, y + 48.0, plan.size.w - 2.0 * SETUP_EDGE, 46.0), .Start) { mut v =>
+            setup_buttons(a, mut v, n, blocked.view_of())
+        }
+        if a.lonely() {
+            return
+        }
+        let foot = v.style(ui.Style { bg: .Some(rgb(p.soft)) })
+        place(mut v, "foot", ui.Rect.new(0.0, plan.size.h - 44.0, plan.size.w, 44.0), .Start) { mut v => v.row("fill", ui.Box { w: .Fill, h: .Fill, style: foot }) { mut v => v.decorative() } }
+        place(mut v, "back", ui.Rect.new(SETUP_EDGE, plan.size.h - 44.0, plan.size.w - 2.0 * SETUP_EDGE, 44.0), .Start) { mut v =>
+            v.text("t", "You can go back to ${a.before} at any time in Settings.", ink(mut v, Type { pt: 13.0 }, p.quiet))
+        }
+    }
+}
+
+priv fn setup_profiles(a: App, mut v: ui.View<Msg>, plan: Plan) {
+    let t = a.theme.theme()
+    let slots = a.setup_places()
+    let tiles = plain_tiles(mut v, slots.view_of(), t)
+    draw_paint(mut v, a.setup.pictures.view_of(), (t.paint)(plan, tiles.view_of(), false, a.palette()).view_of())
+    for i in 0u64..slots.len() {
+        let key = if i < 9u64 { ", key ${i + 1u64}" } else { "" }
+        let name = "${slots[i].profile.name}, ${tiles[i].browser}${key}"
+        place(mut v, "profile-${i}", plan.places[i], .Start) { mut v => v.describe_label(name) }
+    }
+}
+
+priv fn setup_buttons(a: App, mut v: ui.View<Msg>, n: Pen, blocked: [str]) {
+    if a.setup.page is .Ready {
+        big_button(mut v, "done", "Done", n, true, .Home { msg: .CloseSetup })
+        return
+    }
+    if a.setup.page is .Waiting {
+        let off = v.style(ui.Style { bg: .Some(rgb(n.p.soft)), corners: .Squircle, radius: 12.0, pad: ui.Insets.xy(22.0, 0.0) })
+        v.row("waiting", ui.Box { w: .Hug, h: .Fixed { pt: 44.0 }, align: .Center, style: off }) { mut v => v.text("t", "Waiting for macOS…", n.quiet) }
+        return
+    }
+    if a.lonely() {
+        big_button(mut v, "keep", "Keep it anyway", n, false, .Home { msg: .KeepAnyway })
+        space(mut v, "s", 10.0)
+        big_button(mut v, "quit", "Quit", n, false, .Mac { action: .Quit })
+        return
+    }
+    big_button(mut v, "take", "Open my links here", n, true, .Home { msg: .TakeLinks })
+    for i in 0u64..blocked.len() {
+        if i < 1u64 {
+            let id = blocked[i].clone()
+            space(mut v, "s-${i}", 10.0)
+            big_button(mut v, "folder-${i}", "Show my ${a.short_name(id)} profiles", n, false, .Home { msg: .AskFolder { browser: id.clone() } })
+        }
+    }
+    v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+    switch_row(mut v, "login", "Start Hatpeg when I log in", a.login, n, .Home { msg: .Login })
+}
+
+priv fn space(mut v: ui.View<Msg>, key: str, w: f32) {
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Hug }) { mut v => v.decorative() }
+}
+
+priv fn plain_tiles(mut v: ui.View<Msg>, slots: [Slot], t: Theme) -> Vec<TileView> {
+    let out: Vec<TileView> = []
+    for i in 0u64..slots.len() {
+        out.push(plain_tile(mut v, slots[i], i, t.name_font, t.name_width))
+    }
+    out
+}
+
+priv fn plain_tile(mut v: ui.View<Msg>, s: Slot, i: u64, f: Type, width: f32) -> TileView {
+    let line = browser_line(s.profile)
+    TileView {
+        number: if i < 9u64 && !s.hidden { .Some(i + 1u64) } else { .None }
+        lines: name_lines(mut v, s.profile.name, font(f), width)
+        badge: if s.profile.browser.kind is .App || line.is_empty() { "" } else { line[0u64..std.text.next_grapheme(line, 0u64)].clone() }
+        browser: move line
+        availability: match s.state { .Here => .Open, .Blocked => .Blocked, _ => .Empty }
+        highlighted: false
+        hovered: false
+    }
+}
+
+priv fn big_button(mut v: ui.View<Msg>, key: str, text: str, n: Pen, main: bool, move msg: Msg) {
+    let st = ink(mut v, Type { pt: 15.0, weight: .Semibold }, if main { n.p.on_accent } else { n.p.text })
+    press(mut v, key, text, n, if main { .Main } else { .Soft }, ui.Box { w: .Hug, h: .Fixed { pt: 44.0 } }, move msg) { mut v =>
+        space(mut v, "a", 9.0)
+        quiet_text(mut v, "t", text, st)
+        space(mut v, "b", 9.0)
+    }
+}
+
+/// Words with a switch behind them; both can be clicked.
+priv fn switch_row(mut v: ui.View<Msg>, key: str, text: str, on: bool, n: Pen, move msg: Msg) {
+    press(mut v, key, text, n, .Text, ui.Box { w: .Hug, h: .Fixed { pt: 34.0 } }, move msg) { mut v =>
+        v.describe_switch(on)
+        quiet_text(mut v, "t", text, n.plain)
+        space(mut v, "s", 10.0)
+        switch_picture(mut v, on, n.p)
+    }
+}
+
+priv fn switch_picture(mut v: ui.View<Msg>, on: bool, p: Palette) {
+    let track = v.style(ui.Style { bg: .Some(rgb(if on { p.accent } else { 0x8E9996u32 })), corners: .Circle, radius: 11.0, pad: ui.Insets.xy(2.0, 0.0) })
+    let knob = v.style(ui.Style { bg: .Some(rgb(0xFFFFFFu32)), corners: .Circle, radius: 9.0 })
+    v.row("track", ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: if on { ui.Justify.End } else { ui.Justify.Start }, style: track }) { mut v =>
+        v.row("knob", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: knob }) { mut v => v.decorative() }
+    }
+}
+
+// ---- Settings ----
+
+priv const ROOM: f32 = 480.0
+priv const TITLE_BAR: f32 = 34.0
+
+/// Puts lines of text in the flow of a page.
+priv fn said(mut v: ui.View<Msg>, key: str, text: str, st: ui.StyleId) {
+    let lines = paragraph(mut v, text, font(Type { pt: 14.0 }), ROOM)
+    v.col(key, ui.Box { w: .Fixed { pt: ROOM }, h: .Hug }) { mut v =>
+        for i in 0u64..lines.len() {
+            v.row("line-${i}", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center }) { mut v => v.text("t", lines[i], st) }
+        }
+    }
+}
+
+priv fn heading(mut v: ui.View<Msg>, key: str, text: str, st: ui.StyleId) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 46.0 }, align: .End }) { mut v => v.text("t", text, st) }
+    v.row("${key}-gap", ui.Box { w: .Hug, h: .Fixed { pt: 6.0 } }) { mut v => v.decorative() }
+}
+
+priv fn low_gap(mut v: ui.View<Msg>, key: str, h: f32) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: h } }) { mut v => v.decorative() }
+}
+
+pub fn draw_settings(a: App, mut v: ui.View<Msg>) {
+    if !a.prefs.visible {
+        return
+    }
+    let p = a.palette()
+    let n = pen(mut v, p)
+    let back = v.style(ui.Style { bg: .Some(rgb(p.card)) })
+    v.key(.Char { ch: 113u32 }, ui.Mods { cmd: true }, .Mac { action: .Quit })
+    v.key(.Char { ch: 119u32 }, ui.Mods { cmd: true }, .Home { msg: .CloseSettings })
+    v.col("settings", ui.Box { w: .Fixed { pt: SETTINGS_SIZE.w }, h: .Fixed { pt: SETTINGS_SIZE.h }, style: back }) { mut v =>
+        // The page scrolls below the window's three buttons, not behind them.
+        low_gap(mut v, "bar", TITLE_BAR)
+        v.scroll("page", ui.Box { w: .Fixed { pt: SETTINGS_SIZE.w }, h: .Fixed { pt: SETTINGS_SIZE.h - TITLE_BAR }, pad: ui.Insets { left: 40.0, right: 40.0, top: 6.0, bottom: 34.0 } }) { mut v =>
+            if a.prefs.page is .Main { settings_page(a, mut v, n) } else { leaving_page(a, mut v, n) }
+        }
+    }
+}
+
+priv fn settings_page(a: App, mut v: ui.View<Msg>, n: Pen) {
+    let big = ink(mut v, Type { pt: 20.0, weight: .Bold }, n.p.text)
+    let shown = match a.prefs.drag {
+        .Some(d) => match a.desk.catalog.number_place(d.id) { .Some(from) => a.desk.catalog.reorder(d.id, a.place_after(from, d.by)), .None => a.desk.catalog.clone() }
+        .None => a.desk.catalog.clone()
+    }
+    heading(mut v, "profiles", "Profiles", big)
+    said(mut v, "how", "Drag to change the order. The number is the key you press.", n.quiet)
+    low_gap(mut v, "g1", 8.0)
+    let number: u64 = 0
+    for s in shown.slots {
+        if !s.hidden {
+            number += 1u64
+            profile_row(a, mut v, s, number, n)
+        }
+    }
+    if number > 9u64 {
+        said(mut v, "many", "Only the first nine have a key. Hide the ones you do not use.", n.quiet)
+    }
+    for id in a.blocked() {
+        v.row("blocked-${id}", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: LINE_ROW }, align: .Center }) { mut v =>
+            v.text("t", "${a.short_name(id)} profiles are not visible", n.plain)
+            v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+            text_button(mut v, "show", "Show profiles", n, .Soft, .Home { msg: .AskFolder { browser: id.clone() } })
+        }
+    }
+    if !(shown.slots.filter { s => s.hidden }).is_empty() {
+        v.row("hidden", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .End }) { mut v => v.text("t", "Hidden", n.bold) }
+        for s in shown.slots {
+            if s.hidden {
+                profile_row(a, mut v, s, 0u64, n)
+            }
+        }
+    }
+    if !a.prefs.note.is_empty() {
+        low_gap(mut v, "g2", 6.0)
+        said(mut v, "note", a.prefs.note, n.plain)
+    }
+
+    heading(mut v, "general", "General", big)
+    setting(mut v, "login", "Start Hatpeg when I log in", n) { mut v => bare_switch(mut v, "Start Hatpeg when I log in", a.login, n, .Home { msg: .Login }) }
+    let letter = a.shortcut.clone()
+    let keys = if letter == "off" { "No shortcut" } else { "⌃⌘${letter}" }
+    menu_setting(mut v, "shortcut", "Open the panel with", keys, n, .Home { msg: .Shortcut })
+    low_gap(mut v, "g3", 6.0)
+    said(mut v, "fn", "Hold Fn while clicking a link to choose where it opens.", n.quiet)
+
+    heading(mut v, "leaving", "Leaving", big)
+    v.row("leave", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: LINE_ROW }, align: .Center }) { mut v =>
+        if a.role {
+            text_button(mut v, "stop", "Stop using Hatpeg…", n, .Soft, .Home { msg: .Leave })
+        } else {
+            text_button(mut v, "take", "Open my links here", n, .Main, .Home { msg: .TakeLinks })
+        }
+    }
+
+    heading(mut v, "about", "About", big)
+    v.row("version", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: LINE_ROW }, align: .Center }) { mut v =>
+        v.text("t", "Hatpeg ${VERSION}", n.plain)
+        v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+        text_button(mut v, "privacy", "Privacy", n, .Text, .Home { msg: .Privacy })
+    }
+    if a.prefs.privacy {
+        said(mut v, "private", "Hatpeg keeps your rules and settings on this Mac. The last 10 opened links are held in memory and forgotten when you quit. Links you have not opened are kept for up to a day. Nothing is sent anywhere.", n.quiet)
+    }
+}
+
+priv fn setting(mut v: ui.View<Msg>, key: str, text: str, n: Pen, control: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: LINE_ROW }, align: .Center }) { mut v =>
+        quiet_text(mut v, "t", text, n.plain)
+        v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+        control(mut v)
+    }
+}
+
+priv fn menu_setting(mut v: ui.View<Msg>, key: str, text: str, chosen: str, n: Pen, move msg: Msg) {
+    v.row(key, ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: LINE_ROW }, align: .Center }) { mut v =>
+        quiet_text(mut v, "t", text, n.plain)
+        v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+        menu_button(mut v, "${text}: ${chosen}", chosen, n, move msg)
+        // Lines the button up with the switches, which have room around them.
+        space(mut v, "edge", 6.0)
+    }
+}
+
+priv fn bare_switch(mut v: ui.View<Msg>, label: str, on: bool, n: Pen, move msg: Msg) {
+    press(mut v, "switch", label, n, .Text, ui.Box { w: .Fixed { pt: 50.0 }, h: .Fixed { pt: 32.0 } }, move msg) { mut v =>
+        v.describe_switch(on)
+        switch_picture(mut v, on, n.p)
+    }
+}
+
+priv fn menu_button(mut v: ui.View<Msg>, label: str, text: str, n: Pen, move msg: Msg) {
+    press(mut v, "menu", label, n, .Soft, ui.Box { w: .Hug, h: .Fixed { pt: 32.0 } }, move msg) { mut v =>
+        quiet_text(mut v, "t", text, n.plain)
+        space(mut v, "s", 10.0)
+        quiet_text(mut v, "more", "▾", ink(mut v, Type { pt: 20.0 }, n.p.quiet))
+    }
+}
+
+priv fn profile_row(a: App, mut v: ui.View<Msg>, s: Slot, number: u64, n: Pen) {
+    let id = s.profile.id()
+    let held = a.prefs.drag is .Some(d) && d.id == id
+    let back = v.style(ui.Style { bg: .Some(rgb(if held { n.p.soft } else { n.p.card })), corners: .Squircle, radius: 10.0 })
+    v.row("row-${id}", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: LINE_ROW }, align: .Center, style: back }) { mut v =>
+        if number > 0u64 && s.opens() {
+            let grip = v.style(ui.Style { corners: .Squircle, radius: 8.0, border_w: 2.0, border: .Some(rgb(if held { n.p.soft } else { n.p.card })), pressed_border: .Some(rgb(n.p.text)), hover_bg: .Some(rgb(n.p.soft)) })
+            v.row("grip", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, style: grip }) { mut v =>
+                v.on_click(.Home { msg: .Place { id: id.clone() } })
+                v.on_drag { e =>
+                    let by = (e.dy / LINE_ROW + (if e.dy < 0.0 { 0.0 - 0.5 } else { 0.5 })).to_i64()
+                    match e.kind {
+                        .Start => .None
+                        .Move => .Some(.Home { msg: .Drag { id: id.clone(), by, done: false } })
+                        .End => .Some(.Home { msg: .Drag { id: id.clone(), by, done: true } })
+                        .Cancel => .Some(.Home { msg: .Drag { id: id.clone(), by: 0i64, done: true } })
+                    }
+                }
+                v.describe_label("Move ${s.profile.name}")
+                quiet_text(mut v, "t", "≡", ink(mut v, Type { pt: 18.0 }, n.p.quiet))
+            }
+        } else {
+            space(mut v, "grip", 28.0)
+        }
+        v.row("number", ui.Box { w: .Fixed { pt: 30.0 }, h: .Hug, justify: .Center }) { mut v => quiet_text(mut v, "t", if number > 0u64 && number < 10u64 { "${number}" } else { "" }, n.bold) }
+        draw_mark(a, mut v, a.prefs.pictures.view_of(), if number > 0u64 && s.opens() { .Some(number - 1u64) } else { .None })
+        space(mut v, "s", 10.0)
+        let gone = !s.opens()
+        let name = fit(mut v, s.profile.name, font(Type { pt: 14.0 }), 170.0, false)
+        v.text("name", name, if gone { n.quiet } else { n.plain })
+        space(mut v, "s2", 10.0)
+        v.text("browser", if gone { "Deleted, its number stays free" } else if s.profile.browser.kind is .App { "opens its last used profile" } else { browser_line(s.profile) }, ink(mut v, Type { pt: 12.0 }, n.p.quiet))
+        if s.fresh {
+            space(mut v, "s3", 10.0)
+            let st = v.style(ui.Style { bg: .Some(rgb(n.p.tick)), corners: .Squircle, radius: 6.0, pad: ui.Insets.xy(6.0, 0.0) })
+            v.row("new", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center, style: st }) { mut v => v.text("t", "New", ink(mut v, Type { pt: 12.0, weight: .Semibold }, n.p.on_tick)) }
+        }
+        v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+        if !gone {
+            bare_switch(mut v, "Show ${s.profile.name}", !s.hidden, n, .Home { msg: .Show { id: id.clone() } })
+        }
+    }
+}
+
+priv fn leaving_page(a: App, mut v: ui.View<Msg>, n: Pen) {
+    let big = ink(mut v, Type { pt: 20.0, weight: .Bold }, n.p.text)
+    let heir = a.heir_name()
+    if a.prefs.page is .Left {
+        heading(mut v, "left", "Done. Your links open in ${heir}.", big)
+        said(mut v, "how", "To remove Hatpeg, quit it and move it to the Trash.", n.quiet)
+        low_gap(mut v, "g1", 12.0)
+        press(mut v, "erase", "Also delete my rules and settings", n, .Text, ui.Box { w: .Hug, h: .Fixed { pt: 34.0 } }, .Home { msg: .Erase }) { mut v =>
+            v.describe_switch(a.prefs.erase)
+            check(mut v, a.prefs.erase, n.p)
+            space(mut v, "s", 9.0)
+            quiet_text(mut v, "t", "Also delete my rules and settings", n.plain)
+        }
+        low_gap(mut v, "g2", 16.0)
+        v.row("buttons", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: 46.0 }, align: .Center }) { mut v =>
+            big_button(mut v, "quit", "Quit and show in Finder", n, true, .Home { msg: .LeaveNow })
+            space(mut v, "s", 10.0)
+            big_button(mut v, "keep", "Keep it installed", n, false, .Home { msg: .CloseSettings })
+        }
+        return
+    }
+    heading(mut v, "leave", "Which browser should open your links?", big)
+    menu_setting(mut v, "heir", "Browser", heir, n, .Home { msg: .Heir })
+    low_gap(mut v, "g1", 12.0)
+    v.row("buttons", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: 46.0 }, align: .Center }) { mut v =>
+        if a.prefs.page is .Leaving {
+            v.text("wait", "Waiting for macOS…", n.quiet)
+        } else {
+            big_button(mut v, "give", "Give links back to ${heir}", n, true, .Home { msg: .GiveBack })
+            space(mut v, "s", 10.0)
+            big_button(mut v, "back", "Cancel", n, false, .Home { msg: .BackToMain })
+        }
+    }
+    if !a.prefs.note.is_empty() {
+        low_gap(mut v, "g2", 12.0)
+        said(mut v, "note", a.prefs.note, n.plain)
+    }
+}
+
+priv fn App.heir_name(a: App) -> str {
+    for (id, name) in a.heirs() {
+        if id == a.prefs.heir {
+            return name.clone()
+        }
+    }
+    "Safari"
+}

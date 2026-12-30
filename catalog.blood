@@ -19,6 +19,7 @@ pub struct Slot {
     pub hidden: bool = false
     /// Stays set while the browser is blocked or away, when `state` cannot show it.
     deleted: bool = false
+    pub fresh: bool = false
 }
 
 pub fn Slot.opens(slot: Slot) -> bool {
@@ -96,7 +97,7 @@ pub fn Catalog.merge(saved: [SavedProfile], installed: [Browser], found: Profile
         if move now is .Some(p) {
             // Without the browser's own list of names, a profile is only known by its folder.
             let name = if p.name == p.directory { s.name.clone() } else { p.name.clone() }
-            slots.push(Slot { profile: BrowserProfile { browser: p.browser.clone(), directory: p.directory.clone(), name: move name }, hidden: s.hidden })
+            slots.push(Slot { profile: BrowserProfile { browser: p.browser.clone(), directory: p.directory.clone(), name: move name }, hidden: s.hidden, fresh: s.fresh })
             continue
         }
         let kind: BrowserKind = if s.directory.is_empty() { .App } else { .Chromium }
@@ -110,12 +111,12 @@ pub fn Catalog.merge(saved: [SavedProfile], installed: [Browser], found: Profile
         } else {
             .Blocked
         }
-        slots.push(Slot { profile: BrowserProfile { browser: move browser, directory: s.directory.clone(), name: s.name.clone() }, state, hidden: s.hidden, deleted })
+        slots.push(Slot { profile: BrowserProfile { browser: move browser, directory: s.directory.clone(), name: s.name.clone() }, state, hidden: s.hidden, deleted, fresh: s.fresh })
     }
     for b in installed {
         for p in found.profiles {
             if p.browser.id == b.id && !holds(slots.view_of(), p.id()) {
-                slots.push(Slot { profile: p.clone() })
+                slots.push(Slot { profile: p.clone(), fresh: !saved.is_empty() })
             }
         }
         if listed(found.denied.view_of(), b.id) && !holds_browser(slots.view_of(), b.id) {
@@ -145,6 +146,21 @@ pub fn Catalog.number(c: Catalog, id: str) -> Option<u64> {
         if slot.profile.id() == id {
             return if n <= 9u64 { .Some(n) } else { .None }
         }
+    }
+    .None
+}
+
+/// The place among the profiles that can be moved.
+pub fn Catalog.number_place(c: Catalog, id: str) -> Option<u64> {
+    let n = 0u64
+    for slot in c.slots {
+        if slot.hidden || !slot.opens() {
+            continue
+        }
+        if slot.profile.id() == id {
+            return .Some(n)
+        }
+        n += 1u64
     }
     .None
 }
@@ -196,7 +212,7 @@ fn Catalog.saved(c: Catalog) -> SavedCatalog {
     let out: Vec<SavedProfile> = []
     for slot in c.slots {
         let p = slot.profile
-        out.push(SavedProfile { browser_id: p.browser.id.clone(), browser: p.browser.name.clone(), directory: p.directory.clone(), name: p.name.clone(), hidden: slot.hidden, deleted: slot.deleted })
+        out.push(SavedProfile { browser_id: p.browser.id.clone(), browser: p.browser.name.clone(), directory: p.directory.clone(), name: p.name.clone(), hidden: slot.hidden, deleted: slot.deleted, fresh: slot.fresh })
     }
     SavedCatalog { profiles: move out }
 }

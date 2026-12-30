@@ -135,11 +135,15 @@ priv fn cap_width(mut v: ui.View<Msg>, text: str) -> f32 { v.measure_text(text, 
 pub fn browser_line(p: BrowserProfile) -> str {
     match p.browser.kind {
         .App => "Last used one"
-        .Chromium => match p.browser.name {
-            "Google Chrome" => "Chrome"
-            "Microsoft Edge" => "Edge"
-            other => other.clone()
-        }
+        .Chromium => short_browser(p.browser.name)
+    }
+}
+
+pub fn short_browser(name: str) -> str {
+    match name {
+        "Google Chrome" => "Chrome"
+        "Microsoft Edge" => "Edge"
+        other => other.clone()
     }
 }
 
@@ -317,6 +321,7 @@ priv fn declare_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Backspace, ui.Mods {}, .Skip)
     v.key(.Char { ch: 97u32 }, ui.Mods {}, .Key { stop: .All })
     v.key(.Char { ch: 99u32 }, cmd, .Copy)
+    v.key(.Char { ch: 44u32 }, cmd, .More)
 }
 
 pub fn draw_picker(a: App, mut v: ui.View<Msg>) {
@@ -470,7 +475,7 @@ priv fn draw_above(a: App, mut v: ui.View<Msg>, r: ui.Rect, p: Palette) {
     }
 }
 
-priv fn check(mut v: ui.View<Msg>, on: bool, p: Palette) {
+fn check(mut v: ui.View<Msg>, on: bool, p: Palette) {
     let tick = ink(mut v, Type { pt: 12.0, weight: .Bold }, p.on_tick)
     let box = v.style(if on { ui.Style { bg: .Some(rgb(p.tick)), corners: .Squircle, radius: 6.0 } } else { ui.Style { border: .Some(rgb(p.quiet)), border_w: 1.5, corners: .Squircle, radius: 6.0 } })
     v.row("box", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: box }) { mut v =>
@@ -484,7 +489,7 @@ priv fn draw_footer(a: App, mut v: ui.View<Msg>, r: ui.Rect, front: WaitingLink,
     let plain = ink(mut v, NOTE, p.text)
     let quiet = ink(mut v, NOTE, p.quiet)
     let ticked = a.picker.always || a.picker.command
-    let right = 32.0 + 21.0 + v.measure_text("Not now", font(NOTE)) + cap_width(mut v, "esc") + 14.0
+    let right = 32.0 + 21.0 + v.measure_text("Not now", font(NOTE)) + cap_width(mut v, "esc")
     place(mut v, "footer", ui.Rect.new(r.x - 6.0, r.y, r.w + 12.0, r.h), .Start) { mut v =>
         if !a.picker.all.is_empty() {
             v.row("all", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(6.0, 0.0) }) { mut v => v.text("t", "Your next choice opens all of them.", quiet) }
@@ -497,7 +502,7 @@ priv fn draw_footer(a: App, mut v: ui.View<Msg>, r: ui.Rect, front: WaitingLink,
             }
         } else if a.picker_key(front) is .Some(key) {
             let whole = a.always_words(key)
-            let text = fit(mut v, whole, font(NOTE), r.w - right - 50.0 - cap_width(mut v, "⌘") - (if a.has_scopes(front) { 41.0 } else { 0.0 }), false)
+            let text = fit(mut v, whole, font(NOTE), r.w - right - 50.0 - cap_width(mut v, "⌘") - (if a.has_scopes(front) { 26.0 } else { 0.0 }), false)
             control(a, mut v, "always", .Always, whole, p) { mut v =>
                 v.describe_switch(ticked)
                 check(mut v, ticked, p)

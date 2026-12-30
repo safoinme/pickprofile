@@ -23,6 +23,18 @@ priv fn save_file(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoE
     std.sys.write_text(path, body)?
 }
 
+/// Deletes Hatpeg's own files, by name, so nothing else in the folder is lost.
+fn erase_files(dir: str) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
+    for e in entries {
+        for start in ["rules", "settings", "profiles", "waiting"] {
+            if e.name.starts_with(start) && e.name.ends_with(".json") {
+                std.sys.Fs.remove(std.path.join(dir, e.name)) catch { _ => {} }
+            }
+        }
+    }
+}
+
 /// A file only Hatpeg writes. `damaged` means it could not be understood and was moved aside.
 priv struct Loaded<T> {
     value: Option<T>
@@ -48,9 +60,16 @@ priv fn load_file<T: std.Json>(dir: str, name: str, now: i64) -> Loaded<T> needs
 @derive(Eq, Show, std.Json)
 pub struct Settings {
     /// `BrowserProfile.id` for links no rule covers. Empty asks every time.
-    pub default_target: str
+    pub default_target: str = ""
     /// The profile last picked by hand. It is highlighted, never moved.
-    pub last_used: str
+    pub last_used: str = ""
+    /// Links came to Hatpeg at least once, so setup does not open by itself.
+    pub setup_done: bool = false
+    /// Bundle ID of the browser that opened links before.
+    pub before: str = ""
+    /// The letter that opens the panel with ⌃⌘, or `off`. Empty means L.
+    pub shortcut: str = ""
+    pub quit_quietly: bool = false
 }
 
 @derive(Eq, Show, std.Json)
@@ -62,6 +81,8 @@ pub struct SavedProfile {
     pub hidden: bool
     /// Seen to be deleted. While its browser is blocked, nothing else can tell.
     pub deleted: bool
+    /// Appeared after the first day and was not seen in settings yet.
+    pub fresh: bool = false
 }
 
 /// The same text as `BrowserProfile.id`.

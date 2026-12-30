@@ -26,15 +26,57 @@ static double since(CGEventSourceStateID s, CGEventType t) {
 static bool key_down(CGEventSourceStateID s, CGKeyCode k) { (void)s; return key_held && k == 0; }
 static CGEventFlags flags(CGEventSourceStateID s) { (void)s; return fn_held ? kCGEventFlagMaskSecondaryFn : 0; }
 
+// Stand-ins for everything that would change this Mac or ask the person. They are always in place, script or not.
+extern NSURL *(*hatpeg_handler)(NSString *);
+extern void (*hatpeg_set_handler)(NSURL *, void (^)(void));
+extern bool (*hatpeg_login)(void), (*hatpeg_change_login)(bool), (*hatpeg_set_key)(uint32_t);
+extern NSURL *(*hatpeg_folder)(NSURL *, NSString *);
+extern void (*hatpeg_reveal)(NSURL *);
+static void reveal(NSURL *file) { say([@"Finder shows " stringByAppendingString:file.lastPathComponent]); }
+static NSURL *holder;
+static NSString *answer = @"yes";
+static BOOL login;
+static NSURL *handler(NSString *scheme) { (void)scheme; return holder; }
+static void set_handler(NSURL *app, void (^done)(void)) {
+    say([NSString stringWithFormat:@"macOS is asked to use %@", app.lastPathComponent]);
+    if ([answer isEqual:@"later"]) return;
+    if ([answer isEqual:@"yes"]) holder = app;
+    dispatch_async(dispatch_get_main_queue(), done);
+}
+static bool get_login(void) { return login; }
+static bool set_login(bool on) { login = on; return true; }
+static bool set_key(uint32_t code) { say([NSString stringWithFormat:@"shortcut key %d", (int)code]); return code != 40; }
+static NSURL *folder(NSURL *at, NSString *message) {
+    say([NSString stringWithFormat:@"folder %@: %@", at.lastPathComponent, message]);
+    if ([answer isEqual:@"no"]) return nil;
+    if ([answer isEqual:@"wrong"]) return at.URLByDeletingLastPathComponent;
+    [NSFileManager.defaultManager setAttributes:@{ NSFilePosixPermissions: @0755 } ofItemAtPath:at.path error:nil];
+    return at;
+}
+
+static NSButton *button(NSView *v, NSString *title) {
+    if ([v isKindOfClass:NSButton.class] && [((NSButton *)v).title isEqual:title]) return (NSButton *)v;
+    for (NSView *s in v.subviews) { NSButton *b = button(s, title); if (b) return b; }
+    return nil;
+}
+
 static NSWindow *window(void) {
     for (NSWindow *w in NSApp.windows) if ([w.title isEqual:used] && w.visible) return w;
     return nil;
 }
 
-static void shot(NSString *path) {
+static void shot(NSString *path, NSWindow *w) {
     CGImageRef (*grab)(CGRect, uint32_t, uint32_t, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
-    NSWindow *w = window();
     CGImageRef img = grab && w ? grab(CGRectNull, kCGWindowListOptionIncludingWindow, (uint32_t)w.windowNumber, 1u | 8u) : NULL;
+    if (!img && w) {
+        // An alert has no picture of its own while the Mac is locked, so it draws itself.
+        NSView *all = w.contentView.superview ?: w.contentView;
+        NSBitmapImageRep *own = [all bitmapImageRepForCachingDisplayInRect:all.bounds];
+        [all cacheDisplayInRect:all.bounds toBitmapImageRep:own];
+        [[own representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+        say([@"shot " stringByAppendingString:path.lastPathComponent]);
+        return;
+    }
     if (!img) { say(@"shot: no window"); return; }
     NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:img];
     [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
@@ -157,7 +199,7 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
         // On a locked Mac nothing is shown, so a picture has the frame before the last one. Ask for one more.
         [NSApp willChangeValueForKey:@"effectiveAppearance"];
         [NSApp didChangeValueForKey:@"effectiveAppearance"];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{ shot(arg); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{ shot(arg, window()); });
         wait = 0.4;
     }
     else if ([op isEqual:@"key"]) key(arg, 0);
@@ -167,7 +209,33 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
     else if ([op isEqual:@"type"]) for (NSUInteger c = 0; c < arg.length; c++) key([arg substringWithRange:NSMakeRange(c, 1)], 0);
     else if ([op isEqual:@"clipboard"]) { [NSPasteboard.generalPasteboard clearContents]; [NSPasteboard.generalPasteboard setString:arg forType:NSPasteboardTypeString]; }
     else if ([op isEqual:@"wake"]) [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidWakeNotification object:nil];
-    else if ([op isEqual:@"use"]) used = [@"Hatpeg " stringByAppendingString:arg];
+    else if ([op isEqual:@"use"]) used = [arg isEqual:@"setup"] ? @"Welcome to Hatpeg" : [@"Hatpeg " stringByAppendingString:arg];
+    else if ([op isEqual:@"answer"]) answer = arg;
+    else if ([op isEqual:@"away"]) holder = [NSURL fileURLWithPath:@"/Applications/Safari.app"];
+    else if ([op isEqual:@"alert"]) {
+        NSButton *b = button(NSApp.modalWindow.contentView, arg);
+        if (b) [b performClick:nil]; else say([@"no alert with " stringByAppendingString:arg]);
+    }
+    else if ([op isEqual:@"shot-alert"]) shot(arg, NSApp.modalWindow);
+    else if ([op isEqual:@"scroll"]) {
+        CGEventRef turn = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -arg.intValue);
+        void (*at)(CGEventRef, CGPoint) = dlsym(RTLD_DEFAULT, "CGEventSetWindowLocation");
+        CGEventSetIntegerValueField(turn, 51, window().windowNumber);
+        if (at) at(turn, CGPointMake(200, 200));
+        [NSApp postEvent:[NSEvent eventWithCGEvent:turn] atStart:NO];
+        CFRelease(turn);
+    }
+    else if ([op isEqual:@"drag"]) {
+        // By the name of what to drag, and how far down.
+        NSRange last = [arg rangeOfString:@" " options:NSBackwardsSearch];
+        id e = find(window().contentView, [arg substringToIndex:last.location], 0);
+        double by = [arg substringFromIndex:NSMaxRange(last)].doubleValue;
+        NSRect r = [window() convertRectFromScreen:[e accessibilityFrame]];
+        double x = NSMidX(r), y = window().contentView.bounds.size.height - NSMidY(r);
+        mouse(NSEventTypeLeftMouseDown, x, y, 1);
+        for (int n = 1; n <= 4; n++) mouse(NSEventTypeLeftMouseDragged, x, y + by * n / 4, 1);
+        mouse(NSEventTypeLeftMouseUp, x, y + by, 1);
+    }
     else if ([op isEqual:@"menu"]) choose(arg);
     else if ([op isEqual:@"shot-menu"]) shot_menu(arg);
     else if ([op isEqual:@"hold"]) {
@@ -202,6 +270,9 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
 }
 
 void drive_start(void) {
+    holder = NSProcessInfo.processInfo.environment[@"HATPEG_AWAY"] ? [NSURL fileURLWithPath:@"/Applications/Safari.app"] : NSBundle.mainBundle.bundleURL;
+    hatpeg_handler = handler; hatpeg_set_handler = set_handler;
+    hatpeg_login = get_login; hatpeg_change_login = set_login; hatpeg_set_key = set_key; hatpeg_folder = folder; hatpeg_reveal = reveal;
     NSString *script = NSProcessInfo.processInfo.environment[@"HATPEG_SCRIPT"];
     if (!script) return;
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { menu = n.object; }];

@@ -25,6 +25,7 @@ pub enum Msg {
     Links
     Mac { action: MacAction }
     Panel { msg: PanelMsg }
+    Home { msg: HomeMsg }
     /// ⌘ went down or up.
     Command { down: bool }
     /// The number key at this place, 1 to 9.
@@ -40,6 +41,8 @@ pub enum Msg {
     /// Puts off only the link in front.
     Skip
     Copy
+    /// To the panel.
+    More
     /// The person chose this line of the open menu.
     Chose { line: u64 }
     NoticeAct
@@ -93,6 +96,10 @@ pub enum MenuId {
     Default
     FormApp
     FormTarget
+    // And these from settings.
+    Place { id: str }
+    Shortcut
+    Heir
 }
 
 /// One state behind every window. All keys and clicks end up in `App.update`.
@@ -101,6 +108,23 @@ pub struct App {
     pub picker: Picker = Picker {}
     pub notice: Notice = Notice {}
     pub panel: Panel = Panel {}
+    pub setup: Setup = Setup {}
+    pub prefs: Prefs = Prefs {}
+    pub errand: Option<Errand> = .None
+    /// A window to bring to the front, by title.
+    pub raise: str = ""
+    /// Delete everything on the way out.
+    pub erase: bool = false
+    /// Links come here.
+    pub role: bool = false
+    /// Who opens links now, by bundle ID and name.
+    pub holder: str = ""
+    pub holder_name: str = ""
+    /// The browser to go back to.
+    pub before: str = ""
+    pub login: bool = false
+    pub setup_done: bool = false
+    pub shortcut: str = "L"
     /// Seconds since 1970, for "2 min ago".
     pub now: i64 = 0i64
     /// When a click last chose a profile.
@@ -188,7 +212,7 @@ priv fn first_highlight(a: App, why: AskWhy) -> str needs { std.sys.Fs } {
 }
 
 /// Asks about the link in front, or closes the picker when none is left.
-priv fn App.ask(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } {
+pub fn App.ask(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } {
     let .Some(link) = a.front() else {
         a.picker.visible = false
         a.picker.first = 0u64
@@ -494,10 +518,10 @@ pub fn App.last_good(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std
 }
 
 /// The lines of a menu, and which one is ticked.
-pub fn App.menu_lines(a: App, menu: MenuId) -> Vec<MenuLine> {
+pub fn App.menu_lines(a: App, menu: MenuId) -> Vec<MenuLine> needs { std.sys.Fs } {
     let out: Vec<MenuLine> = []
     if !(menu is .Scope | .More) {
-        return a.panel_menu(menu)
+        return if menu is .Place | .Shortcut | .Heir { a.home_menu(menu) } else { a.panel_menu(menu) }
     }
     let .Some(front) = a.front() else { return out }
     match menu {
@@ -513,6 +537,7 @@ pub fn App.menu_lines(a: App, menu: MenuId) -> Vec<MenuLine> {
         .More => {
             out.push(MenuLine { text: "Copy link", key: "c" })
             out.push(MenuLine { text: if a.picker.full { "Hide full address" } else { "Show full address" } })
+            out.push(MenuLine { text: "Rules and settings…", key: "," })
             if !(a.desk.catalog.slots.filter { s => s.hidden }).is_empty() {
                 out.push(MenuLine { text: "Show hidden profiles", ticked: a.picker.hidden })
             }
@@ -522,7 +547,14 @@ pub fn App.menu_lines(a: App, menu: MenuId) -> Vec<MenuLine> {
     out
 }
 
-priv fn App.chose(mut a: App, menu: MenuId, line: u64) needs { MacSys } {
+/// Opens the panel. The links being asked wait there meanwhile.
+priv fn App.to_panel(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    a.desk.put_off_all()
+    a.ask(mut cmds)
+    a.panel_update(.Show, mut cmds)
+}
+
+priv fn App.chose(mut a: App, menu: MenuId, line: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
     match menu {
         .Scope => {
             a.picker.scope = line
@@ -531,6 +563,7 @@ priv fn App.chose(mut a: App, menu: MenuId, line: u64) needs { MacSys } {
         .More => match line {
             0u64 => a.copy_link()
             1u64 => { a.picker.full = !a.picker.full }
+            2u64 => a.to_panel(mut cmds)
             _ => { a.picker.hidden = !a.picker.hidden }
         }
         _ => {}
@@ -546,10 +579,19 @@ priv fn App.copy_link(a: App) needs { MacSys } {
 
 pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
     a.now = now_seconds()
+    let opened = a.desk.recent.len()
     let reads = a.panel.visible && !(msg is .NoticeAge | .NoticeHold | .Settle | .Command)
     a.handle(move msg, mut cmds)
     if a.panel.visible && (reads || a.panel.fresh) {
         a.load_panel()
+    }
+    // Setup has done its work once a link opens.
+    if a.setup.visible && a.setup.page is .Ready && a.desk.recent.len() > opened {
+        a.setup.visible = false
+    }
+    if a.setup.visible || a.prefs.visible {
+        a.before = a.before_name()
+        a.shortcut = a.shortcut_letter()
     }
 }
 
@@ -562,7 +604,7 @@ priv fn App.keep_front(mut a: App, front: Option<WaitingLink>, mut cmds: ui.Cmds
 
 priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
     // While someone types for another app, no key does anything. Clicks always work.
-    let key = msg is .Digit | .Enter | .Space | .Step | .Tab | .Key | .Skip | .Copy
+    let key = msg is .Digit | .Enter | .Space | .Step | .Tab | .Key | .Skip | .Copy | .More
     if key && a.picker.paused {
         return
     }
@@ -588,6 +630,7 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
                 a.contrast = MacSys.more_contrast() == 1i32
             }
             .Woke => {
+                a.check_role()
                 let front = a.front()
                 a.desk.expire(now_seconds())
                 a.keep_front(front, mut cmds)
@@ -596,11 +639,13 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
                 a.picker.place = picker_place()
                 a.picker.floor = picker_floor()
             }
-            .Quit => cmds.quit()
+            .Quit => { a.errand = .Some(.Quit) }
+            .RoleAnswered => a.home_update(.RoleAnswered, mut cmds)
             .TogglePanel => a.panel_update(.Toggle, mut cmds)
             .ShowPanel => a.panel_update(.Show, mut cmds)
             .PanelLostKeys => a.panel_update(.LostKeys, mut cmds)
         }
+        .Home { msg: one } => a.home_update(one, mut cmds)
         .Panel { msg: one } => a.panel_update(one, mut cmds)
         .Command { down } => { a.picker.command = down }
         .Digit { n, always } => {
@@ -634,9 +679,10 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
             }
         }
         .Copy => a.copy_link()
+        .More => a.to_panel(mut cmds)
         .Chose { line } => {
             if a.menu.clone() is .Some(menu) {
-                if menu is .Scope | .More { a.chose(menu, line) } else { a.panel_chose(menu, line, mut cmds) }
+                if menu is .Scope | .More { a.chose(menu, line, mut cmds) } else if menu is .Place | .Shortcut | .Heir { a.home_chose(menu, line, mut cmds) } else { a.panel_chose(menu, line, mut cmds) }
             }
         }
         .NoticeAct => {
@@ -670,6 +716,7 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
             let front = a.front()
             a.desk.expire(now_seconds())
             a.keep_front(front, mut cmds)
+            a.check_role()
             cmds.after(std.time.millis(60_000i64), .Tick)
         }
     }

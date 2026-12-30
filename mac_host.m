@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <ServiceManagement/ServiceManagement.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -15,6 +16,7 @@ static void hp_wake(void) {
 // Everything below runs on the main thread, so plain arrays are enough.
 static NSMutableArray<NSString *> *hp_links;
 static NSMutableArray<NSNumber *> *hp_actions;
+static bool hp_role_asked;
 
 // What macOS knows about the keyboard. The test copy puts its own answers here, because a script cannot
 // press real keys.
@@ -26,7 +28,7 @@ bool (*hatpeg_is_key)(NSWindow *) = hp_is_key;
 
 // Shared with MacAction in mac.blood.
 enum { HP_LOOK_CHANGED = 1, HP_WOKE = 2, HP_QUIT = 3, HP_SCREENS_CHANGED = 4, HP_TOGGLE_PANEL = 5, HP_SHOW_PANEL = 6,
-       HP_PANEL_LOST_KEYS = 7 };
+       HP_PANEL_LOST_KEYS = 7, HP_ROLE_ANSWERED = 8 };
 
 static void hp_push(int32_t action) {
     [hp_actions addObject:@(action)];
@@ -58,6 +60,50 @@ static NSString *hp_text(const uint8_t *bytes, size_t len) {
 @property(nonatomic) NSInteger chosen;
 @end
 static HPHost *hp_host;
+
+// What changes this Mac, or asks the person in a window of macOS. The test copy puts stand-ins here.
+static NSURL *hp_handler(NSString *scheme) {
+    return [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:[NSURL URLWithString:[scheme stringByAppendingString:@"://example.com"]]];
+}
+static void hp_set_handler(NSURL *app, void (^done)(void)) {
+    NSWorkspace *space = NSWorkspace.sharedWorkspace;
+    [space setDefaultApplicationAtURL:app toOpenURLsWithScheme:@"http" completionHandler:^(NSError *no) {
+        if (no) { dispatch_async(dispatch_get_main_queue(), done); return; }
+        [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:app toOpenURLsWithScheme:@"https" completionHandler:^(NSError *also) {
+            (void)also;
+            dispatch_async(dispatch_get_main_queue(), done);
+        }];
+    }];
+}
+static bool hp_login(void) { return SMAppService.mainAppService.status == SMAppServiceStatusEnabled; }
+static bool hp_set_login(bool on) {
+    SMAppService *me = SMAppService.mainAppService;
+    return on ? [me registerAndReturnError:nil] : [me unregisterAndReturnError:nil];
+}
+static EventHotKeyRef hp_key;
+static bool hp_set_key(uint32_t code) {
+    if (hp_key) { UnregisterEventHotKey(hp_key); hp_key = NULL; }
+    if (code == UINT32_MAX) return true;
+    return RegisterEventHotKey(code, cmdKey | controlKey, (EventHotKeyID){ 'Htpg', 1 }, GetApplicationEventTarget(), 0, &hp_key) == noErr;
+}
+static NSURL *hp_folder(NSURL *at, NSString *message) {
+    NSOpenPanel *open = [NSOpenPanel openPanel];
+    open.canChooseDirectories = YES;
+    open.canChooseFiles = NO;
+    open.directoryURL = at;
+    open.message = message;
+    open.prompt = @"Allow Access";
+    [NSApp activateIgnoringOtherApps:YES];
+    return [open runModal] == NSModalResponseOK ? open.URL : nil;
+}
+NSURL *(*hatpeg_handler)(NSString *) = hp_handler;
+void (*hatpeg_set_handler)(NSURL *, void (^)(void)) = hp_set_handler;
+bool (*hatpeg_login)(void) = hp_login;
+bool (*hatpeg_change_login)(bool) = hp_set_login;
+bool (*hatpeg_set_key)(uint32_t) = hp_set_key;
+NSURL *(*hatpeg_folder)(NSURL *, NSString *) = hp_folder;
+static void hp_reveal(NSURL *file) { [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[file]]; }
+void (*hatpeg_reveal)(NSURL *) = hp_reveal;
 static double hp_panel_lost = -1;
 static int32_t hp_click_command;
 
@@ -115,6 +161,14 @@ void hatpeg_install(void) {
                 hp_panel_lost = NSProcessInfo.processInfo.systemUptime;
                 hp_push(HP_PANEL_LOST_KEYS);
             }];
+        // Someone can close the question of macOS without answering it. Then our window gets the keyboard back.
+        [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil
+            usingBlock:^(NSNotification *note) {
+                (void)note;
+                if (hp_role_asked) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                    if (hp_role_asked) { hp_role_asked = false; hp_push(HP_ROLE_ANSWERED); }
+                });
+            }];
         [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp handler:^NSEvent *(NSEvent *e) {
             hp_click_command = (e.modifierFlags & NSEventModifierFlagCommand) ? 1 : 0;
             return e;
@@ -123,6 +177,12 @@ void hatpeg_install(void) {
             object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; hp_push(HP_LOOK_CHANGED); }];
         [NSApp addObserver:hp_host forKeyPath:@"effectiveAppearance" options:0 context:NULL];
     }
+}
+
+static OSStatus hp_key_pressed(EventHandlerCallRef next, EventRef event, void *context) {
+    (void)next; (void)event; (void)context;
+    hp_push(HP_TOGGLE_PANEL);
+    return noErr;
 }
 
 void hatpeg_install_menu_bar(void) {
@@ -136,6 +196,8 @@ void hatpeg_install_menu_bar(void) {
         // Blood gives the hidden app menu ⌘Q and ⌘H. In the picker those were meant for another app.
         for (NSMenuItem *top in NSApp.mainMenu.itemArray) for (NSMenuItem *i in top.submenu.itemArray)
             if ([i.keyEquivalent isEqualToString:@"q"] || [i.keyEquivalent isEqualToString:@"h"]) i.keyEquivalent = @"";
+        EventTypeSpec pressed = { kEventClassKeyboard, kEventHotKeyPressed };
+        InstallApplicationEventHandler(&hp_key_pressed, 1, &pressed, NULL, NULL);
         // Opening Hatpeg again from the Finder.
         [NSAppleEventManager.sharedAppleEventManager setEventHandler:hp_host andSelector:@selector(reopen:reply:)
                                                        forEventClass:kCoreEventClass andEventID:kAEReopenApplication];
@@ -212,6 +274,95 @@ int64_t hatpeg_list_browsers(uint8_t *buf, size_t cap) {
     }
 }
 
+static NSString *hp_typed(CFDataRef layout, UInt16 code) {
+    UInt32 dead = 0; UniChar out[4]; UniCharCount n = 0;
+    UCKeyTranslate((const UCKeyboardLayout *)CFDataGetBytePtr(layout), code, kUCKeyActionDown, 0, LMGetKbdType(),
+                   kUCKeyTranslateNoDeadKeysMask, &dead, 4, &n, out);
+    return [NSString stringWithCharacters:out length:n];
+}
+
+// ⌃⌘ and a letter, or "off". Finds the key that types the letter on this keyboard.
+int32_t hatpeg_set_shortcut(const uint8_t *letter, size_t len) {
+    @autoreleasepool {
+        NSString *want = hp_text(letter, len).lowercaseString;
+        if ([want isEqualToString:@"off"]) return hatpeg_set_key(UINT32_MAX) ? 1 : 0;
+        uint32_t code = 37;
+        TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
+        CFDataRef data = source ? TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) : NULL;
+        for (UInt16 k = 0; data && k < 50; k++) if ([hp_typed(data, k) isEqualToString:want]) { code = k; break; }
+        if (source) CFRelease(source);
+        return hatpeg_set_key(code) ? 1 : 0;
+    }
+}
+
+static BOOL hp_is_me(NSURL *app) {
+    NSString *own = NSBundle.mainBundle.bundleIdentifier;
+    return own && app && [[NSBundle bundleWithURL:app].bundleIdentifier caseInsensitiveCompare:own] == NSOrderedSame;
+}
+
+int32_t hatpeg_has_role(void) {
+    @autoreleasepool { return hp_is_me(hatpeg_handler(@"http")) && hp_is_me(hatpeg_handler(@"https")) ? 1 : 0; }
+}
+
+// "bundle-id<TAB>name" of the app that opens links. With only one of http and https here, it names the other's.
+int64_t hatpeg_link_holder(uint8_t *buf, size_t cap) {
+    @autoreleasepool {
+        NSURL *app = hatpeg_handler(@"https");
+        if (hp_is_me(app)) app = hatpeg_handler(@"http");
+        NSString *name = app ? [NSBundle bundleWithURL:app].bundleIdentifier : nil;
+        return name ? hp_copy([NSString stringWithFormat:@"%@\t%@", name, hp_name(app)], buf, cap) : 0;
+    }
+}
+
+static void hp_ask_role(NSURL *app) {
+    if (!app) { hp_push(HP_ROLE_ANSWERED); return; }
+    hp_role_asked = true;
+    hatpeg_set_handler(app, ^{ hp_role_asked = false; hp_push(HP_ROLE_ANSWERED); });
+}
+void hatpeg_take_role(void) { @autoreleasepool { hp_ask_role(NSBundle.mainBundle.bundleURL); } }
+void hatpeg_give_role(const uint8_t *id, size_t len) { @autoreleasepool { hp_ask_role(hp_app(id, len)); } }
+
+int32_t hatpeg_starts_at_login(void) { @autoreleasepool { return hatpeg_login() ? 1 : 0; } }
+int32_t hatpeg_set_login(int32_t on) { @autoreleasepool { return hatpeg_change_login(on != 0) ? 1 : 0; } }
+
+int64_t hatpeg_own_path(uint8_t *buf, size_t cap) { @autoreleasepool { return hp_copy(NSBundle.mainBundle.bundlePath, buf, cap); } }
+
+int64_t hatpeg_choose_folder(const uint8_t *path, size_t path_len, const uint8_t *message, size_t message_len, uint8_t *buf, size_t cap) {
+    @autoreleasepool {
+        static NSString *chosen;
+        if (chosen.length == 0) chosen = hatpeg_folder([NSURL fileURLWithPath:hp_text(path, path_len) isDirectory:YES], hp_text(message, message_len)).path ?: @"";
+        int64_t n = hp_copy(chosen, buf, cap);
+        if (n >= 0) chosen = nil;
+        return n;
+    }
+}
+
+// 1 quit, 2 stop using, 0 cancel; plus 10 when it should not ask again.
+int32_t hatpeg_confirm_quit(void) {
+    @autoreleasepool {
+        NSAlert *ask = [NSAlert new];
+        ask.messageText = @"Quit Hatpeg?";
+        ask.informativeText = @"macOS will start it again when you click a link. To stop for good, give your links back to a browser.";
+        [ask addButtonWithTitle:@"Quit"];
+        [ask addButtonWithTitle:@"Cancel"].keyEquivalent = @"\x1b";
+        [ask addButtonWithTitle:@"Stop using Hatpeg…"];
+        ask.showsSuppressionButton = YES;
+        ask.suppressionButton.title = @"Do not show this again";
+        ask.window.level = NSPopUpMenuWindowLevel;
+        [NSApp activateIgnoringOtherApps:YES];
+        NSModalResponse answer = [ask runModal];
+        int32_t which = answer == NSAlertFirstButtonReturn ? 1 : answer == NSAlertThirdButtonReturn ? 2 : 0;
+        return which + (which == 1 && ask.suppressionButton.state == NSControlStateValueOn ? 10 : 0);
+    }
+}
+
+void hatpeg_bring_forward(const uint8_t *title, size_t len) {
+    @autoreleasepool {
+        [NSApp activateIgnoringOtherApps:YES];
+        [hp_window(title, len) makeKeyAndOrderFront:nil];
+    }
+}
+
 // What the nine number keys type on the current keyboard, with nothing held, one line per key.
 int64_t hatpeg_number_keys(uint8_t *buf, size_t cap) {
     @autoreleasepool {
@@ -221,10 +372,7 @@ int64_t hatpeg_number_keys(uint8_t *buf, size_t cap) {
         CFDataRef data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
         NSMutableArray<NSString *> *lines = [NSMutableArray new];
         for (int i = 0; data && i < 9; i++) {
-            UInt32 dead = 0; UniChar out[4]; UniCharCount n = 0;
-            UCKeyTranslate((const UCKeyboardLayout *)CFDataGetBytePtr(data), codes[i], kUCKeyActionDown, 0,
-                           LMGetKbdType(), kUCKeyTranslateNoDeadKeysMask, &dead, 4, &n, out);
-            [lines addObject:[NSString stringWithCharacters:out length:n]];
+            [lines addObject:hp_typed(data, codes[i])];
         }
         CFRelease(source);
         return hp_copy([lines componentsJoinedByString:@"\n"], buf, cap);
@@ -279,6 +427,16 @@ void hatpeg_no_shadow(const uint8_t *title, size_t len) {
 
 // Whether ⌘ was down at the last click, even if it was let go since.
 int32_t hatpeg_click_command(void) { return hp_click_command; }
+
+void hatpeg_fit_window(const uint8_t *title, size_t len, float w, float h) {
+    @autoreleasepool {
+        NSWindow *window = hp_window(title, len);
+        window.styleMask &= ~NSWindowStyleMaskResizable;
+        NSRect old = window.frame, new = [window frameRectForContentRect:NSMakeRect(0, 0, w, h)];
+        if (NSEqualSizes(old.size, new.size)) return;
+        [window setFrame:NSMakeRect(old.origin.x, NSMaxY(old) - new.size.height, new.size.width, new.size.height) display:YES];
+    }
+}
 
 int32_t hatpeg_has_keys(const uint8_t *title, size_t len) {
     @autoreleasepool { return hatpeg_is_key(hp_window(title, len)) ? 1 : 0; }
@@ -345,7 +503,7 @@ void hatpeg_copy_text(const uint8_t *text, size_t len) {
 }
 
 void hatpeg_show_file(const uint8_t *path, size_t len) {
-    @autoreleasepool { [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:hp_text(path, len)]]]; }
+    @autoreleasepool { hatpeg_reveal([NSURL fileURLWithPath:hp_text(path, len)]); }
 }
 
 // Each line is "state<TAB>key<TAB>text"; state is x for ticked and - for not selectable. Returns the

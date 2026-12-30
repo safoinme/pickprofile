@@ -113,6 +113,8 @@ pub struct Theme {
     pub plan: fn(Room) -> Plan
     /// The surface behind the picker. This and the other pictures are slow, so the windows keep them.
     pub back: fn(Plan, bool) -> svg.Surface
+    /// The same for the setup window, which has its own surface: only what the profiles stand on.
+    pub shelf: fn(Plan, bool) -> svg.Surface
     pub pictures: fn(bool) -> Vec<svg.Surface>
     pub paint: fn(Plan, [TileView], bool, Palette) -> Vec<Paint>
     /// The profiles as small rows in the panel, in cells `STRIP_ROW` high.

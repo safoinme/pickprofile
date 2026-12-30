@@ -21,6 +21,7 @@ pub fn pegs() -> Theme {
         light: Palette { card: 0xF4F7F6, text: 0x1A1E1D, quiet: 0x4A5553, soft: 0xDADEDD, mark: 0x1A1E1D, on_mark: 0xFFFFFF, tick: 0xF7B92F, on_tick: 0x1A1E1D, accent: 0x1C6E4F, on_accent: 0xFFFFFF }
         plan: pegs_plan
         back: pegs_wall
+        shelf: pegs_shelf
         pictures: pegs_pictures
         paint: pegs_paint
         strip: pegs_strip
@@ -209,26 +210,38 @@ fn pegs_wall(plan: Plan, light: bool) -> svg.Surface {
     let hair = if light { "rgba(20,40,36,.13)" } else { "rgba(255,255,255,.11)" }
     over(mut out, placed(w, h, "<rect x='-.5' y='-.5' width='${cw + 1.0}' height='${ch + 1.0}' rx='24.5' fill='${rim}'/>"), 1.0)
     over(mut out, placed(w, h, "<rect width='${cw}' height='${ch}' rx='24' fill='${fill}'/><rect x='.5' y='.5' width='${cw - 1.0}' height='${ch - 1.0}' rx='23.5' fill='none' stroke='${edge}'/><rect x='26' y='${ch - 64.0}' width='${cw - 52.0}' height='1' fill='${hair}'/>"), 1.0)
-    let wide = cw + 32.0
+    add_rails(mut out, plan, light, plan.card.x - 16.0, cw + 32.0)
+    out
+}
+
+/// In setup the rails run from edge to edge.
+fn pegs_shelf(plan: Plan, light: bool) -> svg.Surface {
+    let out = layer("", 0.0, 0.0, plan.size.w, plan.size.h, plan.size.w, plan.size.h)
+    add_rails(mut out, plan, light, 0.0 - 20.0, plan.size.w + 40.0)
+    out
+}
+
+priv fn add_rails(mut out: svg.Surface, plan: Plan, light: bool, x: f32, wide: f32) {
+    let w = plan.size.w
+    let h = plan.size.h
     let bars = ""
     let wood = ""
     let y = 0.0 - 1.0
     for at in plan.places {
-        let top = at.y - plan.card.y + 37.0
+        let top = at.y + 37.0
         if top == y {
             continue
         }
         y = top
-        bars.push("<rect x='-16' y='${y}' width='${wide}' height='48' rx='11'/>")
-        wood.push("<rect x='-16' y='${y + 3.0}' width='${wide}' height='48' rx='11' fill='#B98A54'/><rect x='-16' y='${y}' width='${wide}' height='48' rx='11' fill='#F3DFC5'/><rect x='-16' y='${y + 1.0}' width='${wide}' height='47' rx='10.5' fill='#E6BE8A'/><defs><linearGradient id='r${y}' x1='0' y1='${y}' x2='0' y2='${y + 48.0}' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='#fff' stop-opacity='.34'/><stop offset='.14' stop-color='#fff' stop-opacity='0'/><stop offset='.14' stop-color='#784614' stop-opacity='0'/><stop offset='.7' stop-color='#784614' stop-opacity='0'/><stop offset='1' stop-color='#784614' stop-opacity='.16'/></linearGradient></defs><rect x='-16' y='${y}' width='${wide}' height='48' rx='11' fill='url(#r${y})'/>")
+        bars.push("<rect x='${x}' y='${y}' width='${wide}' height='48' rx='11'/>")
+        wood.push("<rect x='${x}' y='${y + 3.0}' width='${wide}' height='48' rx='11' fill='#B98A54'/><rect x='${x}' y='${y}' width='${wide}' height='48' rx='11' fill='#F3DFC5'/><rect x='${x}' y='${y + 1.0}' width='${wide}' height='47' rx='10.5' fill='#E6BE8A'/><defs><linearGradient id='r${y}' x1='0' y1='${y}' x2='0' y2='${y + 48.0}' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='#fff' stop-opacity='.34'/><stop offset='.14' stop-color='#fff' stop-opacity='0'/><stop offset='.14' stop-color='#784614' stop-opacity='0'/><stop offset='.7' stop-color='#784614' stop-opacity='0'/><stop offset='1' stop-color='#784614' stop-opacity='.16'/></linearGradient></defs><rect x='${x}' y='${y}' width='${wide}' height='48' rx='11' fill='url(#r${y})'/>")
     }
-    let rail = placed(w, h, bars)
+    let rail = layer(bars, 0.0, 0.0, w, h, w, h)
     let shade = if light { 0.30 } else { 0.52 }
     let (rr, rg, rb) = if light { (20u8, 40u8, 36u8) } else { (0u8, 0u8, 0u8) }
     over(mut out, shadow(rail, 14.0, 9.0, rr, rg, rb, shade), 1.0)
     over(mut out, shadow(rail, 6.0, 2.5, rr, rg, rb, shade), 1.0)
-    over(mut out, placed(w, h, wood), 1.0)
-    out
+    over(mut out, layer(wood, 0.0, 0.0, w, h, w, h), 1.0)
 }
 
 priv fn hat_colours(i: u64) -> (str, str, str, str) {
