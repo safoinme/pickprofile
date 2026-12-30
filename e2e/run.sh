@@ -21,7 +21,7 @@ profiles() {
   echo "{\"profile\":{\"info_cache\":{$cache}}}" > "$root/Local State"
 }
 # A scene starts after the first day: setup is done and links come to Hatpeg. `newcomer` takes that back.
-begin() { BAD=""; NAME="$1"; BASE="$(mktemp -d)"; mkdir -m 700 "$BASE/Hatpeg"; echo '{"setup_done":true}' > "$BASE/Hatpeg/settings.json"; }
+begin() { BAD=""; NAME="$1"; BASE="$(mktemp -d)"; mkdir -m 700 "$BASE/Hatpeg"; echo "{\"setup_done\":true,\"theme\":\"${THEME:-}\"}" > "$BASE/Hatpeg/settings.json"; }
 newcomer() { rm "$BASE/Hatpeg/settings.json"; export HATPEG_AWAY=1; }
 again() { OUT="$(HATPEG_E2E="$BASE" HATPEG_SCRIPT="$(cat)" "$APP" 2>&1)" || { echo "FAIL $NAME: the app ended with $?"; BAD=1; touch "$LOGS/failed"; }; }
 opened() {
@@ -797,6 +797,89 @@ info picker
 S
 says "one.example.com"; says "two.example.com"; [ ! -e "$BASE/opened.txt" ] || { echo "FAIL $NAME: something opened"; BAD=1; touch "$LOGS/failed"; }
 [ -n "$BAD" ] || echo "ok   $NAME"
+end
+}
+
+# "THEME=signs ONLY=theme e2e/run.sh <folder>" takes every picture of one theme and checks that the keys and
+# clicks do the same as in the others. "THEME=signs e2e/run.sh" runs all scenes in that theme.
+theme() {
+  theme_one one 1 & theme_one two 1 2 & theme_one six 1 2 3 4 5 & theme_one nine 1 2 3 4 5 6 7 8 & theme_one twelve 1 2 3 4 5 6 7 8 9 10 11 &
+  theme_odd & theme_panel & wait
+  [ ! -e "$LOGS/failed" ]
+}
+NAMES=("Fernhill Studio" Quillmark "Personal and family matters" "Tidewater Labs" Testing Wwwwwwwwwwwwwwwwwwwwww Research Élodie "Client portal" Archive Teaching)
+theme_one() {
+local size="$1" list=() n; shift
+for n in "$@"; do list+=("${NAMES[$((n - 1))]}"); done
+begin "$THEME with $size"; profiles Google/Chrome "${list[@]}"
+again <<S
+look light
+link https://www.figma.com/design/Qm4tR8/Spring-catalogue
+shot $SHOTS/$THEME-$size-light.png
+look dark
+wait 0.4
+shot $SHOTS/$THEME-$size-dark.png
+key right
+wait 0.2
+shot $SHOTS/$THEME-$size-next-dark.png
+ax
+key 1
+S
+opened "com.google.Chrome/Default https://www.figma.com/design/Qm4tR8/Spring-catalogue"
+end
+}
+theme_odd() {
+begin "$THEME with a deleted, a hidden and a blocked profile, and a click"; six
+again <<S
+wait 0.1
+S
+profiles Google/Chrome Fernhill; rm -r "$BASE/Google/Chrome/Profile 1"
+chmod 000 "$BASE/Microsoft Edge"
+again <<S
+look light
+link https://github.com/fernhill/app/pull/418
+shot $SHOTS/$THEME-odd-light.png
+look dark
+hover Safari
+wait 0.4
+shot $SHOTS/$THEME-odd-hover-dark.png
+fn 1
+link https://second.example.com/a/long/path
+key a
+wait 0.3
+shot $SHOTS/$THEME-several-dark.png
+key a
+click Tidewater
+S
+chmod 700 "$BASE/Microsoft Edge"
+opened "com.microsoft.edgemac/Default https://github.com/fernhill/app/pull/418"
+end
+}
+theme_panel() {
+begin "$THEME in the panel and in Settings"; six
+rules '{"pattern":"figma.com","target":"com.google.Chrome/Default"},{"pattern":"docs.example.com","target":"com.microsoft.edgemac/Default"}'
+again <<S
+look dark
+link https://www.figma.com/design/Qm4tR8
+icon
+use panel
+wait 0.4
+shot $SHOTS/$THEME-panel-dark.png
+look light
+wait 0.4
+shot $SHOTS/$THEME-panel-light.png
+click Settings
+use Settings
+wait 0.6
+shot $SHOTS/$THEME-settings-light.png
+scroll 420
+wait 0.4
+shot $SHOTS/$THEME-looks-light.png
+look dark
+wait 0.6
+shot $SHOTS/$THEME-looks-dark.png
+S
+opened "com.google.Chrome/Default https://www.figma.com/design/Qm4tR8"
 end
 }
 

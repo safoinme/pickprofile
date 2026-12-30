@@ -217,6 +217,10 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
         if (b) [b performClick:nil]; else say([@"no alert with " stringByAppendingString:arg]);
     }
     else if ([op isEqual:@"shot-alert"]) shot(arg, NSApp.modalWindow);
+    else if ([op isEqual:@"hover"]) {
+        NSRect r = [window() convertRectFromScreen:[find(window().contentView, arg, 0) accessibilityFrame]];
+        mouse(NSEventTypeMouseMoved, NSMidX(r), window().contentView.bounds.size.height - NSMidY(r), 0);
+    }
     else if ([op isEqual:@"crash"]) kill(getpid(), SIGKILL);
     else if ([op isEqual:@"speed"]) {
         // From a link to a visible picker. Printed, not judged: the Mac may be busy.

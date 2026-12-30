@@ -70,6 +70,8 @@ pub struct Settings {
     /// The letter that opens the panel with ⌃⌘, or `off`. Empty means L.
     pub shortcut: str = ""
     pub quit_quietly: bool = false
+    /// `Theme.id`. Empty means Pegs.
+    pub theme: str = ""
 }
 
 @derive(Eq, Show, std.Json)

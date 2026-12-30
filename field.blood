@@ -1,0 +1,7 @@
+namespace hatpeg
+
+// Field: not drawn yet. It looks like Pegs until it is.
+
+pub fn field() -> Theme {
+    Theme { id: "field", name: "Field", ..pegs() }
+}

@@ -1,0 +1,7 @@
+namespace hatpeg
+
+// Signs: not drawn yet. It looks like Pegs until it is.
+
+pub fn signs() -> Theme {
+    Theme { id: "signs", name: "Signs", ..pegs() }
+}

@@ -142,9 +142,15 @@ pub struct App {
     pub pictures: Vec<ui.ImageId> = []
 }
 
+pub fn App.saved_theme(a: App) -> ThemeId needs { std.sys.Fs } {
+    match load_settings(a.desk.dir) { .Some(s) => theme_named(s.theme), .None => a.theme }
+}
+
 /// The colours now.
-pub fn App.palette(a: App) -> Palette {
-    let t = a.theme.theme()
+pub fn App.palette(a: App) -> Palette { a.palette_of(a.theme) }
+
+pub fn App.palette_of(a: App, id: ThemeId) -> Palette {
+    let t = id.theme()
     let p = if a.dark { t.dark } else { t.light }
     if a.contrast {
         p.quiet = p.text

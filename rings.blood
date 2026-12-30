@@ -1,0 +1,7 @@
+namespace hatpeg
+
+// Rings: not drawn yet. It looks like Pegs until it is.
+
+pub fn rings() -> Theme {
+    Theme { id: "rings", name: "Rings", ..pegs() }
+}

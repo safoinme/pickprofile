@@ -1,0 +1,7 @@
+namespace hatpeg
+
+// Hop: not drawn yet. It looks like Pegs until it is.
+
+pub fn hop() -> Theme {
+    Theme { id: "hop", name: "Hop", ..pegs() }
+}

@@ -12,6 +12,15 @@ pub struct Type {
     pub weight: Weight = .Regular
 }
 
+/// Text on a surface of its own, where the colours of `Palette` would not read.
+@derive(Copy, Eq, Show)
+pub struct Surface {
+    pub card: u32
+    pub text: u32
+    pub quiet: u32
+    pub soft: u32
+}
+
 /// Colours as 0xRRGGBB, all solid: Blood blends in linear light, so a see-through colour comes out
 /// different from the design.
 @derive(Copy, Eq, Show)
@@ -31,6 +40,13 @@ pub struct Palette {
     /// The one button that matters most, and its text.
     pub accent: u32
     pub on_accent: u32
+    /// Only when the picker's address or its bottom line lies on something other than `card`.
+    pub header: Option<Surface> = .None
+    pub footer: Option<Surface> = .None
+}
+
+fn Palette.lying_on(p: Palette, s: Option<Surface>) -> Palette {
+    match s { .Some(s) => Palette { card: s.card, text: s.text, quiet: s.quiet, soft: s.soft, ..p }, .None => p }
 }
 
 /// What the picker needs room for.
@@ -54,8 +70,20 @@ pub struct Plan {
     /// The rooms asked for in `Room`.
     pub top: ui.Rect
     pub bottom: ui.Rect
+    /// One rectangle per profile, in order. It is what VoiceOver outlines and what a click hits.
     pub places: Vec<ui.Rect>
+    /// How far Up and Down go.
     pub columns: u64
+    /// The address, the path and the app under each other, for a narrow and high `header`.
+    pub stacked: bool = false
+    /// More ground that belongs to a place, when its shape is not a rectangle. They may not overlap.
+    pub ground: Vec<Ground> = []
+}
+
+@derive(Copy, Eq)
+pub struct Ground {
+    pub at: ui.Rect
+    pub place: u64
 }
 
 @derive(Copy, Eq, Show)
@@ -70,8 +98,10 @@ pub enum Availability {
 @derive(Eq, Show)
 pub struct TileView {
     pub number: Option<u64>
-    /// The name, already cut to at most two lines of `Theme.name_width`.
+    /// The name, already cut to at most `Theme.name_lines` lines of `Theme.name_width`.
     pub lines: Vec<str>
+    /// The first letter of the name.
+    pub letter: str
     pub browser: str
     /// The browser's letter, or empty for a browser without profiles.
     pub badge: str
@@ -81,25 +111,58 @@ pub struct TileView {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Align { Start, Center }
+pub enum Align { Start, Center, End }
 
 @derive(Eq)
 pub enum Paint {
     /// 0 is `Theme.back`. Then come `Theme.pictures` and, in the panel, `Theme.strip_pictures`.
     Picture { at: ui.Rect, picture: u64 }
     Words { at: ui.Rect, text: str, font: Type, ink: u32, align: Align }
+    /// A plain box, filled, framed or both. A frame lies inside `at`.
+    Block { at: ui.Rect, fill: Option<u32>, line: Option<u32>, width: f32, radius: f32 }
     /// Words on a filled shape that fits them, centred in `at`.
     Plate { at: ui.Rect, text: str, font: Type, ink: u32, fill: u32, radius: f32 }
-    /// A small framed letter and words, centred together in `at`.
-    Badge { at: ui.Rect, letter: str, text: str, pt: f32, ink: u32 }
+    /// A small framed letter and words together.
+    Badge { at: ui.Rect, letter: str, text: str, pt: f32, ink: u32, align: Align }
 }
 
 /// The themes. The state keeps this, not the `Theme`, because Blood's window loop cannot store functions.
 @derive(Copy, Eq, Show)
-pub enum ThemeId { Pegs }
+pub enum ThemeId { Pegs, Signs, Hop, Aperture, Rings, Doors, Keys, Print, Field }
 
 pub fn ThemeId.theme(id: ThemeId) -> Theme {
-    match id { .Pegs => pegs() }
+    match id {
+        .Pegs => pegs()
+        .Signs => signs()
+        .Hop => hop()
+        .Aperture => aperture()
+        .Rings => rings()
+        .Doors => doors()
+        .Keys => keys()
+        .Print => print()
+        .Field => field()
+    }
+}
+
+/// In the order Settings shows them.
+pub fn all_themes() -> Vec<ThemeId> { [.Pegs, .Signs, .Hop, .Aperture, .Rings, .Doors, .Keys, .Print, .Field] }
+
+/// What the settings file says, or Pegs.
+pub fn theme_named(id: str) -> ThemeId {
+    for t in all_themes() {
+        if t.theme().id == id {
+            return t
+        }
+    }
+    .Pegs
+}
+
+/// A small picture beside a profile's name in lists.
+@derive(Copy, Eq, Show)
+pub struct Mark {
+    pub picture: u64
+    /// The colour of the profile's letter on it, if it has one.
+    pub letter: Option<u32> = .None
 }
 
 pub struct Theme {
@@ -108,18 +171,39 @@ pub struct Theme {
     pub name: str
     pub name_font: Type
     pub name_width: f32
+    /// 1 or 2.
+    pub name_lines: u64
     pub dark: Palette
     pub light: Palette
     pub plan: fn(Room) -> Plan
     /// The surface behind the picker. This and the other pictures are slow, so the windows keep them.
     pub back: fn(Plan, bool) -> svg.Surface
-    /// The same for the setup window, which has its own surface: only what the profiles stand on.
-    pub shelf: fn(Plan, bool) -> svg.Surface
     pub pictures: fn(bool) -> Vec<svg.Surface>
     pub paint: fn(Plan, [TileView], bool, Palette) -> Vec<Paint>
     /// The profiles as small rows in the panel, in cells `STRIP_ROW` high.
     pub strip: fn([ui.Rect], [TileView], Palette) -> Vec<Paint>
     pub strip_pictures: fn(bool) -> Vec<svg.Surface>
     /// The small picture for the profile at this place, or for one that is gone.
-    pub mark: fn(Option<u64>) -> u64
+    pub mark: fn(Option<u64>) -> Mark
+    /// How the theme looks, `PREVIEW` large, for Settings.
+    pub preview: fn(bool) -> svg.Surface
+}
+
+pub const PREVIEW: ui.Size = ui.Size { w: 150.0, h: 94.0 }
+
+/// A layer the size of the window, whose origin is the card's corner.
+fn on_card(plan: Plan, body: str) -> svg.Surface {
+    layer("<g transform='translate(${plan.card.x} ${plan.card.y})'>${body}</g>", 0.0, 0.0, plan.size.w, plan.size.h, plan.size.w, plan.size.h)
+}
+
+/// A card with its shadow and edges, for `Theme.back`.
+fn card_back(plan: Plan, light: bool, fill: str, radius: f32) -> svg.Surface {
+    let w = plan.card.w
+    let h = plan.card.h
+    let (r, g, b) = if light { (16u8, 40u8, 35u8) } else { (0u8, 0u8, 0u8) }
+    let out = shadow(on_card(plan, "<rect x='11' y='11' width='${w - 22.0}' height='${h - 22.0}' rx='${radius - 6.0}'/>"), 32.0, 34.0, r, g, b, if light { 0.42 } else { 0.6 })
+    over(mut out, shadow(on_card(plan, "<rect width='${w}' height='${h}' rx='${radius}'/>"), 9.0, 12.0, r, g, b, if light { 0.16 } else { 0.28 }), 1.0)
+    let (edge, rim) = if light { ("rgba(255,255,255,.9)", "rgba(20,40,36,.20)") } else { ("rgba(255,255,255,.17)", "rgba(0,0,0,.55)") }
+    over(mut out, on_card(plan, "<rect x='-.5' y='-.5' width='${w + 1.0}' height='${h + 1.0}' rx='${radius + 0.5}' fill='${rim}'/><rect width='${w}' height='${h}' rx='${radius}' fill='${fill}'/><rect x='.5' y='.5' width='${w - 1.0}' height='${h - 1.0}' rx='${radius - 0.5}' fill='none' stroke='${edge}'/>"), 1.0)
+    out
 }

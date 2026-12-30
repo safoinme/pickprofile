@@ -82,6 +82,7 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
     let a = App { desk: Desk.start(dir, now_seconds()) }
     let r = ui.app.Runner.open<u64, Msg>()
     defer r.close()
+    a.theme = a.saved_theme()
     let measure = ui.View.empty<Msg>(1000.0, 800.0)
     let plan = a.plan(mut measure)
     r.sh.window_with(0u64, PICKER_TITLE, picker_spec(a, plan))
@@ -108,8 +109,10 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
     let small = std.bytes.of_str(PANEL_TITLE)
     MacSys.no_shadow(small.view_of())
 
-    let drawn: Option<(Plan, bool)> = .None
-    let look: Option<bool> = .None
+    let drawn: Option<(Plan, ThemeId, bool)> = .None
+    let look: Option<(ThemeId, bool)> = .None
+    let set_up: Option<bool> = .None
+    let previewed: Option<bool> = .None
     let shelved: Option<(Plan, bool)> = .None
     let shaded: Option<(ui.Size, bool)> = .None
     let icon: i32 = -1
@@ -122,15 +125,15 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
         let _ = r.send(mut a, 0u64, .Links, { mut a, move m, mut c => a.update(move m, mut c) })
         plan = a.plan(mut measure)
         a.picker.listed = a.listed(mut measure, plan.top.w)
-        if drawn != .Some((plan.clone(), a.dark)) {
+        if drawn != .Some((plan.clone(), a.theme, a.dark)) {
             let back: Vec<svg.Surface> = [(a.theme.theme().back)(plan, !a.dark).clone()]
             let ids = a.pictures.clone()
             let _ = r.with_window(0u64) { mut w => show_pictures(mut w, mut ids, 0u64, back.view_of()) }
             a.pictures = move ids
-            drawn = .Some((plan.clone(), a.dark))
+            drawn = .Some((plan.clone(), a.theme, a.dark))
             r.invalidate(0u64)
         }
-        if look != .Some(a.dark) {
+        if look != .Some((a.theme, a.dark)) {
             let t = a.theme.theme()
             let pictures = (t.pictures)(!a.dark)
             let ids = a.pictures.clone()
@@ -149,18 +152,34 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
                 show_pictures(mut w, mut small, 1u64, pictures.view_of())
             }
             a.panel.pictures = move small
-            let more = a.setup.pictures.clone()
-            let _ = r.with_window(3u64) { mut w => show_pictures(mut w, mut more, 1u64, pictures.view_of()) }
-            a.setup.pictures = move more
             let last = a.prefs.pictures.clone()
             let _ = r.with_window(4u64) { mut w => show_pictures(mut w, mut last, 1u64, pictures.view_of()) }
             a.prefs.pictures = move last
-            look = .Some(a.dark)
+            look = .Some((a.theme, a.dark))
             r.invalidate_all()
+        }
+        if a.setup.visible && set_up != .Some(a.dark) {
+            let ids = a.setup.pictures.clone()
+            let pictures = pegs_pictures(!a.dark)
+            let _ = r.with_window(3u64) { mut w => show_pictures(mut w, mut ids, 1u64, pictures.view_of()) }
+            a.setup.pictures = move ids
+            set_up = .Some(a.dark)
+            r.invalidate(3u64)
+        }
+        if a.prefs.visible && previewed != .Some(a.dark) {
+            let pictures: Vec<svg.Surface> = []
+            for t in all_themes() {
+                pictures.push((t.theme().preview)(!a.dark).clone())
+            }
+            let ids = a.prefs.previews.clone()
+            let _ = r.with_window(4u64) { mut w => show_pictures(mut w, mut ids, 0u64, pictures.view_of()) }
+            a.prefs.previews = move ids
+            previewed = .Some(a.dark)
+            r.invalidate(4u64)
         }
         let home = a.setup_plan(mut measure)
         if a.setup.visible && shelved != .Some((home.clone(), a.dark)) {
-            let shelf: Vec<svg.Surface> = [(a.theme.theme().shelf)(home, !a.dark).clone()]
+            let shelf: Vec<svg.Surface> = [pegs_shelf(home, !a.dark).clone()]
             let ids = a.setup.pictures.clone()
             let _ = r.with_window(3u64) { mut w => show_pictures(mut w, mut ids, 0u64, shelf.view_of()) }
             a.setup.pictures = move ids

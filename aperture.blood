@@ -1,0 +1,7 @@
+namespace hatpeg
+
+// Aperture: not drawn yet. It looks like Pegs until it is.
+
+pub fn aperture() -> Theme {
+    Theme { id: "aperture", name: "Aperture", ..pegs() }
+}

@@ -970,11 +970,19 @@ priv fn list_row(a: App, mut v: ui.View<Msg>, key: str, top: str, below: str, ta
 
 /// A profile's small picture, the same as in the picker.
 fn draw_mark(a: App, mut v: ui.View<Msg>, pictures: [ui.ImageId], at: Option<u64>) {
-    let picture = (a.theme.theme().mark)(at)
+    let mark = (a.theme.theme().mark)(at)
+    let picture = mark.picture
     v.row("mark", ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center }) { mut v =>
         v.decorative()
         if picture < pictures.len() {
             v.image("i", ui.Size { w: 38.0, h: 34.6 }, pictures[picture])
+        }
+    }
+    let slots = a.places()
+    if at is .Some(i) && mark.letter is .Some(colour) && i < slots.len() {
+        // Over the picture, which it follows.
+        v.row("letter", ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center }) { mut v =>
+            place(mut v, "l", ui.Rect.new(0.0 - 38.0, 0.0, 38.0, 34.0), .Center) { mut v => quiet_text(mut v, "t", first_letter(slots[i].profile.name), ink(mut v, Type { pt: 12.0, weight: .Bold }, colour)) }
         }
     }
 }
@@ -1234,6 +1242,7 @@ priv fn draw_strip(a: App, mut v: ui.View<Msg>, r: ui.Rect, p: Palette) {
             number: if i < 9u64 && !s.hidden { .Some(i + 1u64) } else { .None }
             // Small hats have no room for names, so the name shows under the pointer.
             lines: if over { [s.profile.name.clone()] } else { [] }
+            letter: first_letter(s.profile.name)
             browser: ""
             badge: ""
             availability: match s.state { .Here => .Open, .Blocked => .Blocked, _ => .Empty }

@@ -46,7 +46,9 @@ fn fit(mut v: ui.View<Msg>, text: str, f: ui.Font, width: f32, keep_end: bool) -
 }
 
 /// A name on one line, or on two when it is too long, with the rest cut off.
-fn name_lines(mut v: ui.View<Msg>, name: str, f: ui.Font, width: f32) -> Vec<str> {
+fn name_lines(mut v: ui.View<Msg>, name: str, t: Theme) -> Vec<str> {
+    let f = font(t.name_font)
+    let width = t.name_width
     if v.measure_text(name, f) <= width {
         return [name.clone()]
     }
@@ -60,7 +62,7 @@ fn name_lines(mut v: ui.View<Msg>, name: str, f: ui.Font, width: f32) -> Vec<str
             rest = if rest.is_empty() { word.clone() } else { "${rest} ${word}" }
         }
     }
-    if first.is_empty() {
+    if first.is_empty() || t.name_lines == 1u64 {
         return [fit(mut v, name, f, width, false)]
     }
     [move first, fit(mut v, rest, f, width, false)]
@@ -86,6 +88,8 @@ fn quiet_text(mut v: ui.View<Msg>, key: str, text: str, style: ui.StyleId) {
 }
 
 /// Draws what the theme asked for. None of it can be clicked or is read aloud.
+priv fn across(a: Align) -> ui.Justify { match a { .Start => ui.Justify.Start, .Center => ui.Justify.Center, .End => ui.Justify.End } }
+
 fn draw_paint(mut v: ui.View<Msg>, pictures: [ui.ImageId], paint: [Paint]) {
     for i in 0u64..paint.len() {
         let key = "p${i}"
@@ -98,7 +102,7 @@ fn draw_paint(mut v: ui.View<Msg>, pictures: [ui.ImageId], paint: [Paint]) {
             }
             .Words { at: r, text, font: f, ink: colour, align } => {
                 let st = ink(mut v, f, colour)
-                place(mut v, key, r, if align is .Center { ui.Justify.Center } else { ui.Justify.Start }) { mut v => quiet_text(mut v, "t", text, st) }
+                place(mut v, key, r, across(align)) { mut v => quiet_text(mut v, "t", text, st) }
             }
             .Plate { at: r, text, font: f, ink: colour, fill, radius } => {
                 let st = ink(mut v, f, colour)
@@ -107,11 +111,23 @@ fn draw_paint(mut v: ui.View<Msg>, pictures: [ui.ImageId], paint: [Paint]) {
                     v.row("plate", ui.Box { w: .Hug, h: .Fixed { pt: r.h }, align: .Center, style: back }) { mut v => quiet_text(mut v, "t", text, st) }
                 }
             }
-            .Badge { at: r, letter, text, pt, ink: colour } => {
+            .Block { at: r, fill, line, width, radius } => {
+                let look = ui.Style { corners: .Squircle, radius }
+                if fill is .Some(c) {
+                    look.bg = .Some(rgb(c))
+                }
+                if line is .Some(c) {
+                    look.border = .Some(rgb(c))
+                    look.border_w = width
+                }
+                let st = v.style(look)
+                place(mut v, key, r, .Start) { mut v => v.row("block", ui.Box { w: .Fill, h: .Fill, style: st }) { mut v => v.decorative() } }
+            }
+            .Badge { at: r, letter, text, pt, ink: colour, align } => {
                 let st = ink(mut v, Type { pt }, colour)
                 let small = ink(mut v, Type { pt: 10.5, weight: .Semibold }, colour)
                 let frame = v.style(ui.Style { border: .Some(rgb(colour)), border_w: 1.0, corners: .Squircle, radius: 4.3 })
-                place(mut v, key, r, .Center) { mut v =>
+                place(mut v, key, r, across(align)) { mut v =>
                     v.row("both", ui.Box { w: .Hug, h: .Fixed { pt: r.h }, gap: 5.0, align: .Center }) { mut v =>
                         if !letter.is_empty() {
                             v.row("frame", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center, style: frame }) { mut v => quiet_text(mut v, "l", letter, small) }
@@ -132,6 +148,9 @@ priv fn cap(mut v: ui.View<Msg>, key: str, text: str, p: Palette) {
 
 priv fn cap_width(mut v: ui.View<Msg>, text: str) -> f32 { v.measure_text(text, font(Type { pt: 12.0, weight: .Semibold })) + 12.0 }
 
+/// As VoiceOver and the eye expect it: a capital.
+fn first_letter(name: str) -> str { if name.is_empty() { "" } else { name[0u64..std.text.next_grapheme(name, 0u64)].upper() } }
+
 pub fn browser_line(p: BrowserProfile) -> str {
     match p.browser.kind {
         .App => "Last used one"
@@ -148,7 +167,7 @@ pub fn short_browser(name: str) -> str {
 }
 
 /// Call it where the tiles are drawn, or `hovered` is wrong.
-priv fn App.tiles(a: App, mut v: ui.View<Msg>) -> Vec<TileView> {
+priv fn App.tiles(a: App, mut v: ui.View<Msg>, plan: Plan) -> Vec<TileView> {
     let out: Vec<TileView> = []
     let slots = a.places()
     let t = a.theme.theme()
@@ -161,13 +180,20 @@ priv fn App.tiles(a: App, mut v: ui.View<Msg>) -> Vec<TileView> {
         let badge = if s.profile.browser.kind is .App || line.is_empty() { "" } else { line[0u64..std.text.next_grapheme(line, 0u64)].clone() }
         out.push(TileView {
             number: if i < 9u64 && !s.hidden { .Some(i + 1u64) } else { .None }
-            lines: name_lines(mut v, s.profile.name, font(t.name_font), t.name_width)
+            lines: name_lines(mut v, s.profile.name, t)
+            letter: first_letter(s.profile.name)
             browser: move line
             badge: move badge
             availability: match s.state { .Here => .Open, .Blocked => .Blocked, _ => .Empty }
             highlighted: id == a.picker.highlighted
             hovered: under == here.child("pick-${i}-at").child("pick-${i}")
         })
+    }
+    for k in 0u64..plan.ground.len() {
+        let at = plan.ground[k].place
+        if at < out.len() && under == here.child("ground-${k}-at").child("ground-${k}") {
+            out[at].hovered = true
+        }
     }
     out
 }
@@ -276,7 +302,7 @@ pub fn App.plan(a: App, mut v: ui.View<Msg>) -> Plan {
     let t = a.theme.theme()
     let lines: u64 = 1
     for slot in a.places() {
-        lines = std.num.max(lines, name_lines(mut v, slot.profile.name, font(t.name_font), t.name_width).len())
+        lines = std.num.max(lines, name_lines(mut v, slot.profile.name, t).len())
     }
     let room = Room { count: a.places().len(), lines }
     // The width does not depend on what is said, so ask for it first.
@@ -332,18 +358,28 @@ pub fn draw_picker(a: App, mut v: ui.View<Msg>) {
     let plan = a.plan(mut v)
     declare_keys(a, mut v)
     v.stack("picker", ui.Box.fixed(plan.size.w, plan.size.h)) { mut v =>
-        let tiles = a.tiles(mut v)
+        let tiles = a.tiles(mut v, plan)
         draw_paint(mut v, a.pictures.view_of(), (t.paint)(plan, tiles.view_of(), a.picker.paused, p).view_of())
-        draw_header(a, mut v, plan.header, front, link, p)
+        draw_header(a, mut v, plan, front, link, p.lying_on(p.header))
         draw_above(a, mut v, plan.top, p)
         let slots = a.places()
+        for k in 0u64..plan.ground.len() {
+            let g = plan.ground[k]
+            if g.place < slots.len() && slots[g.place].opens() {
+                let id = slots[g.place].profile.id()
+                place(mut v, "ground-${k}", g.at, .Start) { mut v =>
+                    v.decorative()
+                    v.on_click(.Pick { id: id.clone() })
+                }
+            }
+        }
         for i in 0u64..slots.len() {
             draw_target(mut v, plan.places[i], slots[i], tiles[i], i, slots.len())
         }
         if a.hints() {
             draw_hint(mut v, plan.bottom, p)
         }
-        draw_footer(a, mut v, plan.footer, front, p)
+        draw_footer(a, mut v, plan.footer, front, p.lying_on(p.footer))
     }
 }
 
@@ -380,18 +416,31 @@ priv fn control(a: App, mut v: ui.View<Msg>, key: str, stop: Stop, label: str, p
     }
 }
 
-priv fn draw_header(a: App, mut v: ui.View<Msg>, r: ui.Rect, front: WaitingLink, link: WebLink, p: Palette) {
-    let big = Type { pt: 26.0, weight: .Bold }
-    let small = Type { pt: 15.0 }
+priv fn draw_header(a: App, mut v: ui.View<Msg>, plan: Plan, front: WaitingLink, link: WebLink, p: Palette) {
+    let r = plan.header
+    let big = Type { pt: if plan.stacked { 20.0 } else { 26.0 }, weight: .Bold }
+    let small = Type { pt: if plan.stacked { 13.0 } else { 15.0 } }
     let from = if front.app.is_empty() || (a.apps.get(front.app) ?? "").is_empty() { "" } else { "from ${a.app_label(front.app)}" }
     let waiting = a.asking().len()
     let count = if a.picker.all.len() > 1u64 { "${a.picker.all.len()} links" } else if waiting > 1u64 { "1 of ${waiting}" } else { "" }
     let unsafe_site = link.scheme == "http" && link.host != "localhost" && link.host != "127.0.0.1"
-    let host = fit(mut v, shown_host(link), font(big), r.w * 0.62, true)
+    let host = fit(mut v, shown_host(link), font(big), if plan.stacked { r.w } else { r.w * 0.62 }, true)
     let used = v.measure_text(host, font(big)) + v.measure_text(from, font(small)) + v.measure_text(count, font(small)) + 72.0 + (if unsafe_site { 90.0 } else { 0.0 })
-    let path = if link.path == "/" || r.w - used < 40.0 { "" } else { fit(mut v, link.path, font(small), std.num.min(r.w - used, 220.0), false) }
+    let path = if plan.stacked { if link.path == "/" { "" } else { fit(mut v, link.path, font(small), r.w, false) } } else if link.path == "/" || r.w - used < 40.0 { "" } else { fit(mut v, link.path, font(small), std.num.min(r.w - used, 220.0), false) }
     let title = ink(mut v, big, p.text)
     let quiet = ink(mut v, small, p.quiet)
+    if plan.stacked {
+        let about = if from.is_empty() { count.clone() } else if count.is_empty() { from.clone() } else { "${from}, ${count}" }
+        place(mut v, "header", ui.Rect.new(r.x - 6.0, r.y, r.w + 12.0, ROW), .Start) { mut v =>
+            control(a, mut v, "link", .Address, "${host}${path}, ${if a.picker.full { "hide" } else { "show" }} the full address", p) { mut v => quiet_text(mut v, "site", host, title) }
+        }
+        place(mut v, "path", ui.Rect.new(r.x, r.y + ROW, r.w, LINE), .Start) { mut v => quiet_text(mut v, "t", path, quiet) }
+        place(mut v, "about", ui.Rect.new(r.x, r.y + r.h - LINE, r.w, LINE), .Start) { mut v => v.text("t", about, ink(mut v, small, p.text)) }
+        if unsafe_site {
+            place(mut v, "unsafe", ui.Rect.new(r.x, r.y + r.h - 2.0 * LINE - 4.0, r.w, 22.0), .Start) { mut v => cap(mut v, "t", "Not secure", p) }
+        }
+        return
+    }
     let left = ui.Rect.new(r.x - 6.0, r.y, r.w + 6.0, r.h)
     place(mut v, "header", left, .Start) { mut v =>
         control(a, mut v, "link", .Address, "${host}${path}, ${if a.picker.full { "hide" } else { "show" }} the full address", p) { mut v =>

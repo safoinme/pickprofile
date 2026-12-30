@@ -1,0 +1,7 @@
+namespace hatpeg
+
+// Print: not drawn yet. It looks like Pegs until it is.
+
+pub fn print() -> Theme {
+    Theme { id: "print", name: "Print", ..pegs() }
+}

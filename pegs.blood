@@ -17,16 +17,17 @@ pub fn pegs() -> Theme {
         name: "Pegs"
         name_font: NAME
         name_width: 106.0
+        name_lines: 2
         dark: Palette { card: 0x1D2423, text: 0xF5F7F6, quiet: 0xB7C1BE, soft: 0x3F4544, mark: 0xF6F5F1, on_mark: 0x1A1E1D, tick: 0xF7B92F, on_tick: 0x1A1E1D, accent: 0x1C6E4F, on_accent: 0xFFFFFF }
         light: Palette { card: 0xF4F7F6, text: 0x1A1E1D, quiet: 0x4A5553, soft: 0xDADEDD, mark: 0x1A1E1D, on_mark: 0xFFFFFF, tick: 0xF7B92F, on_tick: 0x1A1E1D, accent: 0x1C6E4F, on_accent: 0xFFFFFF }
         plan: pegs_plan
         back: pegs_wall
-        shelf: pegs_shelf
         pictures: pegs_pictures
         paint: pegs_paint
         strip: pegs_strip
         strip_pictures: pegs_strip_pictures
         mark: pegs_mark
+        preview: pegs_preview
     }
 }
 
@@ -136,8 +137,17 @@ fn pegs_strip_pictures(light: bool) -> Vec<svg.Surface> {
 
 priv fn small(body: str) -> svg.Surface { layer(body, -12.0, -24.47, 144.0, 131.29, 38.0, 34.6) }
 
-fn pegs_mark(at: Option<u64>) -> u64 {
-    match at { .Some(i) => MARKS + shape_at(i), .None => MARKS + 6u64 }
+fn pegs_mark(at: Option<u64>) -> Mark {
+    Mark { picture: match at { .Some(i) => MARKS + shape_at(i), .None => MARKS + 6u64 } }
+}
+
+fn pegs_preview(light: bool) -> svg.Surface {
+    let hats = ""
+    for i in 0u64..3u64 {
+        let (face, low, high, _groove) = hat_colours(i)
+        hats.push("<g transform='translate(${10.0 + 44.0 * i.to_f32()} 24) scale(.36)'><path d='${hat_p(i)}' transform='translate(0 5)' fill='${low}'/><path d='${hat_p(i)}' fill='${high}'/><path d='${hat_p(i)}' transform='translate(0 2)' fill='${face}'/><circle cx='60' cy='44' r='16' fill='#F6DDB8'/></g>")
+    }
+    layer("<rect width='150' height='94' rx='12' fill='${if light { "#F4F7F6" } else { "#1D2423" }}'/><rect y='31' width='150' height='19' fill='#E6BE8A'/><rect y='48' width='150' height='2' fill='#B98A54'/>${hats}", 0.0, 0.0, PREVIEW.w, PREVIEW.h, PREVIEW.w, PREVIEW.h)
 }
 
 priv fn dashed(i: u64, colour: str) -> str {
@@ -192,29 +202,20 @@ fn pegs_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<Pa
             }
         }
         let below = ui.Rect.new(at.x, y + 11.0 + LINE_H * t.lines.len().to_f32(), at.w, 16.0)
-        out.push(.Badge { at: below, letter: t.badge.clone(), text: t.browser.clone(), pt: 12.0, ink: p.quiet })
+        out.push(.Badge { at: below, letter: t.badge.clone(), text: t.browser.clone(), pt: 12.0, ink: p.quiet, align: .Center })
     }
     out
 }
 
 fn pegs_wall(plan: Plan, light: bool) -> svg.Surface {
-    let w = plan.size.w
-    let h = plan.size.h
     let cw = plan.card.w
-    let ch = plan.card.h
-    let (sr, sg, sb) = if light { (16u8, 40u8, 35u8) } else { (0u8, 0u8, 0u8) }
-    let card = placed(w, h, "<rect width='${cw}' height='${ch}' rx='24'/>")
-    let out = shadow(placed(w, h, "<rect x='11' y='11' width='${cw - 22.0}' height='${ch - 22.0}' rx='18'/>"), 32.0, 34.0, sr, sg, sb, if light { 0.42 } else { 0.6 })
-    over(mut out, shadow(card, 9.0, 12.0, sr, sg, sb, if light { 0.16 } else { 0.28 }), 1.0)
-    let (fill, edge, rim) = if light { ("#F4F7F6", "rgba(255,255,255,.9)", "rgba(20,40,36,.20)") } else { ("#1D2423", "rgba(255,255,255,.17)", "rgba(0,0,0,.55)") }
-    let hair = if light { "rgba(20,40,36,.13)" } else { "rgba(255,255,255,.11)" }
-    over(mut out, placed(w, h, "<rect x='-.5' y='-.5' width='${cw + 1.0}' height='${ch + 1.0}' rx='24.5' fill='${rim}'/>"), 1.0)
-    over(mut out, placed(w, h, "<rect width='${cw}' height='${ch}' rx='24' fill='${fill}'/><rect x='.5' y='.5' width='${cw - 1.0}' height='${ch - 1.0}' rx='23.5' fill='none' stroke='${edge}'/><rect x='26' y='${ch - 64.0}' width='${cw - 52.0}' height='1' fill='${hair}'/>"), 1.0)
+    let out = card_back(plan, light, if light { "#F4F7F6" } else { "#1D2423" }, 24.0)
+    over(mut out, on_card(plan, "<rect x='26' y='${plan.card.h - 64.0}' width='${cw - 52.0}' height='1' fill='${if light { "rgba(20,40,36,.13)" } else { "rgba(255,255,255,.11)" }}'/>"), 1.0)
     add_rails(mut out, plan, light, plan.card.x - 16.0, cw + 32.0)
     out
 }
 
-/// In setup the rails run from edge to edge.
+/// For setup, which always looks like Pegs. There the rails run from edge to edge.
 fn pegs_shelf(plan: Plan, light: bool) -> svg.Surface {
     let out = layer("", 0.0, 0.0, plan.size.w, plan.size.h, plan.size.w, plan.size.h)
     add_rails(mut out, plan, light, 0.0 - 20.0, plan.size.w + 40.0)
@@ -264,11 +265,6 @@ priv fn hat_layer(turn: str, body: str) -> svg.Surface {
 
 priv fn ring_shape(p: str, width: str, colour: str) -> str {
     "<path d='${p}' stroke-width='${width}' stroke='${colour}' fill='${colour}' stroke-linejoin='round'/><path d='${p}' transform='translate(0 4)' stroke-width='${width}' stroke='${colour}' fill='${colour}' stroke-linejoin='round'/>"
-}
-
-/// A window-sized layer whose origin is the panel's corner.
-fn placed(w: f32, h: f32, body: str) -> svg.Surface {
-    layer("<g transform='translate(${MARGIN_X} ${MARGIN_TOP})'>${body}</g>", 0.0, 0.0, w, h, w, h)
 }
 
 /// A peg with nothing on it: the place of a profile that is gone.
