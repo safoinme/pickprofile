@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 const sharp = createRequire(process.env.SHARP || import.meta.url)('sharp')
 const [,, from, poster] = process.argv, to = path.join(import.meta.dirname, 'static/img')
-const names = ['youtube-1','youtube-2','youtube-3','youtube-always','panel-docs','panel-classroom','panel-slack','move-before','move-after','move-changed',
+const names = ['ask-1','ask-2','ask-3','ask-4','ask-always','messages','panel-before','panel-after',
   ...['pegs','aperture','signs','hop','rings','doors','keys','print','field','blood'].map(n => 'look-' + n)]
 // 4:4:4 keeps small coloured letters sharp.
 const avif = (image, quality) => image.avif({quality, effort:7, chromaSubsampling:'4:4:4'})

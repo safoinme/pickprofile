@@ -31,6 +31,13 @@ pub fn App.always_words(a: App, key: RuleKey) -> str {
     "Always open ${if key.site.is_none() { "links from ${a.app_label(key.app)}" } else { a.rule_words(key) }} here"
 }
 
+/// The same in less room: the site gives way before the app does.
+pub fn App.short_always(a: App, key: RuleKey, cut: |str, str| -> str) -> str {
+    let .Some(site) = key.site else { return "Always open links from ${a.app_label(key.app)}" }
+    let from = if key.app.is_empty() { "" } else { " from ${a.app_label(key.app)}" }
+    "Always open ${cut(site.text(), "Always open ${from}")}${from}"
+}
+
 /// One choice in the menu beside the checkbox.
 pub fn App.scope_words(a: App, key: RuleKey, all: [RuleKey]) -> str {
     let .Some(site) = key.site else { return "Everything from ${a.app_label(key.app)}" }

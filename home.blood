@@ -4,7 +4,7 @@ namespace pickprofile
 
 pub const SETUP_TITLE: str = "Welcome to PickProfile"
 pub const SETTINGS_TITLE: str = "PickProfile Settings"
-pub const VERSION: str = "0.2.3"
+pub const VERSION: str = "0.3.0"
 pub const SETTINGS_SIZE: ui.Size = ui.Size { w: 560.0, h: 680.0 }
 priv const SETUP_W: f32 = 784.0
 priv const SETUP_EDGE: f32 = 47.0
@@ -421,7 +421,7 @@ pub fn App.home_chose(mut a: App, menu: MenuId, line: u64, mut cmds: ui.Cmds<Msg
 
 /// Where the profiles stand in the setup window, as the theme places them in the picker.
 pub fn App.setup_plan(a: App, mut v: ui.View<Msg>) -> Plan {
-    let t = ThemeId.Pegs.theme()
+    let t = ThemeId.Logos.theme()
     let shown = a.setup_places()
     let lines: u64 = 1
     for slot in shown {
@@ -458,7 +458,7 @@ pub fn draw_setup(a: App, mut v: ui.View<Msg>) {
     if !a.setup.visible {
         return
     }
-    let p = a.palette_of(.Pegs)
+    let p = a.palette_of(.Logos)
     let n = pen(mut v, p)
     let plan = a.setup_plan(mut v)
     let back = v.style(ui.Style { bg: .Some(rgb(p.card)) })
@@ -469,13 +469,13 @@ pub fn draw_setup(a: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 113u32 }, ui.Mods { cmd: true }, .Mac { action: .Quit })
     v.key(.Char { ch: 119u32 }, ui.Mods { cmd: true }, .Home { msg: .CloseSetup })
     v.stack("setup", ui.Box { w: .Fixed { pt: plan.size.w }, h: .Fixed { pt: plan.size.h }, style: back }) { mut v =>
-        let head = if ready { "Ready. Now click any link" } else if a.lonely() { "You have one profile" } else { "Every link, in the right profile" }
+        let head = if ready { "Ready. Now click any link" } else if a.lonely() { "You have one profile" } else { "Open links in the right browser and profile" }
         let text = if ready {
             "In Slack, Mail, Messages or anywhere outside your browser. Links you click inside a browser stay there. PickProfile lives in the menu bar, under the small arrow."
         } else if a.lonely() {
             "PickProfile helps when you have two or more, so you may not need it yet."
         } else {
-            "Click a link in Slack or Mail and choose where it opens. PickProfile can remember, so you are asked less and less."
+            "Click a link in Slack or Mail and press a number to choose where it opens. PickProfile can remember, so you are asked less and less."
         }
         place(mut v, "title", ui.Rect.new(SETUP_EDGE, 34.0, plan.size.w - 2.0 * SETUP_EDGE, 40.0), .Start) { mut v => v.text("t", head, title) }
         let lines = paragraph(mut v, text, font(body), 610.0)
@@ -504,16 +504,16 @@ pub fn draw_setup(a: App, mut v: ui.View<Msg>) {
         let foot = v.style(ui.Style { bg: .Some(rgb(p.soft)) })
         place(mut v, "foot", ui.Rect.new(0.0, plan.size.h - 44.0, plan.size.w, 44.0), .Start) { mut v => v.row("fill", ui.Box { w: .Fill, h: .Fill, style: foot }) { mut v => v.decorative() } }
         place(mut v, "back", ui.Rect.new(SETUP_EDGE, plan.size.h - 44.0, plan.size.w - 2.0 * SETUP_EDGE, 44.0), .Start) { mut v =>
-            v.text("t", "You can go back to ${a.before} at any time in Settings.", ink(mut v, Type { pt: 13.0 }, p.quiet))
+            v.text("t", "macOS will ask to make PickProfile your default browser. You can go back to ${a.before} in Settings.", ink(mut v, Type { pt: 13.0 }, p.quiet))
         }
     }
 }
 
 priv fn setup_profiles(a: App, mut v: ui.View<Msg>, plan: Plan) {
-    let t = ThemeId.Pegs.theme()
+    let t = ThemeId.Logos.theme()
     let slots = a.setup_places()
-    let tiles = plain_tiles(mut v, slots.view_of(), t, a.now)
-    draw_paint(mut v, a.setup.pictures.view_of(), (t.paint)(plan, tiles.view_of(), false, a.palette_of(.Pegs)).view_of())
+    let tiles = plain_tiles(mut v, slots.view_of(), t, a.now, a.logo_ids().view_of())
+    draw_paint(mut v, a.setup.pictures.view_of(), (t.paint)(plan, tiles.view_of(), false, a.palette_of(.Logos)).view_of())
     for i in 0u64..slots.len() {
         let key = if i < 9u64 { ", key ${i + 1u64}" } else { "" }
         let name = "${slots[i].profile.name}, ${tiles[i].browser}${key}"
@@ -548,21 +548,29 @@ priv fn space(mut v: ui.View<Msg>, key: str, w: f32) {
     v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Hug }) { mut v => v.decorative() }
 }
 
-priv fn plain_tiles(mut v: ui.View<Msg>, slots: [Slot], t: Theme, now: i64) -> Vec<TileView> {
+priv fn plain_tiles(mut v: ui.View<Msg>, slots: [Slot], t: Theme, now: i64, ids: [str]) -> Vec<TileView> {
     let out: Vec<TileView> = []
     for i in 0u64..slots.len() {
-        out.push(plain_tile(mut v, slots[i], i, t, now))
+        out.push(plain_tile(mut v, slots[i], i, t, now, ids))
     }
     out
 }
 
-priv fn plain_tile(mut v: ui.View<Msg>, s: Slot, i: u64, t: Theme, now: i64) -> TileView {
+priv fn plain_tile(mut v: ui.View<Msg>, s: Slot, i: u64, t: Theme, now: i64, ids: [str]) -> TileView {
+    TileView { lines: name_lines(mut v, s.profile.name, t), badge: slot_badge(s), browser: slot_line(s, now), ..bare_tile(s, i, ids) }
+}
+
+/// A profile without its words. `ids` is `App.logo_ids`.
+fn bare_tile(s: Slot, i: u64, ids: [str]) -> TileView {
+    let words = s.profile.name.split(" ")
     TileView {
         number: if i < 9u64 && !s.hidden { .Some(i + 1u64) } else { .None }
-        lines: name_lines(mut v, s.profile.name, t)
-        letter: first_letter(s.profile.name)
-        badge: slot_badge(s)
-        browser: slot_line(s, now)
+        lines: []
+        letter: first_letter(if s.unnamed { words[words.len() - 1u64] } else { s.profile.name })
+        logo: ids.find_index { id => id == s.profile.browser.id } ?? 0u64
+        whole: s.profile.browser.kind is .App
+        badge: ""
+        browser: ""
         availability: match s.state { .Here => .Open, .Blocked => .Blocked, _ => .Empty }
         highlighted: false
         hovered: false
@@ -755,12 +763,20 @@ priv fn setting(mut v: ui.View<Msg>, key: str, text: str, about: str, n: Pen, co
 /// A theme's `PREVIEW`, made small enough for five.
 priv const THUMB: ui.Size = ui.Size { w: 88.0, h: 55.0 }
 
-/// Every theme as it is drawn, five to a row. Choosing one changes all windows at once.
+/// Every theme as it is drawn: first the usual one, then the others, five to a row. Choosing one changes
+/// all windows at once.
 priv fn draw_looks(a: App, mut v: ui.View<Msg>, n: Pen) {
     let all = all_themes()
-    for row in 0u64..(all.len() + 4u64) / 5u64 {
+    v.row("usual", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: THUMB.h + 36.0 }, gap: 16.0 }) { mut v =>
+        draw_look(a, mut v, all[0], 0u64, n)
+        v.col("words", ui.Box { w: .Hug, h: .Fixed { pt: THUMB.h + 4.0 }, gap: 3.0, justify: .Center }) { mut v =>
+            v.text("t", "The icons of your own browsers", n.plain)
+            v.text("about", "Or choose one of ten more looks below.", ink(mut v, Type { pt: 12.0 }, n.p.quiet))
+        }
+    }
+    for row in 0u64..(all.len() + 3u64) / 5u64 {
         v.row("looks-${row}", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: THUMB.h + 36.0 }, gap: 5.0 }) { mut v =>
-            for k in row * 5u64..std.num.min(all.len(), row * 5u64 + 5u64) {
+            for k in row * 5u64 + 1u64..std.num.min(all.len(), row * 5u64 + 6u64) {
                 draw_look(a, mut v, all[k], k, n)
             }
         }

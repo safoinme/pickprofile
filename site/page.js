@@ -1,7 +1,6 @@
 const byId = id => document.getElementById(id)
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-const picker = document.querySelector('.picker')
-const hats = [...byId('hats').children], keys = [...byId('keyrow').children]
+const options = [...byId('options').children], ends = [...byId('ends').children]
 const press = (buttons, on) => buttons.forEach(b => b.setAttribute('aria-pressed', b === on))
 function lift(e) {
   if (!reduced.matches) e.animate([{transform:'translateY(5px)',opacity:.76},{transform:'none',opacity:1}],{duration:260,easing:'ease-out'})
@@ -19,64 +18,33 @@ function ready(buttons, mode) {
   }
 }
 // Pictures behind a button are fetched before anyone gets there, so a click never waits.
-addEventListener('load', () => setTimeout(() => ready(hats), 300))
+addEventListener('load', () => setTimeout(() => ready(options), 300))
 const near = (id, then) => new IntersectionObserver((seen, eye) => {
   if (seen[0].isIntersecting) { eye.disconnect(); then() }
 }, {rootMargin:'700px'}).observe(byId(id))
 
-const hint = byId('result').innerHTML
-function point(i) {
-  picker.style.setProperty('--tip', (23.48 + i * 17.7) + '%')
-  if (hats[i].dataset.l) show(byId('pick'), hats[i])
-}
 function pick(i) {
-  const name = hats[i].dataset.name, focus = byId('options').contains(document.activeElement)
-  point(i)
-  byId('options').hidden = true
-  byId('opened').hidden = false
-  byId('choice').textContent = name
-  byId('choice').className = 'profile' + i
-  lift(byId('opened'))
-  if (focus) byId('reset').focus({preventScroll:true})
-  press(hats, hats[i]); press(keys, keys[i])
-  byId('result').innerHTML = i === 3 ? '<strong>Safari</strong> Opens in the browser as a whole.' : 'Your video opens in <strong>' + name + '.</strong>'
+  show(byId('pick'), options[i])
+  press(options, options[i]); press(ends, ends[i])
+  byId('result').innerHTML = options[i].dataset.says
 }
-hats.forEach((b, i) => { b.onclick = () => pick(i); b.onpointerenter = b.onfocus = () => point(i) })
-keys.forEach((b, i) => { b.onclick = () => pick(i) })
-byId('reset').onclick = () => {
-  byId('opened').hidden = true
-  byId('options').hidden = false
-  point(0); press(hats, hats[0]); press(keys, keys[0])
-  byId('result').innerHTML = hint
-  hats[0].focus({preventScroll:true})
-}
+options.forEach((b, i) => { b.onclick = () => pick(i) })
+ends.forEach((b, i) => { b.onclick = () => pick(i) })
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat || !/^[1-4]$/.test(e.key)) return
-  if (e.target !== document.body && !picker.parentElement.contains(e.target)) return
-  const r = picker.getBoundingClientRect()
+  if (e.target !== document.body && !byId('try').contains(e.target)) return
+  const r = byId('try').getBoundingClientRect()
   if (r.top < innerHeight && r.bottom > 0) pick(e.key - 1)
 })
-byId('second').onclick = () => {
-  const seen = byId('sailing').hidden
-  byId('sailing').hidden = !seen
-  byId('remember').hidden = seen
-  byId('payoff').textContent = seen ? 'Straight to Personal. No need to choose again.' : 'The next video goes straight there.'
-  byId('second').firstChild.textContent = seen ? 'Show the rule again ' : 'Try the next YouTube link '
-  lift(byId(seen ? 'sailing' : 'remember'))
+
+const again = byId('again'), panel = byId('panel'), ask = again.textContent
+again.onclick = () => {
+  const sent = again.textContent !== ask
+  show(panel, sent ? panel : again)
+  panel.alt = sent ? 'The hiking plan opened in Personal.' : 'The hiking plan also opened in Family. The first tab is still open in Personal.'
+  again.textContent = sent ? ask : again.dataset.back
+  lift(panel)
 }
-const rules = [...byId('examples').children], steps = [...byId('steps').content.children]
-function explain(b, step) {
-  const s = step == null ? b : steps[step], image = byId('ruleImage'), compare = byId('compare')
-  show(image, s)
-  byId('reason').innerHTML = s.dataset.why
-  image.alt = 'PickProfile menu bar panel. ' + byId('reason').textContent
-  compare.hidden = !s.dataset.next
-  compare.textContent = s.dataset.next || ''
-  compare.onclick = () => step === 1 ? explain(b) : explain(b, step == null ? 0 : step + 1)
-  press(rules, b)
-  lift(image)
-}
-rules.forEach(b => { b.onclick = () => explain(b) })
 
 const looks = [...byId('choices').children], modes = [...document.querySelector('.switch').children]
 let chosen, look = looks.find(b => b.ariaPressed === 'true')
@@ -106,17 +74,16 @@ modeButton.onclick = () => {
   try { wanted ? localStorage.setItem('mode', wanted) : localStorage.removeItem('mode') } catch {}
   setMode()
   recolour()
-  ready([...hats, ...rules, ...steps, ...looks])
+  ready([...options, again, ...looks])
 }
 system.onchange = () => { if (!wanted) recolour() }
 recolour()
-near('rules', () => ready([...rules, ...steps]))
+near('again', () => ready([again]))
 near('looks', () => ready(looks, mode()))
 
-const install = () => { if (location.hash === '#install') byId('install').open = true }
-document.querySelector('.early').onclick = () => { byId('install').open = true }
-addEventListener('hashchange', install)
-install()
+const openPrivacy = () => { if (location.hash === '#privacy') byId('privacy').open = true }
+addEventListener('hashchange', openPrivacy)
+openPrivacy()
 
 const film = document.querySelector('video'), start = byId('start')
 const rest = on => { film.controls = !on; start.hidden = !on }

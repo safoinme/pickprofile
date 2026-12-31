@@ -72,6 +72,8 @@ pub struct Plan {
     pub bottom: ui.Rect
     /// One rectangle per profile, in order. It is what VoiceOver outlines and what a click hits.
     pub places: Vec<ui.Rect>
+    /// Room for "Open this link in", in a theme that says it.
+    pub ask: Option<ui.Rect> = .None
     /// How far Up and Down go.
     pub columns: u64
     /// The address, the path and the app under each other, for a narrow and high `header`.
@@ -100,8 +102,12 @@ pub struct TileView {
     pub number: Option<u64>
     /// The name, already cut to at most `Theme.name_lines` lines of `Theme.name_width`.
     pub lines: Vec<str>
-    /// The first letter of the name.
+    /// The first letter of the name, or the number of a profile that only has a stand-in name.
     pub letter: str
+    /// Its browser's place in `App.logo_ids`.
+    pub logo: u64
+    /// The browser opens as a whole, without a choice of profile.
+    pub whole: bool
     pub browser: str
     /// The browser's letter, or empty where the name says it.
     pub badge: str
@@ -128,10 +134,11 @@ pub enum Paint {
 
 /// The themes. The state keeps this, not the `Theme`, because Blood's window loop cannot store functions.
 @derive(Copy, Eq, Show)
-pub enum ThemeId { Pegs, Signs, Hop, Aperture, Rings, Doors, Keys, Print, Field, Blood }
+pub enum ThemeId { Logos, Blood, Pegs, Signs, Hop, Aperture, Rings, Doors, Keys, Print, Field }
 
 pub fn ThemeId.theme(id: ThemeId) -> Theme {
     match id {
+        .Logos => logos()
         .Pegs => pegs()
         .Signs => signs()
         .Hop => hop()
@@ -146,16 +153,16 @@ pub fn ThemeId.theme(id: ThemeId) -> Theme {
 }
 
 /// In the order Settings shows them.
-pub fn all_themes() -> Vec<ThemeId> { [.Pegs, .Signs, .Hop, .Aperture, .Rings, .Doors, .Keys, .Print, .Field, .Blood] }
+pub fn all_themes() -> Vec<ThemeId> { [.Logos, .Blood, .Pegs, .Signs, .Hop, .Aperture, .Rings, .Doors, .Keys, .Print, .Field] }
 
-/// What the settings file says, or Pegs.
+/// What the settings file says, or Logos.
 pub fn theme_named(id: str) -> ThemeId {
     for t in all_themes() {
         if t.theme().id == id {
             return t
         }
     }
-    .Pegs
+    .Logos
 }
 
 pub struct Theme {

@@ -285,6 +285,29 @@ int64_t pickprofile_app_name(const uint8_t *id, size_t len, uint8_t *buf, size_t
     }
 }
 
+// An app's icon, `side` pixels square, as RGBA whose colours are not multiplied by the alpha.
+void pickprofile_app_icon(const uint8_t *id, size_t len, int32_t side, uint8_t *buf, size_t cap) {
+    @autoreleasepool {
+        if (side <= 0 || cap < (size_t)side * side * 4) return;
+        // Safari in /Applications is a link, and the icon of a link has an arrow on it.
+        NSURL *app = pp_app(id, len).URLByResolvingSymlinksInPath;
+        NSImage *icon = app ? [NSWorkspace.sharedWorkspace iconForFile:app.path] : [NSWorkspace.sharedWorkspace iconForContentType:UTTypeApplicationBundle];
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef to = CGBitmapContextCreate(buf, side, side, 8, side * 4, space, kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(space);
+        if (!to) return;
+        NSRect box = NSMakeRect(0, 0, side, side);
+        CGContextSetInterpolationQuality(to, kCGInterpolationHigh);
+        NSGraphicsContext *old = NSGraphicsContext.currentContext;
+        NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:to flipped:NO];
+        [icon drawInRect:box fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+        NSGraphicsContext.currentContext = old;
+        CGContextRelease(to);
+        for (size_t i = 0; i < (size_t)side * side * 4; i += 4)
+            for (int c = 0; buf[i + 3] && c < 3; c++) buf[i + c] = (uint8_t)MIN(255, (buf[i + c] * 255 + buf[i + 3] / 2) / buf[i + 3]);
+    }
+}
+
 // Installed browsers as "bundle-id<TAB>name" lines. Terminals and other link apps also open https,
 // but only browsers declare web browsing.
 int64_t pickprofile_list_browsers(uint8_t *buf, size_t cap) {

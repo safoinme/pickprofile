@@ -1012,6 +1012,15 @@ priv fn list_row(a: App, mut v: ui.View<Msg>, key: str, top: str, below: str, ta
 
 /// A profile's small picture, the same as in the picker.
 fn draw_mark(a: App, mut v: ui.View<Msg>, pictures: [ui.ImageId], at: Option<u64>) {
+    if a.theme is .Logos {
+        let slots = a.shown_places()
+        let slot: Option<Slot> = match at { .Some(i) => .Some(slots[i].clone()), .None => .None }
+        v.stack("mark", ui.Box.fixed(38.0, 34.0)) { mut v =>
+            v.decorative()
+            draw_paint(mut v, pictures, logo_mark(at, slot, a.logo_ids().view_of()).view_of())
+        }
+        return
+    }
     let picture = (a.theme.theme().mark)(at)
     v.row("mark", ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center }) { mut v =>
         v.decorative()
@@ -1273,21 +1282,13 @@ priv fn draw_strip(a: App, mut v: ui.View<Msg>, r: ui.Rect, p: Palette) {
     let now = match a.card() { .Recent { id } => match a.recent_entry(id) { .Some(o) => o.target.clone(), .None => "" }, _ => "" }
     let under = v.hovered()
     let here = v.scope_id()
+    let ids = a.logo_ids()
     for i in 0u64..slots.len() {
         cells.push(ui.Rect.new(r.x + 20.0 + w * (i % columns).to_f32(), r.y + STRIP_ROW * (i / columns).to_f32(), w, STRIP_ROW))
         let s = slots[i]
         let over = under == here.child("pick-${i}-at").child("pick-${i}")
-        tiles.push(TileView {
-            number: if i < 9u64 && !s.hidden { .Some(i + 1u64) } else { .None }
-            // Show the name only under the pointer.
-            lines: if over { [s.profile.name.clone()] } else { [] }
-            letter: first_letter(s.profile.name)
-            browser: ""
-            badge: ""
-            availability: match s.state { .Here => .Open, .Blocked => .Blocked, _ => .Empty }
-            highlighted: s.profile.id() == now
-            hovered: over
-        })
+        // Show the name only under the pointer.
+        tiles.push(TileView { lines: if over { [s.profile.name.clone()] } else { [] }, highlighted: s.profile.id() == now, hovered: over, ..bare_tile(s, i, ids.view_of()) })
     }
     draw_paint(mut v, a.panel.pictures.view_of(), (a.theme.theme().strip)(cells.view_of(), tiles.view_of(), p).view_of())
     for i in 0u64..slots.len() {

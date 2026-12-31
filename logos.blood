@@ -1,0 +1,232 @@
+namespace pickprofile
+
+// Logos: each browser's own icon, as this Mac shows it, with a coloured letter for the profile. The
+// look a new person gets, because the icons say at once what is being chosen.
+
+priv const LOGO_MARGIN_X: f32 = 70.0
+priv const LOGO_MARGIN_TOP: f32 = 40.0
+priv const LOGO_MARGIN_BOTTOM: f32 = 96.0
+priv const LOGO_PER_ROW: u64 = 6
+priv const LOGO_ROW_H: f32 = 168.0
+priv const LOGO_LINE_H: f32 = 18.0
+priv const LOGO_TILE_W: f32 = 116.0
+
+priv const LOGO_NAME: Type = Type { pt: 15.0, weight: .Semibold }
+
+/// The icon in the picker, and in the panel and the lists.
+priv const LOGO_BIG: f32 = 72.0
+priv const LOGO_SMALL: f32 = 34.0
+
+// Picture numbers. Then come the icons, each big and small.
+priv const LOGO_LOCK: u64 = 1
+priv const LOGO_GONE: u64 = 2
+priv const LOGO_DISCS: u64 = 3
+priv const LOGO_ICONS: u64 = 9
+
+pub fn logos() -> Theme {
+    Theme {
+        id: "logos"
+        name: "Logos"
+        name_font: LOGO_NAME
+        name_width: 100.0
+        name_lines: 2
+        dark: Palette { card: 0x1F1F26, text: 0xF5F5F8, quiet: 0xB9B9C6, soft: 0x3B3B46, mark: 0xB09CFF, on_mark: 0x17142A, tick: 0xB09CFF, on_tick: 0x17142A, accent: 0x6D4DE0, on_accent: 0xFFFFFF }
+        light: Palette { card: 0xFFFFFF, text: 0x1B1B1F, quiet: 0x565661, soft: 0xE9E9EF, mark: 0x6240D8, on_mark: 0xFFFFFF, tick: 0x6240D8, on_tick: 0xFFFFFF, accent: 0x6240D8, on_accent: 0xFFFFFF }
+        plan: logos_plan
+        back: logos_card
+        // The window adds the icons, which come from macOS.
+        pictures: logos_pictures
+        paint: logos_paint
+        strip: logos_strip
+        strip_pictures: { _light => [] }
+        // `draw_mark` draws these in two layers.
+        mark: { _at => LOGO_GONE }
+        preview: { light => layer(preview_card(light), 0.0, 0.0, PREVIEW.w, PREVIEW.h, PREVIEW.w, PREVIEW.h) }
+    }
+}
+
+/// Six to a row, and the rows as even as they can be.
+priv fn logos_plan(room: Room) -> Plan {
+    let rows = std.num.max(1u64, (room.count + LOGO_PER_ROW - 1u64) / LOGO_PER_ROW)
+    let columns = std.num.max(1u64, (room.count + rows - 1u64) / rows)
+    let row_h = LOGO_ROW_H + LOGO_LINE_H * (room.lines - 1u64).to_f32()
+    let card = ui.Rect.new(LOGO_MARGIN_X, LOGO_MARGIN_TOP, std.num.max(600.0, 40.0 + (LOGO_TILE_W + 6.0) * columns.to_f32()), 164.0 + row_h * rows.to_f32() + room.top + room.bottom)
+    let slot = (card.w - 40.0) / columns.to_f32()
+    let places: Vec<ui.Rect> = []
+    for i in 0u64..room.count {
+        let x = card.x + 20.0 + slot * ((i % columns).to_f32() + 0.5)
+        places.push(ui.Rect.new(x - LOGO_TILE_W / 2.0, card.y + 90.0 + room.top + row_h * (i / columns).to_f32(), LOGO_TILE_W, row_h - 6.0))
+    }
+    Plan {
+        size: ui.Size { w: card.w + 2.0 * LOGO_MARGIN_X, h: card.h + LOGO_MARGIN_TOP + LOGO_MARGIN_BOTTOM }
+        card
+        header: ui.Rect.new(card.x + 28.0, card.y + 20.0, card.w - 56.0, 36.0)
+        footer: ui.Rect.new(card.x + 28.0, card.y + card.h - 56.0, card.w - 56.0, 46.0)
+        top: ui.Rect.new(card.x + 28.0, card.y + 60.0, card.w - 56.0, room.top)
+        ask: .Some(ui.Rect.new(card.x + 28.0, card.y + 60.0 + room.top, card.w - 56.0, 22.0))
+        bottom: ui.Rect.new(card.x + 28.0, card.y + card.h - 66.0 - room.bottom, card.w - 56.0, room.bottom)
+        places: move places
+        columns
+    }
+}
+
+priv fn logos_card(plan: Plan, light: bool) -> svg.Surface {
+    let out = card_back(plan, light, if light { "#FFFFFF" } else { "#1F1F26" }, 24.0)
+    over(mut out, on_card(plan, "<rect x='28' y='${plan.card.h - 61.0}' width='${plan.card.w - 56.0}' height='1' fill='${if light { "#E4E4EB" } else { "#3B3B46" }}'/>"), 1.0)
+    out
+}
+
+/// Dark enough for a white letter. A profile keeps its colour in every row length.
+priv fn disc_colour(i: u64) -> str {
+    match i {
+        0u64 => "#18794F"
+        1u64 => "#B25E00"
+        2u64 => "#2F5FD0"
+        3u64 => "#A8327A"
+        4u64 => "#14757A"
+        _ => "#5D6470"
+    }
+}
+
+priv fn logos_pictures(light: bool) -> Vec<svg.Surface> {
+    let (disc, sign, rim) = if light { ("#1B1B1F", "#FFFFFF", "#FFFFFF") } else { ("#F5F5F8", "#1B1B1F", "#1F1F26") }
+    let line = if light { "#6B6B78" } else { "#A3A3B0" }
+    let out: Vec<svg.Surface> = [lock_picture(disc, sign, rim, 24.0), layer("<rect x='11' y='11' width='50' height='50' rx='13' fill='none' stroke='${line}' stroke-width='2.5'/><path d='M27 36H45' stroke='${line}' stroke-width='3' stroke-linecap='round'/>", 0.0, 0.0, 72.0, 72.0, LOGO_BIG, LOGO_BIG)]
+    for i in 0u64..6u64 {
+        out.push(layer("<circle cx='15' cy='15' r='15' fill='${rim}'/><circle cx='15' cy='15' r='12.8' fill='${disc_colour(i)}'/>", 0.0, 0.0, 30.0, 30.0, 30.0, 30.0))
+    }
+    out
+}
+
+/// The icons of these browsers, in the order of `LOGO_ICONS`.
+pub fn logo_icons(ids: [str]) -> Vec<svg.Surface> needs { MacSys } {
+    let out: Vec<svg.Surface> = []
+    for id in ids {
+        out.push(app_icon(id, (LOGO_BIG * SCALE).to_u64()))
+        out.push(app_icon(id, (LOGO_SMALL * SCALE).to_u64()))
+    }
+    out
+}
+
+/// The browsers in the catalog, each once.
+pub fn App.logo_ids(a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in a.desk.catalog.slots {
+        if !out.any({ id => id == s.profile.browser.id }) {
+            out.push(s.profile.browser.id.clone())
+        }
+    }
+    out
+}
+
+/// An icon, and on its corner the profile's letter. `at` is the icon's square.
+priv fn logo(mut out: Vec<Paint>, at: ui.Rect, i: u64, t: TileView) {
+    if t.availability is .Empty {
+        out.push(.Picture { at, picture: LOGO_GONE })
+        return
+    }
+    let small = at.w < LOGO_BIG
+    out.push(.Picture { at, picture: LOGO_ICONS + 2u64 * t.logo + (if small { 1u64 } else { 0u64 }) })
+    if t.whole {
+        return
+    }
+    let d = if small { 17.0 } else { 29.0 }
+    let disc = ui.Rect.new(at.x + at.w - d * 0.80, at.y + at.h - d * 0.86, d, d)
+    out.push(.Picture { at: disc, picture: LOGO_DISCS + mark_at(i) })
+    out.push(.Words { at: disc, text: t.letter.clone(), font: Type { pt: if small { 9.0 } else { 14.0 }, weight: .Bold }, ink: 0xFFFFFF, align: .Center })
+}
+
+/// For the lists in the panel and Settings, in a room of 38 by 34.
+pub fn logo_mark(i: Option<u64>, s: Option<Slot>, ids: [str]) -> Vec<Paint> {
+    let out: Vec<Paint> = []
+    let at = ui.Rect.new(1.0, 0.0, LOGO_SMALL, LOGO_SMALL)
+    match (i, s) {
+        (.Some(k), .Some(slot)) => logo(mut out, at, k, bare_tile(slot, k, ids))
+        _ => out.push(.Picture { at, picture: LOGO_GONE })
+    }
+    out
+}
+
+priv fn logos_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<Paint> {
+    let out: Vec<Paint> = [.Picture { at: ui.Rect.new(0.0, 0.0, plan.size.w, plan.size.h), picture: 0u64 }]
+    let light = p.card == 0xFFFFFFu32
+    for i in 0u64..tiles.len() {
+        let t = tiles[i]
+        let at = plan.places[i]
+        let mid = at.x + at.w / 2.0
+        if t.highlighted {
+            out.push(.Block { at, fill: .Some(if light { 0xEEEAFDu32 } else { 0x37305Au32 }), line: .Some(p.mark), width: 2.0, radius: 16.0 })
+        } else if t.hovered {
+            out.push(.Block { at, fill: .Some(if light { 0xF3F3F7u32 } else { 0x2C2C35u32 }), line: .None, width: 0.0, radius: 16.0 })
+        }
+        let icon = ui.Rect.new(mid - LOGO_BIG / 2.0, at.y + 7.0, LOGO_BIG, LOGO_BIG)
+        logo(mut out, icon, i, t)
+        if t.availability is .Blocked {
+            out.push(.Picture { at: ui.Rect.new(icon.x - 3.0, icon.y + 1.0, 24.0, 24.0), picture: LOGO_LOCK })
+        }
+        let y = at.y + 84.0
+        if t.availability is .Empty {
+            out.push(.Words { at: ui.Rect.new(at.x, y, at.w, 20.0), text: "Empty", font: LOGO_NAME, ink: p.quiet, align: .Center })
+        } else {
+            for k in 0u64..t.lines.len() {
+                out.push(.Words { at: ui.Rect.new(at.x, y + LOGO_LINE_H * k.to_f32(), at.w, 20.0), text: t.lines[k].clone(), font: LOGO_NAME, ink: p.text, align: .Center })
+            }
+            out.push(.Badge { at: ui.Rect.new(at.x + 4.0, y + 2.0 + LOGO_LINE_H * t.lines.len().to_f32(), at.w - 8.0, 16.0), letter: "", text: t.browser.clone(), pt: 12.5, ink: p.quiet, align: .Center })
+        }
+        if t.number is .Some(n) {
+            let cap = ui.Rect.new(mid - 14.0, at.y + at.h - 32.0, 28.0, 23.0)
+            out.push(.Block { at: cap, fill: .Some(p.card), line: .Some(if light { 0xC9C9D4u32 } else { 0x5B5B68u32 }), width: 1.0, radius: 7.0 })
+            out.push(.Words { at: cap, text: "${n}", font: Type { pt: 13.5, weight: .Semibold }, ink: if paused || t.availability is .Empty { p.quiet } else { p.text }, align: .Center })
+        }
+    }
+    out
+}
+
+priv fn logos_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
+    let out: Vec<Paint> = []
+    for i in 0u64..tiles.len() {
+        let t = tiles[i]
+        let at = cells[i]
+        let mid = at.x + at.w / 2.0
+        if t.highlighted {
+            out.push(.Block { at: ui.Rect.new(mid - 24.0, at.y - 1.0, 48.0, STRIP_ROW - 6.0), fill: .Some(p.soft), line: .Some(p.mark), width: 2.0, radius: 12.0 })
+        }
+        let icon = ui.Rect.new(mid - LOGO_SMALL / 2.0, at.y + 4.0, LOGO_SMALL, LOGO_SMALL)
+        logo(mut out, icon, i, t)
+        if t.availability is .Blocked {
+            out.push(.Picture { at: ui.Rect.new(icon.x - 5.0, icon.y - 1.0, 15.0, 15.0), picture: LOGO_LOCK })
+        }
+        if t.number is .Some(n) {
+            out.push(.Words { at: ui.Rect.new(mid - 12.0, at.y + 39.0, 24.0, 16.0), text: "${n}", font: Type { pt: 11.5, weight: .Semibold }, ink: if t.availability is .Empty { p.quiet } else { p.text }, align: .Center })
+        }
+    }
+    strip_names(mut out, cells, tiles, 40.0, 38.0, 20.0, p.on_mark, p.mark)
+    out
+}
+
+priv fn preview_card(light: bool) -> str {
+    "<rect width='150' height='94' rx='12' fill='${if light { "#FFFFFF" } else { "#1F1F26" }}'/><rect x='.5' y='.5' width='149' height='93' rx='11.5' fill='none' stroke='#8A8A99'/>"
+}
+
+/// The first icons on a small card, for Settings.
+pub fn logos_preview(light: bool, icons: [svg.Surface]) -> svg.Surface {
+    let out = layer(preview_card(light), 0.0, 0.0, PREVIEW.w, PREVIEW.h, PREVIEW.w, PREVIEW.h)
+    let count = std.num.min(3u64, icons.len() / 2u64)
+    for k in 0u64..count {
+        let icon = icons[2u64 * k + 1u64]
+        let left = ((PREVIEW.w - 42.0 * count.to_f32() + 8.0) / 2.0 + 42.0 * k.to_f32()) * SCALE
+        blit(mut out, icon, left.to_u64(), (30.0 * SCALE).to_u64())
+    }
+    out
+}
+
+/// Lays a small picture over a bigger one, at this pixel.
+priv fn blit(mut dst: svg.Surface, src: svg.Surface, x: u64, y: u64) {
+    let whole = svg.Surface { width: dst.width, height: dst.height, pixels: Vec.filled<u8>(dst.pixels.len(), 0u8) }
+    for row in 0u64..src.height {
+        for i in 0u64..(src.width * 4u64) {
+            whole.pixels[((y + row) * dst.width + x) * 4u64 + i] = src.pixels[row * src.width * 4u64 + i]
+        }
+    }
+    over(mut dst, whole, 1.0)
+}

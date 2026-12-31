@@ -1,12 +1,12 @@
 # PickProfile
 
-Click a link in Messages, Mail or Slack, press a number, and it opens in the right browser profile. [Website and video](https://pickprofile.pages.dev)
+Open links in the right browser and profile. Click a link in Slack, Mail or Messages, press a number, and it opens in Work Chrome, Personal Chrome, Safari or another browser. [Website and video](https://pickprofile.pages.dev)
 
-![The picker: six profiles, each with a number](docs/picker.png)
+![The picker: Personal, Work and Family in Chrome, and Safari, each with a number](docs/picker.png)
 
-A free browser profile picker for the Mac menu bar, written in [Blood](https://github.com/anomalyco/blood).
+A free Mac app, written in [Blood](https://github.com/anomalyco/blood). It is the same kind of app as Choosy and Velja. They do more; this one is free, open source and simple. With one browser and one profile you don't need it.
 
-**Early version.** The automatic checks pass, but nobody has used it every day yet. It is not notarized by Apple.
+**Early version.** The automatic checks pass, but nobody has used it every day yet.
 
 ## What it does
 
@@ -14,10 +14,10 @@ A free browser profile picker for the Mac menu bar, written in [Blood](https://g
 - **Asks again when you want.** Hold Fn while you click a link, until the picker shows.
 - **Loses nothing.** Close the picker and the link waits in the menu bar for a day.
 - **Fixes mistakes.** Open the panel (⌃⌘L) and send the last link to another profile. One more click changes its rule.
-- **Fast.** About 34 ms from the link to a finished picker, and about 0.1% of one processor core while it waits (measured on an M1 Max).
-- **Ten looks**, each in light and dark.
+- **Fast.** About 35 ms from the link to a finished picker, and about 0.1% of one processor core while it waits (measured on an M1 Max).
+- **Shows your browsers' own icons.** Ten more looks are in Settings, each in light and dark.
 
-![All ten looks](docs/looks.png)
+![The ten other looks](docs/looks.png)
 
 ## What it needs
 
@@ -30,14 +30,13 @@ A free browser profile picker for the Mac menu bar, written in [Blood](https://g
 ## Install
 
 1. Download [PickProfile.dmg](https://github.com/safoinme/pickprofile/releases/latest/download/PickProfile.dmg), open it and drag PickProfile onto Applications.
-2. Open PickProfile. macOS says it could not check it, because this version is not notarized by Apple. Choose **Done**.
-3. Open System Settings > Privacy & Security, scroll down to PickProfile and choose **Open Anyway**. You do this once for each version.
+2. Open PickProfile. macOS asks because it came from the internet. Choose **Open**. It is notarized by Apple.
 
 To check the download first, compare `shasum -a 256 PickProfile.dmg` with `PickProfile.dmg.sha256` on the [release page](https://github.com/safoinme/pickprofile/releases/latest). You can also [build it yourself](#build-it).
 
 If you are updating, quit PickProfile first; your rules and settings stay.
 
-The first window shows your profiles. **Open my links here** makes PickProfile the app that receives web links; macOS asks you to confirm.
+The first window shows your profiles. **Open my links here** makes PickProfile the app that receives web links; macOS asks to make it your default browser. You still browse in Chrome or Safari.
 
 ## Stop using it
 

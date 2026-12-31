@@ -8,6 +8,7 @@ extern service MacSys {
     fn own_id(mut buf: [u8]) -> i64 = "pickprofile_own_id"
     fn app_installed(id: [u8]) -> i32 = "pickprofile_app_installed"
     fn app_name(id: [u8], mut buf: [u8]) -> i64 = "pickprofile_app_name"
+    fn app_icon(id: [u8], side: i32, mut buf: [u8]) = "pickprofile_app_icon"
     fn list_browsers(mut buf: [u8]) -> i64 = "pickprofile_list_browsers"
     fn number_keys(mut buf: [u8]) -> i64 = "pickprofile_number_keys"
     fn typing(mut since_key: u64, mut since_click: u64, mut down: i32) = "pickprofile_typing"
@@ -104,6 +105,14 @@ priv fn native_text(fill: (mut [u8]) -> i64) -> str {
         return std.text.from_utf8_slice(raw.view_of()[0u64..n.to_u64()]) catch { std.Malformed { .. } => "" }
     }
     ""
+}
+
+/// An app's icon as macOS shows it, or macOS's plain one while the app is away.
+pub fn app_icon(id: str, side: u64) -> svg.Surface needs { MacSys } {
+    let pixels = Vec.filled<u8>(side * side * 4u64, 0u8)
+    let name = std.bytes.of_str(id)
+    MacSys.app_icon(name.view_of(), side.to_i32(), mut pixels.items.slice_mut(0u64, side * side * 4u64))
+    svg.Surface { width: side, height: side, pixels: move pixels }
 }
 
 /// Every link macOS has delivered, in order. Anything that is not a web address is dropped.

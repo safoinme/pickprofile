@@ -153,7 +153,7 @@ priv fn cap_width(mut v: ui.View<Msg>, text: str) -> f32 { v.measure_text(text, 
 fn first_letter(name: str) -> str { if name.is_empty() { "" } else { name[0u64..std.text.next_grapheme(name, 0u64)].upper() } }
 
 /// Stands under a browser that opens as a whole.
-pub const WHOLE: str = "Last used one"
+pub const WHOLE: str = "Browser"
 
 pub fn browser_line(p: BrowserProfile) -> str {
     match p.browser.kind {
@@ -188,7 +188,7 @@ priv fn App.tiles(a: App, mut v: ui.View<Msg>, plan: Plan, slots: [Slot]) -> Vec
     if slots.len() > 6u64 && t.list_width > 0.0 {
         t.name_width = t.list_width
     }
-    let out = plain_tiles(mut v, slots, t, a.now)
+    let out = plain_tiles(mut v, slots, t, a.now, a.logo_ids().view_of())
     let under = v.hovered()
     let here = v.scope_id()
     for i in 0u64..slots.len() {
@@ -473,6 +473,9 @@ priv fn draw_card(a: App, mut v: ui.View<Msg>, plan: Plan, front: WaitingLink, l
     let tiles = a.tiles(mut v, plan, slots.view_of())
     draw_paint(mut v, a.pictures.view_of(), (t.paint)(plan, tiles.view_of(), a.picker.paused, p).view_of())
     draw_header(a, mut v, plan, front, link, p.lying_on(p.header))
+    if plan.ask is .Some(r) {
+        place(mut v, "ask", r, .Start) { mut v => v.text("t", if a.picker.all.is_empty() { "Open this link in" } else { "Open these links in" }, ink(mut v, NOTE, p.quiet)) }
+    }
     draw_above(a, mut v, plan.top, p)
     for k in 0u64..plan.ground.len() {
         let g = plan.ground[k]
@@ -503,7 +506,7 @@ priv fn App.hints(a: App) -> bool { a.picker.hint && a.picker.all.is_empty() && 
 
 priv fn draw_hint(mut v: ui.View<Msg>, r: ui.Rect, p: Palette) {
     let quiet = ink(mut v, NOTE, p.quiet)
-    place(mut v, "hint", r, .Start) { mut v => v.text("t", "Press a number. Hold ⌘ to always use that profile for this site.", quiet) }
+    place(mut v, "hint", r, .Start) { mut v => v.text("t", "Press a number. Hold ⌘ as well to save the choice below.", quiet) }
 }
 
 /// The clear button over a tile: the only part of it that can be clicked or is read aloud.
@@ -675,7 +678,10 @@ priv fn draw_footer(a: App, mut v: ui.View<Msg>, r: ui.Rect, front: WaitingLink,
             }
         } else if a.picker_key(front) is .Some(key) {
             let whole = a.always_words(key)
-            let text = fit(mut v, whole, font(NOTE), r.w - right - 50.0 - cap_width(mut v, "⌘") - (if a.has_scopes(front) { 26.0 } else { 0.0 }), false)
+            let wide = r.w - right - 50.0 - cap_width(mut v, "⌘") - (if a.has_scopes(front) { 26.0 } else { 0.0 })
+            // Where a rule starts matters more than the last word, and more than the end of a long address.
+            let short = if v.measure_text(whole, font(NOTE)) <= wide { whole.clone() } else { a.short_always(key, { site, left => fit(mut v, site, font(NOTE), wide - v.measure_text(left, font(NOTE)), false) }) }
+            let text = fit(mut v, short, font(NOTE), wide, false)
             control(a, mut v, "always", .Always, whole, p) { mut v =>
                 v.describe_switch(ticked)
                 check(mut v, ticked, p)

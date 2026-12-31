@@ -142,9 +142,12 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
     MacSys.no_shadow(small.view_of())
 
     let drawn: Option<(Plan, ThemeId, bool)> = .None
-    let look: Option<(ThemeId, bool)> = .None
-    let set_up: Option<bool> = .None
-    let previewed: Option<bool> = .None
+    let look: Option<(ThemeId, bool, Vec<str>)> = .None
+    let set_up: Option<(bool, Vec<str>)> = .None
+    let previewed: Option<(bool, Vec<str>)> = .None
+    // The browsers' icons, asked for again only when a browser comes or goes.
+    let icons: Vec<svg.Surface> = []
+    let icons_of: Vec<str> = []
     let shelved: Option<(Plan, bool)> = .None
     let shaded: Option<(ui.Size, bool)> = .None
     let icon: i32 = -1
@@ -173,9 +176,18 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
             drawn = .Some((plan.clone(), a.theme, a.dark))
             r.invalidate(0u64)
         }
-        if look != .Some((a.theme, a.dark)) {
+        let browsers = a.logo_ids()
+        if icons_of != browsers {
+            icons = logo_icons(browsers.view_of())
+            icons_of = browsers.clone()
+        }
+        let needed = if a.theme is .Logos { browsers.clone() } else { [] }
+        if look != .Some((a.theme, a.dark, needed.clone())) {
             let t = a.theme.theme()
             let pictures = (t.pictures)(!a.dark)
+            if a.theme is .Logos {
+                pictures.append_move(icons.clone())
+            }
             let ids = a.pictures.clone()
             let _ = r.with_window(0u64) { mut w =>
                 let _ = w.set_glass(clear(a.dark))
@@ -193,31 +205,32 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
             let last = a.prefs.pictures.clone()
             let _ = r.with_window(4u64) { mut w => show_pictures(mut w, mut last, 1u64, pictures.view_of()) }
             a.prefs.pictures = move last
-            look = .Some((a.theme, a.dark))
+            look = .Some((a.theme, a.dark, needed.clone()))
             r.invalidate_all()
         }
-        if a.setup.visible && set_up != .Some(a.dark) {
+        if a.setup.visible && set_up != .Some((a.dark, browsers.clone())) {
             let ids = a.setup.pictures.clone()
-            let pictures = pegs_pictures(!a.dark)
+            let pictures = (ThemeId.Logos.theme().pictures)(!a.dark)
+            pictures.append_move(icons.clone())
             let _ = r.with_window(3u64) { mut w => show_pictures(mut w, mut ids, 1u64, pictures.view_of()) }
             a.setup.pictures = move ids
-            set_up = .Some(a.dark)
+            set_up = .Some((a.dark, browsers.clone()))
             r.invalidate(3u64)
         }
-        if a.prefs.visible && previewed != .Some(a.dark) {
+        if a.prefs.visible && previewed != .Some((a.dark, browsers.clone())) {
             let pictures: Vec<svg.Surface> = []
             for t in all_themes() {
-                pictures.push((t.theme().preview)(!a.dark))
+                pictures.push(if t is .Logos { logos_preview(!a.dark, icons.view_of()) } else { (t.theme().preview)(!a.dark) })
             }
             let ids = a.prefs.previews.clone()
             let _ = r.with_window(4u64) { mut w => show_pictures(mut w, mut ids, 0u64, pictures.view_of()) }
             a.prefs.previews = move ids
-            previewed = .Some(a.dark)
+            previewed = .Some((a.dark, browsers.clone()))
             r.invalidate(4u64)
         }
         let home = measured(mut measure) { mut v => a.setup_plan(mut v) }
         if a.setup.visible && shelved != .Some((home.clone(), a.dark)) {
-            let shelf: Vec<svg.Surface> = [pegs_shelf(home, !a.dark)]
+            let shelf: Vec<svg.Surface> = [layer("", 0.0, 0.0, 1.0, 1.0, 1.0, 1.0)]
             let ids = a.setup.pictures.clone()
             let _ = r.with_window(3u64) { mut w => show_pictures(mut w, mut ids, 0u64, shelf.view_of()) }
             a.setup.pictures = move ids

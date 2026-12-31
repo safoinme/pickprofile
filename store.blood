@@ -90,7 +90,7 @@ pub struct Settings {
     /// The letter that opens the panel with ⌃⌘, or `off`. Empty means L.
     pub shortcut: str = ""
     pub quit_quietly: bool = false
-    /// `Theme.id`. Empty means Pegs.
+    /// `Theme.id`. Empty means Logos.
     pub theme: str = ""
 }
 

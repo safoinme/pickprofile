@@ -205,13 +205,6 @@ fn pegs_wall(plan: Plan, light: bool) -> svg.Surface {
     out
 }
 
-/// For setup, which always looks like Pegs. There the rails run from edge to edge.
-fn pegs_shelf(plan: Plan, light: bool) -> svg.Surface {
-    let out = layer("", 0.0, 0.0, plan.size.w, plan.size.h, plan.size.w, plan.size.h)
-    add_rails(mut out, plan, light, 0.0 - 20.0, plan.size.w + 40.0)
-    out
-}
-
 priv fn add_rails(mut out: svg.Surface, plan: Plan, light: bool, x: f32, wide: f32) {
     let w = plan.size.w
     let h = plan.size.h
