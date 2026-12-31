@@ -107,7 +107,7 @@ priv fn head(f: Files, style: str, mode: str) -> str {
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="A work link in Slack. PickProfile asks which browser or profile opens it: Personal, Work, Family or Safari.">
-<meta name="theme-color" content="#f4f4fa" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#f6f2ee" media="(prefers-color-scheme:light)">
 <meta name="theme-color" content="#1a1927" media="(prefers-color-scheme:dark)">
 <meta name="twitter:card" content="summary_large_image">
 "##)
