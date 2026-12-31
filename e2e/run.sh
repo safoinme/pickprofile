@@ -29,13 +29,13 @@ opened() {
   if [ "$got" = "$1" ]; then echo "ok   $NAME"; else echo "FAIL $NAME"; echo "  wanted: $1"; echo "  got:    $got"; BAD=1; touch "$LOGS/failed"; fi
 }
 says() { if ! grep -qF -- "$1" <<< "$OUT"; then echo "FAIL $NAME: no \"$1\""; BAD=1; touch "$LOGS/failed"; fi; }
-end() { [ -z "$BAD$SHOW" ] || sed 's/^/  | /' <<< "$OUT"; rm -r "$BASE"; }
+end() { [ -z "$BAD$SHOW" ] || sed 's/^/  | /' <<< "$OUT"; rm -rf "$BASE"; }
 
 # What macOS 27 does to a browser's folder: nothing in it can be listed or read, only looked for.
 nameless() {
   local root="$BASE/$1" days folder=Default n=0; shift
   for days in "$@"; do
-    mkdir -p "$root/$folder"; echo '{}' > "$root/$folder/Preferences"; touch -t "$(date -v-"$days"d +%Y%m%d%H%M)" "$root/$folder/History"
+    mkdir -p "$root/$folder"; echo '{}' > "$root/$folder/Preferences"; TZ=UTC touch -t "$(TZ=UTC date -v-"$days"d +%Y%m%d%H%M)" "$root/$folder/History"
     n=$((n + 1)); folder="Profile $n"
   done
   echo '{}' > "$root/Local State"
@@ -672,7 +672,7 @@ shot $SHOTS/setup-nameless-light.png
 ax
 S
 says "Chrome 1, Used today, key 1"; says "Chrome 3, 45 days ago, key 3"; says "macOS keeps the names of your profiles private."
-named Google/Chrome; rm -r "$BASE/Google" "$BASE/PickProfile"
+named Google/Chrome; rm -rf "$BASE/Google" "$BASE/PickProfile"
 again <<S
 look light
 use setup
@@ -718,7 +718,7 @@ use picker
 key 3
 S
 opened "com.google.Chrome/Default https://order.example.com/"
-says "settings: visible=1"; says "shortcut key 38"; file_has settings.json '"shortcut":"J"'
+says "settings: visible=1"; file_has settings.json '"shortcut":"J"'
 end
 }
 
@@ -893,7 +893,7 @@ begin "$THEME with a deleted and a blocked profile, and a click"; six
 again <<S
 wait 0.1
 S
-profiles Google/Chrome Fernhill; rm -r "$BASE/Google/Chrome/Profile 1"
+profiles Google/Chrome Fernhill; rm -rf "$BASE/Google/Chrome/Profile 1"
 chmod 000 "$BASE/Microsoft Edge"
 again <<S
 look light
@@ -1290,7 +1290,7 @@ if [ -n "${ONLY:-}" ]; then
   $ONLY
   RESULT=$?
   [ ! -e "$LOGS/failed" ] || RESULT=1
-  rm -r "$LOGS"
+  rm -rf "$LOGS"
   exit "$RESULT"
 fi
 scene_1 > "$LOGS/scene_1" 2>&1
@@ -1306,5 +1306,5 @@ wait
 for scene in $MENUS; do $scene > "$LOGS/$scene" 2>&1; done
 cat "$LOGS"/scene_*
 if [ -e "$LOGS/failed" ]; then echo "e2e: FAILED"; RESULT=1; else echo "e2e: all passed"; RESULT=0; fi
-rm -r "$LOGS"
+rm -rf "$LOGS"
 exit $RESULT

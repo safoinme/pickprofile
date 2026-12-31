@@ -14,6 +14,7 @@
   <key>CFBundleVersion</key><string>2</string>
   <key>LSUIElement</key><true/>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>NSHumanReadableCopyright</key><string>© 2026 safoinme. MIT licence.</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>CFBundleURLTypes</key>
   <array>

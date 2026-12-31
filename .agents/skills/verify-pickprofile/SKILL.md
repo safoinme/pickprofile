@@ -20,12 +20,10 @@ App: `e2e/run.sh` sends links, keys and clicks to the test copy, which has its o
 Everything that would change the Mac (link handler, login item, shortcut key, Finder) has a stand-in in `e2e/drive.m`. A new call of that kind needs one before the test copy runs.
 
 ## Safety
-Never touch `~/Library/Application Support/PickProfile`, `~/.config/profile-picker` or the Mac's default link handler. Changing the handler needs the owner's yes each time.
+Never touch `~/Library/Application Support/PickProfile` or the Mac's default link handler. Changing the handler needs the owner's yes each time.
 
 ## Evidence
 The last line of `blood test`, the last line of `e2e/run.sh`, and a screenshot per window. Keep it outside the repository.
 
 ## Cleanup
 Tests remove their own temporary folders. Stop only what you started, by process ID.
-
-Features: [features/README.md](features/README.md)
