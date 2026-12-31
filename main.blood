@@ -123,6 +123,9 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
     fit_window(SETTINGS_TITLE, SETTINGS_SIZE)
     a.check_role()
     let _ = set_shortcut(a.shortcut_letter())
+    if a.role {
+        a.finish_setup()
+    }
     if !a.setup_done {
         a.open_setup()
         a.before = a.before_name()
@@ -145,13 +148,15 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
     let shelved: Option<(Plan, bool)> = .None
     let shaded: Option<(ui.Size, bool)> = .None
     let icon: i32 = -1
+    // Turns in a row with nothing on screen and nothing to do.
+    let quiet: u64 = 0
     let _ = r.send(mut a, 0u64, .Tick, { mut a, move m, mut c => a.update(move m, mut c) })
     loop {
         loop {
             let .Some(action) = take_action() else { break }
+            quiet = 0u64
             let _ = r.send(mut a, 0u64, .Mac { action }, { mut a, move m, mut c => a.update(move m, mut c) })
         }
-        let _ = r.send(mut a, 0u64, .Links, { mut a, move m, mut c => a.update(move m, mut c) })
         measure.advance_measure_frame()
         plan = measured(mut measure) { mut v => a.plan(mut v) }
         if a.picker.reveal {
@@ -252,6 +257,13 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
             r.invalidate(2u64)
         }
         let panel = panel_spec(a, size)
+        // Blood looks for work 60 times a second while an app has several windows, even hidden ones. That would
+        // cost battery all day, so sleep here. The last changes have reached the windows after a few turns.
+        let shown = a.picker.visible || a.panel.visible || a.setup.visible || a.prefs.visible || !a.notice.text.is_empty()
+        quiet = if shown { 0u64 } else { quiet + 1u64 }
+        if quiet > 5u64 {
+            MacSys.rest(30.0)
+        }
         let more = r.next(
             mut a,
             { a, mut sh =>

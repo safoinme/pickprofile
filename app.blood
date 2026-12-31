@@ -22,7 +22,6 @@ pub enum Stop {
 
 @derive(Eq, Show)
 pub enum Msg {
-    Links
     Mac { action: MacAction }
     Panel { msg: PanelMsg }
     Home { msg: HomeMsg }
@@ -265,7 +264,7 @@ pub fn App.ask(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } 
         a.picker.visible = true
         a.keys = number_keys()
     }
-    a.picker.why = match a.desk.decide_waiting(link) { .Ask { why } => why.clone(), .Open { .. } => .NoRule }
+    a.picker.why = a.why_ask(link)
     a.picker.trouble = a.trouble(a.picker.why)
     // Say where a rule leads by showing it, even when the person hid that profile.
     if a.picker.why is .Forced { target, .. } && a.desk.catalog.find(target) is .Some(slot) {
@@ -685,11 +684,17 @@ pub fn App.undo(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys }
     }
 }
 
-/// Asks afresh when another link came to the front than the one before.
+/// Asks afresh when another link came to the front than the one before, or when the reason to ask changed.
 priv fn App.keep_front(mut a: App, front: Option<WaitingLink>, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } {
-    if a.front() != front {
+    let now = a.front()
+    let same = match now { .Some(link) => !a.picker.visible || a.why_ask(link) == a.picker.why, .None => true }
+    if now != front || !same {
         a.ask(mut cmds)
     }
+}
+
+priv fn App.why_ask(a: App, link: WaitingLink) -> AskWhy needs { std.sys.Fs } {
+    match a.desk.decide_waiting(link) { .Ask { why } => why.clone(), .Open { .. } => .NoRule }
 }
 
 priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
@@ -699,22 +704,6 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
         return
     }
     match msg {
-        .Links => {
-            let front = a.front()
-            let arrived = take_links()
-            if arrived.is_empty() {
-                return
-            }
-            a.desk.refresh_profiles(now_seconds())
-            // Nothing may take the keyboard from someone typing in PickProfile itself.
-            let naming = !a.prefs.naming.is_empty() && has_keys(SETTINGS_TITLE)
-            let busy = naming || (a.panel.visible && (!a.panel.typed.is_empty() || !a.panel.filter.is_empty() || a.panel.page is .Edit))
-            a.desk.receive(move arrived, now_seconds(), busy)
-            // A link already on screen stays, with its highlight; new ones wait behind it.
-            if a.front() != front || !a.picker.visible {
-                a.ask(mut cmds)
-            }
-        }
         .Mac { action } => match action {
             .LookChanged => {
                 a.dark = MacSys.is_dark() == 1i32
@@ -735,6 +724,22 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
             .TogglePanel => a.panel_update(.Toggle, mut cmds)
             .ShowPanel => a.panel_update(.Show, mut cmds)
             .PanelLostKeys => a.panel_update(.LostKeys, mut cmds)
+            .LinksCame => {
+                let front = a.front()
+                let arrived = take_links()
+                if arrived.is_empty() {
+                    return
+                }
+                a.desk.refresh_profiles(now_seconds())
+                // Nothing may take the keyboard from someone typing in PickProfile itself.
+                let naming = !a.prefs.naming.is_empty() && has_keys(SETTINGS_TITLE)
+                let busy = naming || (a.panel.visible && (!a.panel.typed.is_empty() || !a.panel.filter.is_empty() || a.panel.page is .Edit))
+                a.desk.receive(move arrived, now_seconds(), busy)
+                // A link already on screen stays, with its highlight; new ones wait behind it.
+                if a.front() != front || !a.picker.visible {
+                    a.ask(mut cmds)
+                }
+            }
         }
         .Home { msg: one } => a.home_update(one, mut cmds)
         .Panel { msg: one } => a.panel_update(one, mut cmds)

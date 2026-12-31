@@ -30,7 +30,7 @@ bool (*pickprofile_is_key)(NSWindow *) = pp_is_key;
 
 // Shared with MacAction in mac.blood.
 enum { HP_LOOK_CHANGED = 1, HP_WOKE = 2, HP_QUIT = 3, HP_SCREENS_CHANGED = 4, HP_TOGGLE_PANEL = 5, HP_SHOW_PANEL = 6,
-       HP_PANEL_LOST_KEYS = 7, HP_ROLE_ANSWERED = 8 };
+       HP_PANEL_LOST_KEYS = 7, HP_ROLE_ANSWERED = 8, HP_LINKS_CAME = 9 };
 
 static void pp_push(int32_t action) {
     [pp_actions addObject:@(action)];
@@ -102,7 +102,7 @@ bool (*pickprofile_set_key)(uint32_t) = pp_set_key;
 static void pp_reveal(NSURL *file) { [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[file]]; }
 void (*pickprofile_reveal)(NSURL *) = pp_reveal;
 static double pp_panel_lost = -1;
-static int32_t pp_click_command;
+static double pp_command_click = -1;
 
 static NSWindow *pp_window(const uint8_t *title, size_t len) {
     for (NSWindow *w in NSApp.windows) if ([w.title isEqualToString:pp_text(title, len)]) return w;
@@ -121,7 +121,7 @@ static NSWindow *pp_window(const uint8_t *title, size_t len) {
         && [app.bundleURL.path rangeOfString:@".app/Contents/"].location == NSNotFound;
     BOOL fn = (pickprofile_flags(kCGEventSourceStateCombinedSessionState) & kCGEventFlagMaskSecondaryFn) != 0;
     [pp_links addObject:[NSString stringWithFormat:@"%d\t%@\t%@", fn, real ? (app.bundleIdentifier ?: @"") : @"", url]];
-    pp_wake();
+    pp_push(HP_LINKS_CAME);
 }
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     (void)path; (void)object; (void)change; (void)context;
@@ -169,7 +169,7 @@ void pickprofile_install(void) {
                 });
             }];
         [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp handler:^NSEvent *(NSEvent *e) {
-            pp_click_command = (e.modifierFlags & NSEventModifierFlagCommand) ? 1 : 0;
+            pp_command_click = (e.modifierFlags & NSEventModifierFlagCommand) ? NSProcessInfo.processInfo.systemUptime : -1;
             return e;
         }];
         [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
@@ -490,8 +490,18 @@ void pickprofile_on_top(const uint8_t *title, size_t len) {
     }
 }
 
-// Whether ⌘ was down at the last click, even if it was let go since.
-int32_t pickprofile_click_command(void) { return pp_click_command; }
+// Whether ⌘ was down at the click that is being handled, even if it was let go since. A button pressed with
+// the keyboard makes no click, so an old one must not count.
+int32_t pickprofile_click_command(void) {
+    return pp_command_click >= 0 && NSProcessInfo.processInfo.systemUptime - pp_command_click < 1 ? 1 : 0;
+}
+
+// Sleeps until macOS has something for PickProfile, and leaves it for Blood to take.
+void pickprofile_rest(double seconds) {
+    @autoreleasepool {
+        [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:seconds] inMode:NSDefaultRunLoopMode dequeue:NO];
+    }
+}
 
 void pickprofile_fit_window(const uint8_t *title, size_t len, float w, float h) {
     @autoreleasepool {

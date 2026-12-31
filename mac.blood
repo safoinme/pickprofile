@@ -40,6 +40,7 @@ extern service MacSys {
     fn bring_forward(title: [u8]) = "pickprofile_bring_forward"
     fn own_path(mut buf: [u8]) -> i64 = "pickprofile_own_path"
     fn set_icon(state: i32) = "pickprofile_set_icon"
+    fn rest(seconds: f64) = "pickprofile_rest"
 }
 
 /// Codes match `mac_host.m`.
@@ -54,6 +55,7 @@ pub enum MacAction {
     PanelLostKeys
     /// macOS answered who opens links.
     RoleAnswered
+    LinksCame
 }
 
 @derive(Eq, Show)
@@ -84,6 +86,7 @@ pub fn take_action() -> Option<MacAction> needs { MacSys } {
         6i32 => .Some(.ShowPanel)
         7i32 => .Some(.PanelLostKeys)
         8i32 => .Some(.RoleAnswered)
+        9i32 => .Some(.LinksCame)
         _ => .None
     }
 }

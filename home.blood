@@ -124,6 +124,14 @@ priv fn App.take_links_here(mut a: App) needs { std.sys.Fs, MacSys } {
     MacSys.take_role()
 }
 
+/// Links come here, so setup need not open by itself again.
+pub fn App.finish_setup(mut a: App) needs { std.sys.Fs } {
+    if !a.setup_done {
+        a.setup_done = true
+        let _ = a.desk.change_settings({ mut s => s.setup_done = true })
+    }
+}
+
 pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
     match msg {
         .CloseSetup => { a.setup.visible = false }
@@ -137,8 +145,11 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
             a.desk.refresh_profiles(now_seconds())
             a.check_role()
             a.prefs.visible = true
-            a.prefs.page = .Main
-            a.prefs.note = ""
+            // Someone in the middle of leaving finds the page again.
+            if !(a.prefs.page is .Leaving) && !(a.prefs.page is .Left && !a.some_role) {
+                a.prefs.page = .Main
+                a.prefs.note = ""
+            }
             a.prefs.naming = ""
             a.raise = SETTINGS_TITLE
             a.close_panel()
@@ -154,11 +165,12 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
         }
         .RoleAnswered => {
             a.check_role()
+            if a.role {
+                a.finish_setup()
+            }
             if a.setup.visible && a.role && !(a.setup.page is .Ready) {
                 a.setup.page = .Ready
                 a.setup.note = ""
-                a.setup_done = true
-                let _ = a.desk.change_settings({ mut s => s.setup_done = true })
             } else if a.setup.page is .Waiting {
                 a.setup.page = .Profiles
                 a.setup.note = if a.some_role { "Only some of your links come to PickProfile now. Try again." } else { "Your links still open in ${a.holder_name}. You can change this any time." }
@@ -570,8 +582,8 @@ priv fn switch_row(mut v: ui.View<Msg>, key: str, text: str, on: bool, n: Pen, m
 }
 
 priv fn switch_picture(mut v: ui.View<Msg>, on: bool, p: Palette) {
-    let track = v.style(ui.Style { bg: .Some(rgb(if on { p.accent } else { 0x8E9996u32 })), corners: .Circle, radius: 11.0, pad: ui.Insets.xy(2.0, 0.0) })
-    let knob = v.style(ui.Style { bg: .Some(rgb(if on { p.on_accent } else { 0xFFFFFFu32 })), corners: .Circle, radius: 9.0 })
+    let track = v.style(ui.Style { bg: .Some(rgb(if on { p.accent } else { p.quiet })), corners: .Circle, radius: 11.0, pad: ui.Insets.xy(2.0, 0.0) })
+    let knob = v.style(ui.Style { bg: .Some(rgb(if on { p.on_accent } else { p.card })), corners: .Circle, radius: 9.0 })
     v.row("track", ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: if on { ui.Justify.End } else { ui.Justify.Start }, style: track }) { mut v =>
         v.row("knob", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: knob }) { mut v => v.decorative() }
     }
@@ -611,7 +623,6 @@ pub fn draw_settings(a: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 113u32 }, ui.Mods { cmd: true }, .Mac { action: .Quit })
     v.key(.Char { ch: 119u32 }, ui.Mods { cmd: true }, .Home { msg: .CloseSettings })
     if !a.prefs.naming.is_empty() {
-        v.key(.Enter, ui.Mods {}, .Home { msg: .SaveName })
         v.key(.Escape, ui.Mods {}, .Home { msg: .KeepName })
     }
     v.col("settings", ui.Box { w: .Fixed { pt: SETTINGS_SIZE.w }, h: .Fixed { pt: SETTINGS_SIZE.h }, style: back }) { mut v =>
@@ -669,7 +680,7 @@ priv fn settings_page(a: App, mut v: ui.View<Msg>, n: Pen) {
     let keys = if letter == "off" { "No shortcut" } else { "⌃⌘${letter}" }
     menu_setting(mut v, "shortcut", "Open the panel with", keys, n, .Home { msg: .Shortcut })
     low_gap(mut v, "g3", 6.0)
-    said(mut v, "fn", "Hold Fn while clicking a link to choose where it opens.", n.quiet)
+    said(mut v, "fn", "Hold Fn while you click a link, until PickProfile asks where to open it.", n.quiet)
 
     heading(mut v, "leaving", "Leaving", big)
     v.row("leave", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: LINE_ROW }, align: .Center }) { mut v =>
@@ -689,7 +700,7 @@ priv fn settings_page(a: App, mut v: ui.View<Msg>, n: Pen) {
         text_button(mut v, "privacy", "Privacy", n, .Text, .Home { msg: .Privacy })
     }
     if a.prefs.privacy {
-        said(mut v, "private", "PickProfile keeps your rules and settings on this Mac. The last 10 opened links are held in memory and forgotten when you quit. Links you have not opened are kept for up to a day. Nothing is sent anywhere.", n.quiet)
+        said(mut v, "private", "PickProfile has no code that uses the network. Rules and settings are files on this Mac, and so is a link until it opens. Links you do not open are deleted after a day, or when PickProfile next starts. The last 10 opened links are held in memory and forgotten when you quit.", n.quiet)
     }
 }
 
@@ -788,6 +799,7 @@ priv fn profile_row(a: App, mut v: ui.View<Msg>, s: Slot, number: u64, n: Pen) {
         if a.prefs.naming == id {
             let st = v.style(ui.Style { bg: .Some(rgb(n.p.soft)), color: .Some(rgb(if a.prefs.draft.is_empty() { n.p.quiet } else { n.p.text })), corners: .Squircle, radius: 8.0, font: font(Type { pt: 14.0 }), pad: ui.Insets.xy(8.0, 0.0) })
             v.field("name-field", "What do you call ${s.profile.name}?", a.prefs.draft, ui.FieldSpec { w: .Fixed { pt: 226.0 }, h: .Fixed { pt: 32.0 }, style: st }) { move t => .Home { msg: .Draft { text: t } } }
+            v.on_key(.Enter, ui.Mods {}, .Home { msg: .SaveName })
             v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
             text_button(mut v, "save", "Save", n, .Main, .Home { msg: .SaveName })
             space(mut v, "s4", 6.0)

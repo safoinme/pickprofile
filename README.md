@@ -11,7 +11,7 @@ A free browser profile picker for the Mac menu bar, written in [Blood](https://g
 ## What it does
 
 - **Asks once, then remembers.** Hold ⌘ while you choose and that site always opens there. A rule can cover a whole site, part of it, or only links from one app.
-- **Asks again when you want.** Hold Fn while you click a link.
+- **Asks again when you want.** Hold Fn while you click a link, until the picker shows.
 - **Loses nothing.** Close the picker and the link waits in the menu bar for a day.
 - **Fixes mistakes.** Open the panel (⌃⌘L) and send the last link to another profile. One more click changes its rule.
 - **Nine looks**, each in light and dark.
@@ -45,14 +45,16 @@ The first window shows your profiles. **Open my links here** makes PickProfile t
 
 ## Stop using it
 
-1. Click the menu bar icon, then **Settings…**, then **Stop using PickProfile…**. Your links go back to the browser you choose.
+1. Click the menu bar icon, then **Settings…**, then **Stop using PickProfile…**. Your links go back to the browser you choose. Tick **Also delete** there to remove your rules, settings and saved links.
 2. Quit it and move it to the Trash.
 
 If you already deleted it: System Settings > Desktop & Dock > Default web browser, and choose your browser.
 
 ## Privacy
 
-It looks for which browser profiles exist and when each was last used, and reads their names where macOS allows it. It does not read your history, passwords or pages. It has no code that uses the network. Rules, settings and links you have not opened yet are files in `~/Library/Application Support/PickProfile`, which other accounts on the Mac cannot open. The last ten opened links are only kept in memory.
+It looks for which browser profiles exist and when each was last used, and reads their names where macOS allows it. It does not read your history, passwords or pages. It has no code that uses the network; your browser gets the link, and nobody else.
+
+Rules and settings are files in `~/Library/Application Support/PickProfile`, which other accounts on the Mac cannot open. A link is saved there when you click it, so a crash cannot lose it, and removed once your browser has it. Links you do not open are deleted after a day, or when PickProfile next starts. The last ten opened links are only kept in memory.
 
 ## Build it
 
