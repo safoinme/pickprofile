@@ -67,22 +67,46 @@ priv fn blur_pass(mut a: Vec<u8>, mut line: Vec<u32>, count: u64, len: u64, step
 }
 
 /// The silhouette of `src` moved down `dy` points, blurred by `sigma` points and filled with `rgb`.
+/// Only the rows the blur can reach are worked on; the rest stay clear.
 fn shadow(src: svg.Surface, dy: f32, sigma: f32, r: u8, g: u8, b: u8, alpha: f32) -> svg.Surface {
     let w = src.width
     let h = src.height
     let off = (dy * SCALE).to_u64()
-    let a = Vec.filled<u8>(w * h, 0u8)
-    for y in off..h {
-        for x in 0u64..w {
-            a[y * w + x] = src.pixels[((y - off) * w + x) * 4u64 + 3u64]
+    let radius = (sigma * SCALE * 0.94 + 0.5).to_u64()
+    // The rows of `src` with anything in them.
+    let first = h
+    let last: u64 = 0
+    for y in 0u64..h {
+        let i: u64 = y * w * 4u64 + 3u64
+        let end = (y + 1u64) * w * 4u64
+        while i < end {
+            if src.pixels[i] != 0u8 {
+                first = std.num.min(first, y)
+                last = y
+                break
+            }
+            i += 4u64
         }
     }
-    let radius = (sigma * SCALE * 0.94 + 0.5).to_u64()
-    if radius > 0u64 {
-        let line = Vec.filled<u32>(std.num.max<u64>(w, h), 0u32)
+    let reach = 3u64 * radius
+    let top = if first + off > reach { first + off - reach } else { 0u64 }
+    let bottom = std.num.min(h, last + off + reach + 1u64)
+    let rows = if first < h && top < bottom { bottom - top } else { 0u64 }
+    let a = Vec.filled<u8>(w * rows, 0u8)
+    for y in top..(top + rows) {
+        if y >= off {
+            for x in 0u64..w {
+                a[(y - top) * w + x] = src.pixels[((y - off) * w + x) * 4u64 + 3u64]
+            }
+        }
+    }
+    if sigma >= 8.0 && rows > 1u64 {
+        half_blur(mut a, w, rows, (sigma * 0.94 + 0.5).to_u64())
+    } else if radius > 0u64 && rows > 0u64 {
+        let line = Vec.filled<u32>(std.num.max<u64>(w, rows), 0u32)
         for _pass in 0..3 {
-            blur_pass(mut a, mut line, h, w, 1u64, w, radius)
-            blur_pass(mut a, mut line, w, h, w, 1u64, radius)
+            blur_pass(mut a, mut line, rows, w, 1u64, w, radius)
+            blur_pass(mut a, mut line, w, rows, w, 1u64, radius)
         }
     }
     let k = (alpha * 256.0).to_u32()
@@ -91,7 +115,38 @@ fn shadow(src: svg.Surface, dy: f32, sigma: f32, r: u8, g: u8, b: u8, alpha: f32
         out[i * 4u64] = r
         out[i * 4u64 + 1u64] = g
         out[i * 4u64 + 2u64] = b
-        out[i * 4u64 + 3u64] = (a[i].to_u32() * k / 256u32).to_u8()
+        let y = i / w
+        if y >= top && y < top + rows {
+            out[i * 4u64 + 3u64] = (a[i - top * w].to_u32() * k / 256u32).to_u8()
+        }
     }
     svg.Surface { width: w, height: h, pixels: move out }
+}
+
+/// Blurs `a` at half the pixels each way, a quarter of the work, then doubles it back. For wide shadows only.
+priv fn half_blur(mut a: Vec<u8>, w: u64, h: u64, radius: u64) {
+    let hw = (w + 1u64) / 2u64
+    let hh = (h + 1u64) / 2u64
+    let small = Vec.filled<u8>(hw * hh, 0u8)
+    for y in 0u64..hh {
+        for x in 0u64..hw {
+            let sum: u32 = 0u32
+            for sy in (y * 2u64)..std.num.min(y * 2u64 + 2u64, h) {
+                for sx in (x * 2u64)..std.num.min(x * 2u64 + 2u64, w) {
+                    sum += a[sy * w + sx].to_u32()
+                }
+            }
+            small[y * hw + x] = ((sum + 2u32) / 4u32).to_u8()
+        }
+    }
+    let line = Vec.filled<u32>(std.num.max<u64>(hw, hh), 0u32)
+    for _pass in 0..3 {
+        blur_pass(mut small, mut line, hh, hw, 1u64, hw, radius)
+        blur_pass(mut small, mut line, hw, hh, hw, 1u64, radius)
+    }
+    for y in 0u64..h {
+        for x in 0u64..w {
+            a[y * w + x] = small[(y / 2u64) * hw + x / 2u64]
+        }
+    }
 }

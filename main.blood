@@ -41,7 +41,8 @@ priv fn home_spec(a: App, size: ui.Size, visible: bool) -> ui.app.WindowSpec {
     }
 }
 
-/// Uploads pictures over the old ones. The renderer has few places, so they are used again.
+/// Uploads pictures over the old ones, because the renderer has few places. Place 0 is a picture of its own;
+/// what a bigger look left behind the others is given back.
 priv fn show_pictures(mut w: ui.Window, mut ids: Vec<ui.ImageId>, from: u64, pictures: [svg.Surface]) needs { ui.WindowHost } {
     for i in 0u64..pictures.len() {
         let p = pictures[i]
@@ -49,6 +50,10 @@ priv fn show_pictures(mut w: ui.Window, mut ids: Vec<ui.ImageId>, from: u64, pic
             ids.push(ui.ImageId.none())
         }
         ids[from + i] = w.replace_image(ids[from + i], p.pixels.view_of(), p.width, p.height)
+    }
+    while from > 0u64 && ids.len() > from + pictures.len() {
+        w.release_image(ids[ids.len() - 1u64])
+        ids.truncate(ids.len() - 1u64)
     }
 }
 
@@ -101,6 +106,7 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
     let r = ui.app.Runner.open<u64, Msg>()
     defer r.close()
     a.theme = a.saved_theme()
+    a.check_hint()
     let measure = ui.View.empty<Msg>(1000.0, 800.0)
     let plan = a.plan(mut measure)
     r.sh.window_with(0u64, PICKER_TITLE, picker_spec(a, plan))

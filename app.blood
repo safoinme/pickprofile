@@ -235,6 +235,11 @@ priv fn first_highlight(a: App, why: AskWhy) -> str needs { std.sys.Fs } {
     ""
 }
 
+/// Whether to explain the keys: until the first pick. Known before a link comes, so the picker is drawn in time.
+pub fn App.check_hint(mut a: App) needs { std.sys.Fs } {
+    a.picker.hint = match load_settings(a.desk.dir) { .Some(s) => s.last_used.is_empty(), .None => false }
+}
+
 /// Asks about the link in front, or closes the picker when none is left.
 pub fn App.ask(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } {
     let .Some(link) = a.front() else {
@@ -245,6 +250,7 @@ pub fn App.ask(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } 
         a.picker.all = []
         a.picker.full = false
         a.picker.trouble = Trouble {}
+        a.check_hint()
         return
     }
     a.learn_app(link.app)
@@ -275,7 +281,7 @@ pub fn App.ask(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } 
     a.picker.scope = 0u64
     a.picker.all = []
     a.picker.full = false
-    a.picker.hint = match load_settings(a.desk.dir) { .Some(s) => s.last_used.is_empty(), .None => false }
+    a.check_hint()
     a.picker.round += 1u64
     a.picker.paused_ms = 0u64
     let t = typing()
