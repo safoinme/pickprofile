@@ -28,16 +28,16 @@ A free browser profile picker for the Mac menu bar, written in [Blood](https://g
 
 ## Install
 
-While this repository is private, with the [GitHub command line tool](https://cli.github.com) signed in. If you are updating, quit PickProfile first; your rules and settings stay.
+While this repository is private, with the [GitHub command line tool](https://cli.github.com) signed in:
 
 ```sh
 cd "$(mktemp -d)"
-gh release download v0.1.1 --repo safoinme/pickprofile
-shasum -a 256 -c PickProfile-0.1.1.zip.sha256
-rm -rf /Applications/PickProfile.app
-ditto -x -k PickProfile-0.1.1.zip /Applications
-open /Applications/PickProfile.app
+gh release download v0.2.0 --repo safoinme/pickprofile
+shasum -a 256 -c PickProfile.dmg.sha256
+open PickProfile.dmg
 ```
+
+If you are updating, quit PickProfile first; your rules and settings stay. Drag PickProfile onto Applications, then open it from there.
 
 A copy downloaded with a web browser is blocked by macOS, because Apple has not checked this version.
 
@@ -62,6 +62,7 @@ You need [Blood](https://github.com/anomalyco/blood) 0.0.26 and Apple's command 
 
 ```sh
 ./build-app.sh                          # build/PickProfile.app
+./build-dmg.sh                          # build/PickProfile.dmg
 blood check && blood test               # the logic
 ./build-app.sh e2e && ./e2e/run.sh      # every window, in a test copy that opens no browser
 ```
@@ -71,6 +72,8 @@ Most of it is Blood. `mac_host.m` is Objective-C, for the few things only macOS 
 ## Report a problem
 
 Please do not attach your rules or browser files: they can name your employer or clients.
+
+If the problem lets someone else read your links or open a profile you did not choose, report it privately: the repository's **Security** tab, then **Report a vulnerability**.
 
 ## Licence
 
