@@ -26,7 +26,7 @@ pub enum NoticeAct {
 pub fn App.notify(mut a: App, text: str, button: str, move act: NoticeAct, mut cmds: ui.Cmds<Msg>) needs { MacSys } {
     let round = a.notice.round + 1u64
     // Where the picker was, so it is where the person is looking.
-    let place = if a.panel.visible || a.picker.place.x == 0.0 { picker_place() } else { a.picker.place }
+    let place = if a.panel.visible || a.picker.place.x == 0.0 { picker_place().0 } else { a.picker.place }
     let useless = act is .Undo && a.desk.last_change.is_none()
     a.notice = Notice { text: text.clone(), button: if useless { "" } else { button.clone() }, act: move act, place, left_ms: NOTICE_MS, round }
     cmds.after(std.time.millis(250i64), .NoticeAge { round })

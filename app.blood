@@ -117,6 +117,8 @@ pub struct App {
     pub erase: bool = false
     /// Links come here.
     pub role: bool = false
+    /// At least one of http and https comes here.
+    pub some_role: bool = false
     /// Who opens links now, by bundle ID and name.
     pub holder: str = ""
     pub holder_name: str = ""
@@ -178,9 +180,18 @@ pub fn App.front(a: App) -> Option<WaitingLink> {
     if asking.is_empty() { .None } else { .Some(asking[0].clone()) }
 }
 
+priv fn App.place_picker(mut a: App) needs { MacSys } {
+    let (at, floor) = picker_place()
+    a.picker.place = at
+    a.picker.floor = floor
+}
+
+/// The profiles that are not hidden, in order.
+pub fn App.shown_places(a: App) -> Vec<Slot> { a.desk.catalog.slots.filter { s => !s.hidden } }
+
 /// Every profile in the picker, in order. The place decides the number. Hidden ones come last, without one.
 pub fn App.places(a: App) -> Vec<Slot> {
-    let out = a.desk.catalog.slots.filter { s => !s.hidden }
+    let out = a.shown_places()
     if a.picker.hidden {
         for s in a.desk.catalog.slots {
             if s.hidden {
@@ -232,8 +243,7 @@ pub fn App.ask(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } 
     a.learn_app(link.app)
     let new = !a.picker.visible
     if new {
-        a.picker.place = picker_place()
-        a.picker.floor = picker_floor()
+        a.place_picker()
         a.picker.visible = true
         a.keys = number_keys()
     }
@@ -585,19 +595,37 @@ priv fn App.copy_link(a: App) needs { MacSys } {
 
 pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
     a.now = now_seconds()
-    let opened = a.desk.recent.len()
+    let opened = a.newest()
     let reads = a.panel.visible && !(msg is .NoticeAge | .NoticeHold | .Settle | .Command)
+    // In these windows a new rule may open the link in the picker. The picker's own messages ask by themselves.
+    let elsewhere = msg is .Panel | .Home | .Chose
+    let front = a.front()
     a.handle(move msg, mut cmds)
+    if elsewhere && a.picker.visible {
+        a.keep_front(front, mut cmds)
+    }
     if a.panel.visible && (reads || a.panel.fresh) {
         a.load_panel()
     }
     // Setup has done its work once a link opens.
-    if a.setup.visible && a.setup.page is .Ready && a.desk.recent.len() > opened {
+    if a.setup.visible && a.setup.page is .Ready && a.newest() != opened {
         a.setup.visible = false
     }
     if a.setup.visible || a.prefs.visible {
         a.before = a.before_name()
         a.shortcut = a.shortcut_letter()
+    }
+}
+
+/// The number of the link opened last, or 0.
+priv fn App.newest(a: App) -> u64 { if a.desk.recent.is_empty() { 0u64 } else { a.desk.recent[0].link.id } }
+
+/// Takes back the last change of a rule or of the default.
+pub fn App.undo(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } {
+    a.notice.text = ""
+    let undone: Option<()> = try a.desk.undo()
+    if undone.is_none() {
+        a.notify("Could not undo that.", "", .Undo, mut cmds)
     }
 }
 
@@ -642,8 +670,8 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
                 a.keep_front(front, mut cmds)
             }
             .ScreensChanged => {
-                a.picker.place = picker_place()
-                a.picker.floor = picker_floor()
+                a.place_picker()
+                a.place_panel()
             }
             .Quit => { a.errand = .Some(.Quit) }
             .RoleAnswered => a.home_update(.RoleAnswered, mut cmds)
@@ -696,12 +724,7 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
             let front = a.front()
             a.notice.text = ""
             match act {
-                .Undo => {
-                    let undone: Option<()> = try a.desk.undo()
-                    if undone.is_none() {
-                        a.notify("Could not undo that.", "", .Undo, mut cmds)
-                    }
-                }
+                .Undo => a.undo(mut cmds)
                 .Repair { why, target } => a.repair(why, target, a.profile_name(target), mut cmds)
                 .SaveRule { key, target } => {
                     let saved: Option<()> = try a.desk.save_rule(key, target)

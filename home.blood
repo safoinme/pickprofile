@@ -40,6 +40,8 @@ pub struct Prefs {
     pub privacy: bool = false
     /// The browser that gets the links back.
     pub heir: str = ""
+    /// Every app that can take them, by bundle ID and name.
+    pub heirs: Vec<(str, str)> = []
     pub erase: bool = false
     pub note: str = ""
     pub previews: Vec<ui.ImageId> = []
@@ -62,6 +64,8 @@ pub enum HomeMsg {
     TakeLinks
     /// macOS answered, or its question went away.
     RoleAnswered
+    /// Stops waiting for that. An answer that comes later still counts.
+    StopWaiting
     Login
     AskFolder { browser: str }
     Drag { id: str, by: i64, done: bool }
@@ -81,11 +85,13 @@ pub enum HomeMsg {
 
 /// Reads again what macOS knows: who opens links, and whether Hatpeg starts at login.
 pub fn App.check_role(mut a: App) needs { std.sys.Fs, MacSys } {
-    a.role = MacSys.has_role() == 1i32
+    let held = MacSys.has_role()
+    a.role = held == 2i32
+    a.some_role = held > 0i32
     a.login = MacSys.starts_at_login() == 1i32
     let (id, name) = link_holder()
     a.holder = move id
-    a.holder_name = move name
+    a.holder_name = if name.is_empty() { "another app" } else { name.clone() }
     a.setup_done = match load_settings(a.desk.dir) { .Some(s) => s.setup_done, .None => true }
 }
 
@@ -146,16 +152,16 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
         }
         .RoleAnswered => {
             a.check_role()
-            if a.setup.page is .Waiting {
-                if a.role {
-                    a.setup.page = .Ready
-                    let _: Option<()> = try a.desk.change_settings({ mut s => s.setup_done = true })
-                } else {
-                    a.setup.page = .Profiles
-                    a.setup.note = "Your links still open in ${a.holder_name}. You can change this any time."
-                }
+            if a.setup.visible && a.role && !(a.setup.page is .Ready) {
+                a.setup.page = .Ready
+                a.setup.note = ""
+                a.setup_done = true
+                let _: Option<()> = try a.desk.change_settings({ mut s => s.setup_done = true })
+            } else if a.setup.page is .Waiting {
+                a.setup.page = .Profiles
+                a.setup.note = if a.some_role { "Only some of your links come to Hatpeg now. Try again." } else { "Your links still open in ${a.holder_name}. You can change this any time." }
             }
-            if a.prefs.page is .Leaving {
+            if a.prefs.page is .Leaving || (a.prefs.page is .Leave && !a.some_role) {
                 if !opens_links(a.prefs.heir) {
                     a.prefs.page = .Leave
                     a.prefs.note = if !a.role { "Only some of your links open in ${a.heir_name()} now. Try again, or choose it in System Settings > Desktop & Dock." } else { "Your links still open in Hatpeg. Try again, or choose a browser in System Settings > Desktop & Dock." }
@@ -165,6 +171,12 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
                     let _ = MacSys.set_login(0i32)
                     a.check_role()
                 }
+            }
+        }
+        .StopWaiting => {
+            a.setup.page = .Profiles
+            if a.prefs.page is .Leaving {
+                a.prefs.page = .Leave
             }
         }
         .Login => {
@@ -202,7 +214,8 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
             a.prefs.erase = false
             a.prefs.note = ""
             let before = match load_settings(a.desk.dir) { .Some(s) => s.before.clone(), .None => "" }
-            a.prefs.heir = if before.is_empty() || app_name(before).is_empty() { "com.apple.Safari" } else { before }
+            a.prefs.heirs = a.heirs(before)
+            a.prefs.heir = if (a.prefs.heirs.filter { h => h.0 == before }).is_empty() { "com.apple.Safari" } else { before }
         }
         .Heir => { a.menu = .Some(.Heir) }
         .GiveBack => {
@@ -226,7 +239,7 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
 priv fn App.place_after(a: App, from: u64, by: i64) -> u64 {
     let last = (a.desk.catalog.slots.filter { s => s.opens() && !s.hidden }).len().to_i64() - 1i64
     let to = from.to_i64() + by
-    if to < 0i64 { 0u64 } else if to > last { last.to_u64() } else { to.to_u64() }
+    if to < 0i64 || last < 0i64 { 0u64 } else if to > last { last.to_u64() } else { to.to_u64() }
 }
 
 /// Before quitting: true, unless links cannot be saved and the person wants to keep them.
@@ -242,7 +255,7 @@ priv fn App.run_errand(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
         .Quit => {
             let quiet = match load_settings(a.desk.dir) { .Some(s) => s.quit_quietly, .None => false }
             a.check_role()
-            if quiet || !a.role {
+            if quiet || !a.some_role {
                 if a.may_lose_links() {
                     cmds.quit()
                 }
@@ -282,6 +295,7 @@ priv fn App.run_errand(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
                 }
             }
             a.setup.note = note.clone()
+            a.panel.folder_note = note.clone()
             a.prefs.note = move note
         }
     }
@@ -326,7 +340,7 @@ pub fn App.home_menu(a: App, menu: MenuId) -> Vec<MenuLine> needs { std.sys.Fs }
             }
             out.push(MenuLine { text: "No shortcut", ticked: now == "off" })
         }
-        .Heir => for (id, name) in a.heirs() {
+        .Heir => for (id, name) in a.prefs.heirs {
             out.push(MenuLine { text: name.clone(), ticked: id == a.prefs.heir })
         }
         _ => {}
@@ -339,8 +353,8 @@ pub fn App.shortcut_letter(a: App) -> str needs { std.sys.Fs } {
     if set.is_empty() { "L" } else { set }
 }
 
-/// Every browser that can take the links.
-priv fn App.heirs(a: App) -> Vec<(str, str)> {
+/// Every browser that can take the links, and the app that had them before, which may be no browser.
+priv fn App.heirs(a: App, before: str) -> Vec<(str, str)> needs { MacSys } {
     let out: Vec<(str, str)> = []
     let seen: Vec<str> = []
     for s in a.desk.catalog.slots {
@@ -349,6 +363,10 @@ priv fn App.heirs(a: App) -> Vec<(str, str)> {
             seen.push(b.id.clone())
             out.push((b.id.clone(), b.name.clone()))
         }
+    }
+    let name = if before.is_empty() || seen.contains(before) { "" } else { app_name(before) }
+    if !name.is_empty() {
+        out.push((before.clone(), move name))
     }
     out
 }
@@ -361,16 +379,18 @@ pub fn App.home_chose(mut a: App, menu: MenuId, line: u64, mut cmds: ui.Cmds<Msg
         .Shortcut => {
             let letter = if line < 4u64 { SHORTCUTS[line].clone() } else { "off" }
             if set_shortcut(letter) {
-                let _: Option<()> = try a.desk.change_settings({ mut s => s.shortcut = letter.clone() })
+                if (try a.desk.change_settings({ mut s => s.shortcut = letter.clone() })).is_err() {
+                    let _ = set_shortcut(a.shortcut_letter())
+                    a.notify("Not saved. Your disk may be full.", "", .Undo, mut cmds)
+                }
             } else {
                 let _ = set_shortcut(a.shortcut_letter())
                 a.notify("Another app already uses ⌃⌘${letter}.", "", .Undo, mut cmds)
             }
         }
         .Heir => {
-            let all = a.heirs()
-            if line < all.len() {
-                a.prefs.heir = all[line].0.clone()
+            if line < a.prefs.heirs.len() {
+                a.prefs.heir = a.prefs.heirs[line].0.clone()
             }
         }
         _ => {}
@@ -407,7 +427,7 @@ pub fn App.setup_plan(a: App, mut v: ui.View<Msg>) -> Plan {
 priv const SHELF_Y: f32 = 150.0
 
 priv fn App.setup_places(a: App) -> Vec<Slot> {
-    let all = a.places()
+    let all = a.shown_places()
     let out: Vec<Slot> = []
     for s in all {
         if out.len() < MOST_SHOWN {
@@ -452,7 +472,7 @@ pub fn draw_setup(a: App, mut v: ui.View<Msg>) {
         let y = plan.size.h - 172.0
         let promise = if !a.setup.note.is_empty() {
             a.setup.note.clone()
-        } else if !blocked.is_empty() {
+        } else if !blocked.is_empty() && !ready {
             "macOS asks before an app can read another app's folder. The right folder is already selected; press Allow Access."
         } else {
             "Hatpeg reads profile names only. It cannot see your history, passwords or pages, and it sends nothing."
@@ -495,6 +515,8 @@ priv fn setup_buttons(a: App, mut v: ui.View<Msg>, n: Pen, blocked: [str]) {
     if a.setup.page is .Waiting {
         let off = v.style(ui.Style { bg: .Some(rgb(n.p.soft)), corners: .Squircle, radius: 12.0, pad: ui.Insets.xy(22.0, 0.0) })
         v.row("waiting", ui.Box { w: .Hug, h: .Fixed { pt: 44.0 }, align: .Center, style: off }) { mut v => v.text("t", "Waiting for macOS…", n.quiet) }
+        space(mut v, "s", 10.0)
+        big_button(mut v, "stop", "Cancel", n, false, .Home { msg: .StopWaiting })
         return
     }
     if a.lonely() {
@@ -504,12 +526,9 @@ priv fn setup_buttons(a: App, mut v: ui.View<Msg>, n: Pen, blocked: [str]) {
         return
     }
     big_button(mut v, "take", "Open my links here", n, true, .Home { msg: .TakeLinks })
-    for i in 0u64..blocked.len() {
-        if i < 1u64 {
-            let id = blocked[i].clone()
-            space(mut v, "s-${i}", 10.0)
-            big_button(mut v, "folder-${i}", "Show my ${a.short_name(id)} profiles", n, false, .Home { msg: .AskFolder { browser: id.clone() } })
-        }
+    if !blocked.is_empty() {
+        space(mut v, "s", 10.0)
+        big_button(mut v, "folder", "Show my ${a.short_name(blocked[0])} profiles", n, false, .Home { msg: .AskFolder { browser: blocked[0].clone() } })
     }
     v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
     switch_row(mut v, "login", "Start Hatpeg when I log in", a.login, n, .Home { msg: .Login })
@@ -662,10 +681,12 @@ priv fn settings_page(a: App, mut v: ui.View<Msg>, n: Pen) {
 
     heading(mut v, "leaving", "Leaving", big)
     v.row("leave", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: LINE_ROW }, align: .Center }) { mut v =>
-        if a.role {
-            text_button(mut v, "stop", "Stop using Hatpeg…", n, .Soft, .Home { msg: .Leave })
-        } else {
+        if !a.role {
             text_button(mut v, "take", "Open my links here", n, .Main, .Home { msg: .TakeLinks })
+            space(mut v, "s", 10.0)
+        }
+        if a.some_role {
+            text_button(mut v, "stop", "Stop using Hatpeg…", n, .Soft, .Home { msg: .Leave })
         }
     }
 
@@ -760,7 +781,7 @@ priv fn profile_row(a: App, mut v: ui.View<Msg>, s: Slot, number: u64, n: Pen) {
                         .Cancel => .Some(.Home { msg: .Drag { id: id.clone(), by: 0i64, done: true } })
                     }
                 }
-                v.describe_label("Move ${s.profile.name}")
+                v.describe_label("Move ${s.profile.name}${if number < 10u64 { ", key ${number}" } else { "" }}")
                 quiet_text(mut v, "t", "≡", ink(mut v, Type { pt: 18.0 }, n.p.quiet))
             }
         } else {
@@ -773,7 +794,11 @@ priv fn profile_row(a: App, mut v: ui.View<Msg>, s: Slot, number: u64, n: Pen) {
         let name = fit(mut v, s.profile.name, font(Type { pt: 14.0 }), 170.0, false)
         v.text("name", name, if gone { n.quiet } else { n.plain })
         space(mut v, "s2", 10.0)
-        v.text("browser", if gone { "Deleted, its number stays free" } else if s.profile.browser.kind is .App { "opens its last used profile" } else { browser_line(s.profile) }, ink(mut v, Type { pt: 12.0 }, n.p.quiet))
+        let about = if gone { "Deleted, its number stays free" } else if s.profile.browser.kind is .App { "opens its last used profile" } else { browser_line(s.profile) }
+        // What the grip, number, picture, name, "New" and switch leave.
+        let room = ROOM - 180.0 - v.measure_text(name, font(Type { pt: 14.0 })) - (if s.fresh { 50.0 } else { 0.0 })
+        let what = fit(mut v, about, font(Type { pt: 12.0 }), room, false)
+        v.text("browser", what, ink(mut v, Type { pt: 12.0 }, n.p.quiet))
         if s.fresh {
             space(mut v, "s3", 10.0)
             let st = v.style(ui.Style { bg: .Some(rgb(n.p.tick)), corners: .Squircle, radius: 6.0, pad: ui.Insets.xy(6.0, 0.0) })
@@ -815,6 +840,8 @@ priv fn leaving_page(a: App, mut v: ui.View<Msg>, n: Pen) {
     v.row("buttons", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: 46.0 }, align: .Center }) { mut v =>
         if a.prefs.page is .Leaving {
             v.text("wait", "Waiting for macOS…", n.quiet)
+            space(mut v, "s", 16.0)
+            big_button(mut v, "stop", "Cancel", n, false, .Home { msg: .StopWaiting })
         } else {
             big_button(mut v, "give", "Give links back to ${heir}", n, true, .Home { msg: .GiveBack })
             space(mut v, "s", 10.0)
@@ -828,7 +855,7 @@ priv fn leaving_page(a: App, mut v: ui.View<Msg>, n: Pen) {
 }
 
 priv fn App.heir_name(a: App) -> str {
-    for (id, name) in a.heirs() {
+    for (id, name) in a.prefs.heirs {
         if id == a.prefs.heir {
             return name.clone()
         }

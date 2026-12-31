@@ -96,7 +96,7 @@ pub fn Catalog.merge(saved: [SavedProfile], installed: [Browser], found: Profile
         }
         if move now is .Some(p) {
             // Without the browser's own list of names, a profile is only known by its folder.
-            let name = if p.name == p.directory { s.name.clone() } else { p.name.clone() }
+            let name = if p.name == p.directory && !s.directory.is_empty() { s.name.clone() } else { p.name.clone() }
             slots.push(Slot { profile: BrowserProfile { browser: p.browser.clone(), directory: p.directory.clone(), name: move name }, hidden: s.hidden, fresh: s.fresh })
             continue
         }

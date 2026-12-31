@@ -17,6 +17,8 @@ static void hp_wake(void) {
 static NSMutableArray<NSString *> *hp_links;
 static NSMutableArray<NSNumber *> *hp_actions;
 static bool hp_role_asked;
+static int hp_role_round;  // an old question must not answer for a new one
+static bool hp_choosing;   // a window of macOS that Hatpeg opened has the keyboard
 
 // What macOS knows about the keyboard. The test copy puts its own answers here, because a script cannot
 // press real keys.
@@ -157,7 +159,7 @@ void hatpeg_install(void) {
         [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResignKeyNotification object:nil queue:nil
             usingBlock:^(NSNotification *note) {
                 hp_wake();
-                if (![[note.object title] isEqualToString:@"Hatpeg panel"]) return;
+                if (hp_choosing || ![[note.object title] isEqualToString:@"Hatpeg panel"]) return;
                 hp_panel_lost = NSProcessInfo.processInfo.systemUptime;
                 hp_push(HP_PANEL_LOST_KEYS);
             }];
@@ -165,8 +167,9 @@ void hatpeg_install(void) {
         [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil
             usingBlock:^(NSNotification *note) {
                 (void)note;
+                int round = hp_role_round;
                 if (hp_role_asked) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                    if (hp_role_asked) { hp_role_asked = false; hp_push(HP_ROLE_ANSWERED); }
+                    if (hp_role_asked && round == hp_role_round) { hp_role_asked = false; hp_push(HP_ROLE_ANSWERED); }
                 });
             }];
         [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp handler:^NSEvent *(NSEvent *e) {
@@ -274,6 +277,17 @@ int64_t hatpeg_list_browsers(uint8_t *buf, size_t cap) {
     }
 }
 
+// The keyboard's letters. Chinese, Japanese and Korean input has none of its own, so it answers with the
+// Latin keyboard behind it. Release `source` afterwards.
+static CFDataRef hp_layout(TISInputSourceRef *source) {
+    *source = TISCopyCurrentKeyboardLayoutInputSource();
+    CFDataRef data = *source ? TISGetInputSourceProperty(*source, kTISPropertyUnicodeKeyLayoutData) : NULL;
+    if (data) return data;
+    if (*source) CFRelease(*source);
+    *source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource();
+    return *source ? TISGetInputSourceProperty(*source, kTISPropertyUnicodeKeyLayoutData) : NULL;
+}
+
 static NSString *hp_typed(CFDataRef layout, UInt16 code) {
     UInt32 dead = 0; UniChar out[4]; UniCharCount n = 0;
     UCKeyTranslate((const UCKeyboardLayout *)CFDataGetBytePtr(layout), code, kUCKeyActionDown, 0, LMGetKbdType(),
@@ -287,8 +301,8 @@ int32_t hatpeg_set_shortcut(const uint8_t *letter, size_t len) {
         NSString *want = hp_text(letter, len).lowercaseString;
         if ([want isEqualToString:@"off"]) return hatpeg_set_key(UINT32_MAX) ? 1 : 0;
         uint32_t code = 37;
-        TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
-        CFDataRef data = source ? TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) : NULL;
+        TISInputSourceRef source;
+        CFDataRef data = hp_layout(&source);
         for (UInt16 k = 0; data && k < 50; k++) if ([hp_typed(data, k) isEqualToString:want]) { code = k; break; }
         if (source) CFRelease(source);
         return hatpeg_set_key(code) ? 1 : 0;
@@ -304,8 +318,9 @@ int32_t hatpeg_opens_links(const uint8_t *id, size_t len) {
     @autoreleasepool { return hp_is(hatpeg_handler(@"http"), hp_text(id, len)) && hp_is(hatpeg_handler(@"https"), hp_text(id, len)) ? 1 : 0; }
 }
 
+// How many of http and https come here.
 int32_t hatpeg_has_role(void) {
-    @autoreleasepool { return hp_is_me(hatpeg_handler(@"http")) && hp_is_me(hatpeg_handler(@"https")) ? 1 : 0; }
+    @autoreleasepool { return hp_is_me(hatpeg_handler(@"http")) + hp_is_me(hatpeg_handler(@"https")); }
 }
 
 // "bundle-id<TAB>name" of the app that opens links. With only one of http and https here, it names the other's.
@@ -321,7 +336,8 @@ int64_t hatpeg_link_holder(uint8_t *buf, size_t cap) {
 static void hp_ask_role(NSURL *app) {
     if (!app) { hp_push(HP_ROLE_ANSWERED); return; }
     hp_role_asked = true;
-    hatpeg_set_handler(app, ^{ hp_role_asked = false; hp_push(HP_ROLE_ANSWERED); });
+    int round = ++hp_role_round;
+    hatpeg_set_handler(app, ^{ if (round == hp_role_round) hp_role_asked = false; hp_push(HP_ROLE_ANSWERED); });
 }
 void hatpeg_take_role(void) { @autoreleasepool { hp_ask_role(NSBundle.mainBundle.bundleURL); } }
 void hatpeg_give_role(const uint8_t *id, size_t len) { @autoreleasepool { hp_ask_role(hp_app(id, len)); } }
@@ -334,7 +350,13 @@ int64_t hatpeg_own_path(uint8_t *buf, size_t cap) { @autoreleasepool { return hp
 int64_t hatpeg_choose_folder(const uint8_t *path, size_t path_len, const uint8_t *message, size_t message_len, uint8_t *buf, size_t cap) {
     @autoreleasepool {
         static NSString *chosen;
-        if (chosen.length == 0) chosen = hatpeg_folder([NSURL fileURLWithPath:hp_text(path, path_len) isDirectory:YES], hp_text(message, message_len)).path ?: @"";
+        if (chosen.length == 0) {
+            NSWindow *asking = NSApp.keyWindow;
+            hp_choosing = true;
+            chosen = hatpeg_folder([NSURL fileURLWithPath:hp_text(path, path_len) isDirectory:YES], hp_text(message, message_len)).path ?: @"";
+            [asking makeKeyAndOrderFront:nil];
+            hp_choosing = false;
+        }
         int64_t n = hp_copy(chosen, buf, cap);
         if (n >= 0) chosen = nil;
         return n;
@@ -385,14 +407,13 @@ void hatpeg_bring_forward(const uint8_t *title, size_t len) {
 int64_t hatpeg_number_keys(uint8_t *buf, size_t cap) {
     @autoreleasepool {
         static const UInt16 codes[9] = { 18, 19, 20, 21, 23, 22, 26, 28, 25 };
-        TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
-        if (!source) return 0;
-        CFDataRef data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
+        TISInputSourceRef source;
+        CFDataRef data = hp_layout(&source);
         NSMutableArray<NSString *> *lines = [NSMutableArray new];
         for (int i = 0; data && i < 9; i++) {
             [lines addObject:hp_typed(data, codes[i])];
         }
-        CFRelease(source);
+        if (source) CFRelease(source);
         return hp_copy([lines componentsJoinedByString:@"\n"], buf, cap);
     }
 }
@@ -460,8 +481,8 @@ int32_t hatpeg_has_keys(const uint8_t *title, size_t len) {
     @autoreleasepool { return hatpeg_is_key(hp_window(title, len)) ? 1 : 0; }
 }
 
-// Middle and top of the panel's card. macOS moves an icon that does not fit off the screen or behind the notch.
-void hatpeg_panel_place(float width, float *x, float *y) {
+// Middle and top of the panel's card, and the space below that. macOS moves an icon that does not fit off the screen or behind the notch.
+void hatpeg_panel_place(float width, float *x, float *y, float *room) {
     @autoreleasepool {
         NSWindow *icon = hp_host.item.button.window;
         NSScreen *screen = icon.screen;
@@ -469,11 +490,13 @@ void hatpeg_panel_place(float width, float *x, float *y) {
         if (!screen || at.size.width < 1 || !(icon.occlusionState & NSWindowOcclusionStateVisible)) {
             float floor;
             hatpeg_picker_place(x, y, &floor);
+            *room = *y - floor;
             return;
         }
         NSRect area = screen.visibleFrame;
         *x = (float)round(MAX(NSMinX(area) + width / 2, MIN(NSMaxX(area) - width / 2, NSMidX(at))));
         *y = (float)round(NSMinY(at) - 6);
+        *room = *y - (float)NSMinY(area);
     }
 }
 
@@ -491,8 +514,11 @@ int64_t hatpeg_choose_app(const uint8_t *title, size_t len, uint8_t *buf, size_t
             open.allowedContentTypes = @[UTTypeApplicationBundle];
             open.message = @"Choose the app that links come from.";
             open.level = NSPopUpMenuWindowLevel;
+            hp_choosing = true;
+            [NSApp activateIgnoringOtherApps:YES];
             NSModalResponse answer = [open runModal];
             [hp_window(title, len) makeKeyAndOrderFront:nil];
+            hp_choosing = false;
             if (answer != NSModalResponseOK) return 0;
             chosen = [NSBundle bundleWithURL:open.URL].bundleIdentifier ?: @"";
         }

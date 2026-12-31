@@ -980,6 +980,89 @@ says "still-here: visible=1"; [ -n "$BAD" ] || echo "ok   $NAME"
 end
 }
 
+scene_40() {
+begin "a rule made in the panel opens the link in the picker, and ⌘Z takes the rule back"; six
+again <<S
+look dark
+link https://github.com/a/b
+icon
+use panel
+click Add rule
+click github.com or
+type github.com
+click Open in: 
+wait 0.5
+menu Personal  (Chrome)
+wait 0.4
+click Add rule
+wait 0.4
+use picker
+info picker
+use panel
+shot $SHOTS/panel-undo-dark.png
+cmd z
+wait 0.3
+ax
+S
+opened "com.google.Chrome/Profile 1 https://github.com/a/b"; says "picker: visible=0"; says "No rules yet."; file_lacks rules.json github.com
+end
+}
+
+scene_41() {
+begin "a hidden profile comes back with the last number, and the others keep theirs"; six
+again <<S
+look dark
+icon
+use panel
+click Settings
+use Settings
+ax
+click Show Personal
+wait 0.3
+click Show Personal
+wait 0.3
+ax
+S
+says "Move Personal, key 2"; says "Move Personal, key 6"; says "Move Accounts, key 4"; [ -n "$BAD" ] || echo "ok   $NAME"
+end
+}
+
+scene_42() {
+begin "waiting for macOS can be stopped, and half of the links still counts when quitting"; six
+again <<S
+look dark
+icon
+use panel
+click Settings
+use Settings
+scroll 1200
+wait 0.4
+click Stop using Hatpeg
+answer later
+click Give links back
+wait 0.3
+shot $SHOTS/leave-waiting-dark.png
+click Cancel
+answer half
+click Give links back
+wait 0.3
+click Cancel
+wait 0.3
+ax
+icon
+use panel
+wait 0.3
+shot $SHOTS/panel-half-dark.png
+ax
+click Quit
+wait 0.6
+alert Cancel
+info still-here
+S
+says "Only some of your links open in Safari now."; says "Only some of your links come to Hatpeg."; says "still-here: visible=1"; [ -n "$BAD" ] || echo "ok   $NAME"
+end
+}
+
 # Not a check: "ONLY=speed e2e/run.sh" prints how long 30 pickers took to appear, fastest first.
 speed() {
 begin "speed"; six

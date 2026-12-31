@@ -45,6 +45,8 @@ pub struct Panel {
     pub visible: bool = false
     /// The middle and the top of the card on the screen.
     pub place: ui.app.Point = ui.app.Point { x: 0.0, y: 0.0 }
+    /// How tall the card may be on that screen.
+    pub room: f32 = 2000.0
     pub page: Page = .Main
     pub typed: str = ""
     /// The waiting or recent link the person clicked.
@@ -54,6 +56,8 @@ pub struct Panel {
     pub filter: str = ""
     pub form: Form = Form {}
     pub problem: Trouble = Trouble {}
+    /// What came of the last try to restore access to a folder.
+    pub folder_note: str = ""
     /// Read again after every change, newest first.
     pub rules: Vec<Rule> = []
     pub unreadable: bool = false
@@ -72,7 +76,7 @@ pub enum Fix { LastGood, File, Folder, Role }
 pub enum PanelMsg {
     Toggle
     Show
-    Close
+    Undo
     /// The keyboard went to another window.
     LostKeys
     Escape
@@ -208,11 +212,11 @@ priv fn App.lasting_problem(a: App) -> Trouble needs { std.sys.Fs } {
         return Trouble { text: "Your settings file has a mistake, so links ask first. Choosing below what happens if no rule matches writes a new one.", file: "settings.json" }
     }
     if !a.role {
-        let to = if a.holder_name.is_empty() { "another app" } else { a.holder_name.clone() }
-        return Trouble { text: if a.setup_done { "Your links now open in ${to}." } else { "Your links do not come to Hatpeg yet. They open in ${to}." }, role: true }
+        let to = a.holder_name
+        return Trouble { text: if a.some_role { "Only some of your links come to Hatpeg. The others open in ${to}." } else if a.setup_done { "Your links now open in ${to}." } else { "Your links do not come to Hatpeg yet. They open in ${to}." }, role: true }
     }
     for id in a.blocked() {
-        return Trouble { text: "macOS is blocking ${a.short_name(id)} profile names. Your rules still work with the last known list.", folder: id.clone() }
+        return Trouble { text: if a.panel.folder_note.is_empty() { "macOS is blocking ${a.short_name(id)} profile names. Your rules still work with the last known list." } else { a.panel.folder_note.clone() }, folder: id.clone() }
     }
     for p in a.desk.problems {
         return match p {
@@ -414,7 +418,7 @@ pub fn App.panel_update(mut a: App, msg: PanelMsg, mut cmds: ui.Cmds<Msg>) needs
     match msg {
         .Toggle => if a.panel.visible { a.close_panel() } else { a.show_panel() }
         .Show => a.show_panel()
-        .Close => a.close_panel()
+        .Undo => a.undo(mut cmds)
         .LostKeys => if !has_keys(PANEL_TITLE) { a.close_panel() }
         .Escape => {
             if a.panel.page is .Main && a.panel.typed.is_empty() {
@@ -433,15 +437,15 @@ pub fn App.panel_update(mut a: App, msg: PanelMsg, mut cmds: ui.Cmds<Msg>) needs
                 cmds.focus(ui.Id.none())
             }
         }
-        .Paste => {
+        .Paste => if !(a.panel.page is .Edit) {
             a.panel.typed = pasted_text().trim()
             a.panel.note = Note {}
             a.panel.page = .Main
         }
         .Pick { id } => if !a.second_click() { a.panel_pick(id, MacSys.click_command() == 1i32, mut cmds) }
         .Digit { n, always } => {
-            let slots = a.places()
-            if a.panel.page is .Main && n <= slots.len() && !slots[n - 1u64].hidden {
+            let slots = a.shown_places()
+            if a.panel.page is .Main && n <= slots.len() {
                 a.panel_pick(slots[n - 1u64].profile.id(), always, mut cmds)
             }
         }
@@ -509,7 +513,7 @@ pub fn App.panel_update(mut a: App, msg: PanelMsg, mut cmds: ui.Cmds<Msg>) needs
 priv fn App.show_panel(mut a: App) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
     a.check_role()
     a.desk.refresh_profiles(now_seconds())
-    a.panel.place = panel_place(CARD_W + 24.0)
+    a.place_panel()
     a.panel.visible = true
     a.panel.fresh = true
     a.panel.page = .Main
@@ -517,7 +521,14 @@ priv fn App.show_panel(mut a: App) needs { std.sys.Fs, std.sys.Clock, BrowserHos
     a.panel.chosen = .None
     a.panel.note = Note {}
     a.panel.filter = ""
+    a.panel.folder_note = ""
     a.keys = number_keys()
+}
+
+pub fn App.place_panel(mut a: App) needs { MacSys } {
+    let (at, room) = panel_place(CARD_W + 24.0)
+    a.panel.place = at
+    a.panel.room = room
 }
 
 pub fn App.close_panel(mut a: App) {
@@ -559,7 +570,7 @@ pub fn App.panel_menu(a: App, menu: MenuId) -> Vec<MenuLine> {
 }
 
 priv fn App.profile_lines(a: App, mut out: Vec<MenuLine>, target: str) {
-    for s in a.places() {
+    for s in a.shown_places() {
         let note = if s.profile.browser.kind is .App { "opens its last used profile" } else { browser_line(s.profile) }
         out.push(MenuLine { text: "${s.profile.name}  (${note})", ticked: s.profile.id() == target, off: !s.opens() })
     }
@@ -585,7 +596,7 @@ priv fn App.known_apps(a: App) -> Vec<str> {
 }
 
 pub fn App.panel_chose(mut a: App, menu: MenuId, line: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, BrowserHost, MacSys } {
-    let slots = a.places()
+    let slots = a.shown_places()
     match menu {
         .Rule { key } => {
             if line < slots.len() {
@@ -600,7 +611,7 @@ pub fn App.panel_chose(mut a: App, menu: MenuId, line: u64, mut cmds: ui.Cmds<Ms
                 let target = a.panel_target(key) ?? ""
                 a.panel.form = Form { old: .Some(key.clone()), site: match key.site { .Some(s) => s.text(), .None => "" }, app: key.app.clone(), target }
                 a.panel.page = .Edit
-            } else {
+            } else if line == slots.len() + 2u64 {
                 let gone: Option<()> = try a.desk.remove_rule(key)
                 if gone.is_none() {
                     a.notify("Could not remove the rule.", "", .Undo, mut cmds)
@@ -609,7 +620,7 @@ pub fn App.panel_chose(mut a: App, menu: MenuId, line: u64, mut cmds: ui.Cmds<Ms
                 }
             }
         }
-        .Default => {
+        .Default => if line <= slots.len() {
             let id = if line == 0u64 { "" } else { slots[line - 1u64].profile.id() }
             let saved: Option<()> = try a.desk.set_default(id)
             if saved.is_none() {
@@ -620,7 +631,7 @@ pub fn App.panel_chose(mut a: App, menu: MenuId, line: u64, mut cmds: ui.Cmds<Ms
                 a.notify("Links without a rule open in ${slots[line - 1u64].profile.name}. Hold Fn while clicking to choose.", "Undo", .Undo, mut cmds)
             }
         }
-        .FormTarget => { a.panel.form.target = slots[line].profile.id() }
+        .FormTarget => if line < slots.len() { a.panel.form.target = slots[line].profile.id() }
         .FormApp => {
             let apps = a.known_apps()
             if line == 0u64 {
@@ -655,7 +666,7 @@ enum Part {
     Strip { rows: u64 }
     NoteBox { lines: Vec<str>, button: bool }
     Nothing
-    Gap { line: bool }
+    Gap
     RulesHead
     Explain { lines: Vec<str> }
     NoRules { lines: Vec<str> }
@@ -685,7 +696,7 @@ priv fn Part.height(p: Part) -> f32 {
         .Strip { rows } => 8.0 + STRIP_ROW * rows.to_f32()
         .NoteBox { lines, button } => 36.0 + 20.0 * lines.len().to_f32() + (if button { 50.0 } else { 0.0 })
         .Nothing => 30.0
-        .Gap { .. } => 17.0
+        .Gap => 17.0
         .RulesHead => 36.0
         .Explain { lines } => 8.0 + 20.0 * lines.len().to_f32()
         .NoRules { lines } => 12.0 + 20.0 * lines.len().to_f32()
@@ -805,14 +816,14 @@ priv fn App.parts(a: App, mut v: ui.View<Msg>) -> Vec<Part> {
     if a.card_link(card) is .Some(link) {
         out.push(.CardHead)
         out.push(.Why { lines: rich_lines(mut v, a.why_words(card, link), TEXT_W - 60.0) })
-        out.push(.Strip { rows: strip_rows(a.places().len()) })
+        out.push(.Strip { rows: strip_rows(a.shown_places().len()) })
         if !a.panel.note.text.is_empty() {
             out.push(.NoteBox { lines: paragraph(mut v, a.panel.note.text, f, TEXT_W - 36.0), button: !a.panel.note.button.is_empty() })
         }
     } else if a.panel.typed.trim().is_empty() {
         out.push(.Nothing)
     }
-    out.push(.Gap { line: true })
+    out.push(.Gap)
     out.push(.RulesHead)
     if a.panel.explain {
         out.push(.Explain { lines: paragraph(mut v, "The most exact site wins. If two rules name the same site, the one that also names an app wins.", f, TEXT_W) })
@@ -828,9 +839,30 @@ priv fn App.parts(a: App, mut v: ui.View<Msg>) -> Vec<Part> {
         out.push(.Rules { shown: std.num.max(1u64, std.num.min(a.shown_rules().len(), if waiting.is_empty() { MOST_RULES } else { 3u64 })) })
     }
     out.push(.Default)
-    out.push(.Gap { line: true })
+    out.push(.Gap)
     out.push(.Footer)
+    fit_lists(mut out, a.panel.room)
     out
+}
+
+/// Shows fewer rows on a small screen, first of rules, then of links. Both lists scroll.
+priv fn fit_lists(mut parts: Vec<Part>, room: f32) {
+    let over = 28.0 - room
+    for p in parts {
+        over += p.height()
+    }
+    for i in 0u64..parts.len() {
+        let k = parts.len() - 1u64 - i
+        while over > 0.0 {
+            let less: Part = match parts[k] {
+                .Rules { shown } => if shown > 2u64 { Part.Rules { shown: shown - 1u64 } } else { break }
+                .Waiting { shown } => if shown > 1u64 { Part.Waiting { shown: shown - 1u64 } } else { break }
+                _ => break
+            }
+            over -= parts[k].height() - less.height()
+            parts[k] = move less
+        }
+    }
 }
 
 /// What saving the form would do, or what is missing.
@@ -885,7 +917,7 @@ priv fn pen(mut v: ui.View<Msg>, p: Palette) -> Pen {
 }
 
 @derive(Copy, Eq)
-enum Look { Text, Soft, Main, Row }
+enum Look { Text, Soft, Main, Row, Raised }
 
 /// A button. Tab reaches it and its border shows that.
 fn press(mut v: ui.View<Msg>, key: str, label: str, pen: Pen, look: Look, box: ui.Box, move msg: Msg, body: |mut ui.View<Msg>| -> ()) {
@@ -894,6 +926,8 @@ fn press(mut v: ui.View<Msg>, key: str, label: str, pen: Pen, look: Look, box: u
     let st = v.style(match look {
         .Main => ui.Style { bg: .Some(rgb(p.accent)), ..base }
         .Soft => ui.Style { bg: .Some(rgb(p.soft)), ..base }
+        // On something that is itself soft.
+        .Raised => ui.Style { bg: .Some(rgb(p.card)), hover_border: .Some(rgb(p.quiet)), ..base }
         _ => base
     })
     let b = box
@@ -946,6 +980,7 @@ priv fn App.panel_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .Panel { msg: .Escape })
     v.key(.Char { ch: 118u32 }, cmd, .Panel { msg: .Paste })
     v.key(.Char { ch: 99u32 }, cmd, .Panel { msg: .Copy })
+    v.key(.Char { ch: 122u32 }, cmd, .Panel { msg: .Undo })
     v.key(.Char { ch: 44u32 }, cmd, .Home { msg: .ShowSettings })
     v.key(.Char { ch: 113u32 }, cmd, .Mac { action: .Quit })
 }
@@ -978,7 +1013,7 @@ fn draw_mark(a: App, mut v: ui.View<Msg>, pictures: [ui.ImageId], at: Option<u64
             v.image("i", ui.Size { w: 38.0, h: 34.6 }, pictures[picture])
         }
     }
-    let slots = a.places()
+    let slots = a.shown_places()
     if at is .Some(i) && mark.letter is .Some(colour) && i < slots.len() {
         // Over the picture, which it follows.
         v.row("letter", ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center }) { mut v =>
@@ -988,7 +1023,7 @@ fn draw_mark(a: App, mut v: ui.View<Msg>, pictures: [ui.ImageId], at: Option<u64
 }
 
 priv fn App.place_of(a: App, target: str) -> Option<u64> {
-    let slots = a.places()
+    let slots = a.shown_places()
     for i in 0u64..slots.len() {
         if slots[i].profile.id() == target && slots[i].opens() {
             return .Some(i)
@@ -1032,18 +1067,18 @@ priv fn draw_part(a: App, mut v: ui.View<Msg>, key: str, part: Part, r: ui.Rect,
             place(mut v, "sign", ui.Rect.new(r.x + 6.0, r.y + 12.0, 18.0, 18.0), .Center) { mut v => warning(mut v, p) }
             lines_of(mut v, lines.view_of(), ui.Rect.new(r.x + 34.0, r.y + 11.0, r.w - 40.0, r.h), n.plain)
             if buttons {
-                place(mut v, "fixes", ui.Rect.new(r.x + 22.0, r.y + 14.0 + 20.0 * lines.len().to_f32(), r.w - 40.0, 32.0), .Start) { mut v =>
+                place(mut v, "fixes", ui.Rect.new(r.x + 34.0, r.y + 16.0 + 20.0 * lines.len().to_f32(), r.w - 52.0, 32.0), .Start) { mut v =>
                     if a.panel.problem.last_good {
-                        text_button(mut v, "good", "Use last good copy", n, .Soft, .Panel { msg: .Fix { how: .LastGood } })
+                        text_button(mut v, "good", "Use last good copy", n, .Raised, .Panel { msg: .Fix { how: .LastGood } })
                     }
                     if !a.panel.problem.file.is_empty() {
-                        text_button(mut v, "file", "Show file", n, .Soft, .Panel { msg: .Fix { how: .File } })
+                        text_button(mut v, "file", "Show file", n, .Raised, .Panel { msg: .Fix { how: .File } })
                     }
                     if !a.panel.problem.folder.is_empty() {
-                        text_button(mut v, "folder", "Restore access", n, .Soft, .Panel { msg: .Fix { how: .Folder } })
+                        text_button(mut v, "folder", "Restore access", n, .Raised, .Panel { msg: .Fix { how: .Folder } })
                     }
                     if a.panel.problem.role {
-                        text_button(mut v, "role", if a.setup_done { "Use Hatpeg again" } else { "Open my links here" }, n, .Soft, .Panel { msg: .Fix { how: .Role } })
+                        text_button(mut v, "role", if a.setup_done { "Use Hatpeg again" } else { "Open my links here" }, n, .Raised, .Panel { msg: .Fix { how: .Role } })
                     }
                 }
             }
@@ -1121,7 +1156,7 @@ priv fn draw_part(a: App, mut v: ui.View<Msg>, key: str, part: Part, r: ui.Rect,
             }
         }
         .Nothing => place(mut v, "none", r, .Start) { mut v => v.text("t", "The last link you open appears here.", n.quiet) }
-        .Gap { line } => if line {
+        .Gap => {
             let st = v.style(ui.Style { bg: .Some(rgb(p.soft)) })
             place(mut v, "rule", ui.Rect.new(r.x, r.y + 8.0, r.w, 1.0), .Start) { mut v => v.row("fill", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st }) { mut v => v.decorative() } }
         }
@@ -1129,6 +1164,9 @@ priv fn draw_part(a: App, mut v: ui.View<Msg>, key: str, part: Part, r: ui.Rect,
             v.text("t", "Rules", n.bold)
             text_button(mut v, "which", "Which one wins?", Pen { plain: n.quiet, ..n }, .Text, .Panel { msg: .Explain })
             v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+            if a.desk.last_change.is_some() {
+                text_button(mut v, "undo", "Undo", n, .Text, .Panel { msg: .Undo })
+            }
             if !a.panel.unreadable {
                 text_button(mut v, "add", "Add rule", n, .Text, .Panel { msg: .AddRule })
             }
@@ -1237,7 +1275,7 @@ priv fn text_input(mut v: ui.View<Msg>, key: str, r: ui.Rect, label: str, value:
 
 /// The profiles as a small row. The theme draws them; the clear buttons over them are the panel's.
 priv fn draw_strip(a: App, mut v: ui.View<Msg>, r: ui.Rect, p: Palette) {
-    let slots = a.places()
+    let slots = a.shown_places()
     let cells: Vec<ui.Rect> = []
     let columns = std.num.min(6u64, std.num.max(1u64, slots.len()))
     let w = (r.w - 40.0) / columns.to_f32()

@@ -23,7 +23,7 @@ extern service MacSys {
     fn click_command() -> i32 = "hatpeg_click_command"
     fn has_keys(title: [u8]) -> i32 = "hatpeg_has_keys"
     fn fit_window(title: [u8], w: f32, h: f32) = "hatpeg_fit_window"
-    fn panel_place(width: f32, mut x: f32, mut y: f32) = "hatpeg_panel_place"
+    fn panel_place(width: f32, mut x: f32, mut y: f32, mut room: f32) = "hatpeg_panel_place"
     fn choose_app(title: [u8], mut buf: [u8]) -> i64 = "hatpeg_choose_app"
     fn pasted_text(mut buf: [u8]) -> i64 = "hatpeg_pasted_text"
     fn has_role() -> i32 = "hatpeg_has_role"
@@ -161,7 +161,7 @@ pub fn show_file(path: str) needs { MacSys } {
 pub fn open_menu(title: str, lines: [MenuLine]) -> Option<u64> needs { MacSys } {
     let text = ""
     for l in lines {
-        text.push("${if l.off { "-" } else if l.ticked { "x" } else { " " }}\t${l.key}\t${l.text}\n")
+        text.push("${if l.off { "-" } else if l.ticked { "x" } else { " " }}\t${l.key}\t${l.text.replace("\t", " ").replace("\n", " ").replace("\r", " ")}\n")
     }
     let window = std.bytes.of_str(title)
     let bytes = std.bytes.of_str(text)
@@ -169,30 +169,23 @@ pub fn open_menu(title: str, lines: [MenuLine]) -> Option<u64> needs { MacSys } 
     if chosen < 0i64 { .None } else { .Some(chosen.to_u64()) }
 }
 
-/// The middle and the top for the picker's card.
-pub fn picker_place() -> ui.app.Point needs { MacSys } {
+/// The middle and the top for the picker's card, and the bottom of the space on that screen.
+pub fn picker_place() -> (ui.app.Point, f32) needs { MacSys } {
     let x: f32 = 0.0
     let y: f32 = 0.0
     let floor: f32 = 0.0
     MacSys.picker_place(mut x, mut y, mut floor)
-    ui.app.Point { x, y }
+    (ui.app.Point { x, y }, floor)
 }
 
-/// The bottom of the space on the picker's screen.
-pub fn picker_floor() -> f32 needs { MacSys } {
+/// Below the menu bar icon, for a card this wide, and how tall it may be. The middle of the screen when the
+/// icon is hidden.
+pub fn panel_place(width: f32) -> (ui.app.Point, f32) needs { MacSys } {
     let x: f32 = 0.0
     let y: f32 = 0.0
-    let floor: f32 = 0.0
-    MacSys.picker_place(mut x, mut y, mut floor)
-    floor
-}
-
-/// Below the menu bar icon, for a card this wide. The middle of the screen when the icon is hidden.
-pub fn panel_place(width: f32) -> ui.app.Point needs { MacSys } {
-    let x: f32 = 0.0
-    let y: f32 = 0.0
-    MacSys.panel_place(width, mut x, mut y)
-    ui.app.Point { x, y }
+    let room: f32 = 0.0
+    MacSys.panel_place(width, mut x, mut y, mut room)
+    (ui.app.Point { x, y }, room)
 }
 
 pub fn has_keys(title: str) -> bool needs { MacSys } {

@@ -117,7 +117,7 @@ static void choose(NSString *title) {
 static void key(NSString *name, NSEventModifierFlags flags) {
     NSDictionary *codes = @{ @"left": @[@123, @"\uF702"], @"right": @[@124, @"\uF703"], @"down": @[@125, @"\uF701"], @"up": @[@126, @"\uF700"],
         @"esc": @[@53, @"\x1b"], @"space": @[@49, @" "], @"enter": @[@36, @"\r"], @"tab": @[@48, @"\t"], @"delete": @[@51, @"\x7f"],
-        @"1": @[@18, @"1"], @"2": @[@19, @"2"], @"3": @[@20, @"3"], @"4": @[@21, @"4"], @"9": @[@25, @"9"], @"c": @[@8, @"c"], @"v": @[@9, @"v"], @"q": @[@12, @"q"] };
+        @"1": @[@18, @"1"], @"2": @[@19, @"2"], @"3": @[@20, @"3"], @"4": @[@21, @"4"], @"9": @[@25, @"9"], @"c": @[@8, @"c"], @"v": @[@9, @"v"], @"q": @[@12, @"q"], @"z": @[@6, @"z"] };
     NSArray *k = codes[name] ?: @[@0, name];
     for (NSNumber *t in @[ @(NSEventTypeKeyDown), @(NSEventTypeKeyUp) ])
         [NSApp postEvent:[NSEvent keyEventWithType:t.unsignedIntegerValue location:NSZeroPoint modifierFlags:flags

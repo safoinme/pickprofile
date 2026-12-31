@@ -65,8 +65,6 @@ pub struct Opened {
     pub why: Why
     /// The rule this pick made. It is corrected together with the pick.
     pub made: Option<RuleKey> = .None
-    /// Where it was opened before it was opened again.
-    pub also: str = ""
 }
 
 @derive(Eq, Show)
@@ -217,16 +215,22 @@ priv fn Desk.save_catalog(mut d: Desk) needs { std.sys.Fs } {
 }
 
 pub fn Desk.reorder(mut d: Desk, id: str, to: u64) needs { std.sys.Fs } {
+    if d.catalog.number_place(id) == .Some(to) {
+        return
+    }
     d.catalog = d.catalog.reorder(id, to)
     d.save_catalog()
 }
 
+/// A profile that comes back takes the last number, so the others keep theirs.
 pub fn Desk.hide(mut d: Desk, id: str, hidden: bool) needs { std.sys.Fs } {
-    for i in 0..d.catalog.slots.len() {
-        if d.catalog.slots[i].profile.id() == id {
-            d.catalog.slots[i].hidden = hidden
-        }
-    }
+    let .Some(slot) = d.catalog.find(id) else { return }
+    let shown = d.catalog.slots.filter { s => !s.hidden && s.profile.id() != id }
+    let gone = d.catalog.slots.filter { s => s.hidden && s.profile.id() != id }
+    slot.hidden = hidden
+    if hidden { gone.push(move slot) } else { shown.push(move slot) }
+    shown.append_move(move gone)
+    d.catalog = Catalog { slots: move shown }
     d.save_catalog()
 }
 
@@ -320,7 +324,8 @@ pub fn Desk.known_browser(d: Desk, id: str) -> Option<Browser> {
 }
 
 pub fn Desk.set_default(mut d: Desk, target: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let old = load_settings(d.dir) ?? Settings {}
+    // Settings that cannot be read are not from a first day.
+    let old = load_settings(d.dir) ?? Settings { setup_done: true }
     let before = old.default_target.clone()
     old.default_target = target.clone()
     save_settings(d.dir, old)?
@@ -446,9 +451,6 @@ pub fn Desk.reopen(mut d: Desk, id: u64, target: str, always: Option<RuleKey>) -
     let old = d.recent[i].clone()
     d.recent[i].target = target.clone()
     d.recent[i].why = .Picked
-    if old.target != target {
-        d.recent[i].also = old.target.clone()
-    }
     if always.is_none() && old.made is .Some(key) {
         if (try load_rules(d.dir)) is .Ok(book) {
             if book.target(key) == .Some(old.target.clone()) {

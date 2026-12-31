@@ -331,7 +331,7 @@ test "a wrong pick is corrected with the rule it made, and older rules stay" {
             let id = d.recent[0].link.id
             assert d.reopen(id, WORK, .None) is .Opened
             assert Stand.opened() == ["${HOME} https://figma.com/a", "${WORK} https://figma.com/a"]
-            assert d.recent.len() == 1u64 && d.recent[0].target == WORK && d.recent[0].also == HOME
+            assert d.recent.len() == 1u64 && d.recent[0].target == WORK
             assert load_rules(dir)?.target(figma) == .Some(WORK)
             d.undo()?
             assert load_rules(dir)?.target(figma) == .Some(HOME)
