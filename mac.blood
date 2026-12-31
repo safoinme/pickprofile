@@ -256,6 +256,6 @@ pub layer BrowserHost.Macos: BrowserHost needs { std.sys.Process, MacSys } {
 
     fn launch(profile: BrowserProfile, link: WebLink) fails { LaunchError } {
         let cmd = open_command(profile, link)
-        let _ = std.sys.Process.run(cmd) catch { _ => fail LaunchError { message: "/usr/bin/open refused" } }
+        let _ = std.sys.Process.run(cmd) catch { _ => fail LaunchError {} }
     }
 }

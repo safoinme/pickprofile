@@ -1,9 +1,7 @@
 namespace pickprofile
 
 @derive(Eq, Show)
-pub struct LaunchError {
-    pub message: str
-}
+pub struct LaunchError {}
 
 pub service BrowserHost {
     /// Installed browsers: the installed ones from `chromium` first, then every other web browser.

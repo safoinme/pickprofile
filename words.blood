@@ -96,7 +96,7 @@ pub fn App.trouble(a: App, why: AskWhy) -> Trouble needs { std.sys.Fs } {
             }
             let users: u64 = 0
             if (try load_rules(a.desk.dir)) is .Ok(book) {
-                users = book.rules.filter { r => r.target == rule.target }.len()
+                users = book.rules.count { r => r.target == rule.target }
             }
             let others = if users > 2u64 { " and ${users - 1u64} others that used it" } else if users == 2u64 { " and another that used it" } else { "" }
             Trouble {

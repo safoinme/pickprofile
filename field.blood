@@ -36,7 +36,7 @@ pub fn field() -> Theme {
         paint: field_paint
         strip: field_strip
         strip_pictures: field_strip_pictures
-        mark: field_mark
+        mark: { at => mark_picture(at, mark_at, FIELD_MARKS, FIELD_MARKS + 6u64) }
         preview: field_preview
     }
 }
@@ -297,12 +297,7 @@ fn field_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
             out.push(.Words { at: ui.Rect.new(mid + 13.0, at.y + 11.3, 16.0, 22.0), text: "${n}", font: Type { pt: 14.0, weight: .Bold }, ink, align: .Center })
         }
     }
-    // Last, so a neighbour does not cover the name.
-    for i in 0u64..tiles.len() {
-        for line in tiles[i].lines {
-            out.push(.Plate { at: ui.Rect.new(cells[i].x - 40.0, cells[i].y + 45.0, cells[i].w + 80.0, 19.0), text: line.clone(), font: Type { pt: 12.0, weight: .Semibold }, ink: p.on_mark, fill: p.mark, radius: 7.0 })
-        }
-    }
+    strip_names(mut out, cells, tiles, 40.0, 45.0, 19.0, p.on_mark, p.mark)
     out
 }
 
@@ -313,13 +308,6 @@ fn field_strip_pictures(light: bool) -> Vec<svg.Surface> {
     }
     out.push(layer("<circle cx='22' cy='22' r='17' fill='none' stroke='${if light { "#66716F" } else { "#8A9592" }}' stroke-width='3'/>", 0.0 - 2.15, 0.0, 48.3, 44.0, 38.0, 34.6))
     out
-}
-
-fn field_mark(at: Option<u64>) -> u64 {
-    match at {
-        .Some(i) => FIELD_MARKS + mark_at(i)
-        .None => FIELD_MARKS + 6u64
-    }
 }
 
 fn field_preview(light: bool) -> svg.Surface {

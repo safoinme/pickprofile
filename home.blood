@@ -51,12 +51,6 @@ pub struct Prefs {
     pub pictures: Vec<ui.ImageId> = []
 }
 
-/// Questions that macOS asks in a window of its own. The main loop runs them, between two frames.
-@derive(Eq, Show)
-pub enum Errand {
-    Quit
-}
-
 @derive(Eq, Show)
 pub enum HomeMsg {
     CloseSetup
@@ -86,7 +80,7 @@ pub enum HomeMsg {
     Erase
     LeaveNow
     BackToMain
-    Run
+    ConfirmQuit
 }
 
 /// Reads again what macOS knows: who opens links, and whether PickProfile starts at login.
@@ -246,7 +240,7 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
             a.prefs.note = ""
             let before = match load_settings(a.desk.dir) { .Some(s) => s.before.clone(), .None => "" }
             a.prefs.heirs = a.heirs(before)
-            a.prefs.heir = if (a.prefs.heirs.filter { h => h.0 == before }).is_empty() { "com.apple.Safari" } else { before }
+            a.prefs.heir = if !(a.prefs.heirs.any { h => h.0 == before }) { "com.apple.Safari" } else { before }
         }
         .Heir => { a.menu = .Some(.Heir) }
         .GiveBack => {
@@ -263,12 +257,12 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
             }
         }
         .BackToMain => { a.prefs.page = .Main }
-        .Run => a.run_errand(mut cmds)
+        .ConfirmQuit => a.confirm_quit(mut cmds)
     }
 }
 
 priv fn App.place_after(a: App, from: u64, by: i64) -> u64 {
-    let last = (a.desk.catalog.slots.filter { s => s.opens() && !s.hidden }).len().to_i64() - 1i64
+    let last = (a.desk.catalog.slots.count { s => s.opens() && !s.hidden }).to_i64() - 1i64
     let to = from.to_i64() + by
     if to < 0i64 || last < 0i64 { 0u64 } else if to > last { last.to_u64() } else { to.to_u64() }
 }
@@ -279,36 +273,32 @@ priv fn App.may_lose_links(mut a: App) -> bool needs { std.sys.Fs, MacSys } {
 }
 
 /// Runs the question that is due. It waits for the person's answer.
-priv fn App.run_errand(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
-    let .Some(errand) = a.errand.clone() else { return }
-    a.errand = .None
-    match errand {
-        .Quit => {
-            let quiet = match load_settings(a.desk.dir) { .Some(s) => s.quit_quietly, .None => false }
-            a.check_role()
-            if quiet || !a.some_role {
-                if a.may_lose_links() {
-                    cmds.quit()
-                }
-                return
-            }
-            let answer = MacSys.confirm_quit()
-            if answer >= 10i32 {
-                let _ = a.desk.change_settings({ mut s => s.quit_quietly = true })
-            }
-            match answer % 10i32 {
-                1i32 => if a.may_lose_links() { cmds.quit() }
-                2i32 => {
-                    // The picker would cover the settings.
-                    if a.picker.visible {
-                        a.press(.NotNow, mut cmds)
-                    }
-                    a.home_update(.ShowSettings, mut cmds)
-                    a.home_update(.Leave, mut cmds)
-                }
-                _ => {}
-            }
+priv fn App.confirm_quit(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    if !a.quit_pending { return }
+    a.quit_pending = false
+    let quiet = match load_settings(a.desk.dir) { .Some(s) => s.quit_quietly, .None => false }
+    a.check_role()
+    if quiet || !a.some_role {
+        if a.may_lose_links() {
+            cmds.quit()
         }
+        return
+    }
+    let answer = MacSys.confirm_quit()
+    if answer >= 10i32 {
+        let _ = a.desk.change_settings({ mut s => s.quit_quietly = true })
+    }
+    match answer % 10i32 {
+        1i32 => if a.may_lose_links() { cmds.quit() }
+        2i32 => {
+            // The picker would cover the settings.
+            if a.picker.visible {
+                a.press(.NotNow, mut cmds)
+            }
+            a.home_update(.ShowSettings, mut cmds)
+            a.home_update(.Leave, mut cmds)
+        }
+        _ => {}
     }
 }
 
@@ -438,14 +428,9 @@ pub fn App.setup_plan(a: App, mut v: ui.View<Msg>) -> Plan {
 priv const SHELF_Y: f32 = 150.0
 
 priv fn App.setup_places(a: App) -> Vec<Slot> {
-    let all = a.shown_places()
-    let out: Vec<Slot> = []
-    for s in all {
-        if out.len() < MOST_SHOWN {
-            out.push(s.clone())
-        }
-    }
-    out
+    let slots = a.shown_places()
+    slots.truncate(std.num.min(slots.len(), MOST_SHOWN))
+    slots
 }
 
 priv fn App.lonely(a: App) -> bool { !a.setup.keep && only_choice(a.desk.catalog).is_some() }
@@ -482,7 +467,7 @@ pub fn draw_setup(a: App, mut v: ui.View<Msg>) {
         let y = plan.size.h - 172.0
         let promise = if !a.setup.note.is_empty() {
             a.setup.note.clone()
-        } else if !ready && !(a.setup_places().filter { s => s.unnamed && s.profile.name != browser_line(s.profile) }).is_empty() {
+        } else if !ready && (a.setup_places().any { s => s.unnamed && s.profile.name != browser_line(s.profile) }) {
             "macOS keeps the names of your profiles private. The first time you use one, tell PickProfile what you call it."
         } else {
             "PickProfile sees your profiles and when you last used them, not your history, passwords or pages. It sends nothing."
@@ -662,7 +647,7 @@ priv fn settings_page(a: App, mut v: ui.View<Msg>, n: Pen) {
             v.text("t", "macOS hides new ${a.short_name(id)} profiles from other apps.", n.quiet)
         }
     }
-    if !(shown.slots.filter { s => s.hidden }).is_empty() {
+    if (shown.slots.any { s => s.hidden }) {
         v.row("hidden", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .End }) { mut v => v.text("t", "Hidden", n.bold) }
         for s in shown.slots {
             if s.hidden {

@@ -39,30 +39,7 @@ pub struct Catalog {
 }
 
 priv fn holds(slots: [Slot], id: str) -> bool {
-    for slot in slots {
-        if slot.profile.id() == id {
-            return true
-        }
-    }
-    false
-}
-
-priv fn holds_browser(slots: [Slot], browser_id: str) -> bool {
-    for slot in slots {
-        if slot.profile.browser.id == browser_id {
-            return true
-        }
-    }
-    false
-}
-
-priv fn listed(browsers: [Browser], id: str) -> bool {
-    for b in browsers {
-        if b.id == id {
-            return true
-        }
-    }
-    false
+    std.slice.any(slots) { s => s.profile.id() == id }
 }
 
 /// A blocked browser whose profiles were never seen: one choice that opens its last used profile.
@@ -94,14 +71,6 @@ priv fn newcomer(slots: [Slot], saved: [SavedProfile], p: BrowserProfile, alone:
     slot
 }
 
-priv fn count_of(profiles: [BrowserProfile], browser_id: str) -> u64 {
-    let n: u64 = 0
-    for p in profiles {
-        n += if p.browser.id == browser_id { 1u64 } else { 0u64 }
-    }
-    n
-}
-
 /// Fits what is on the Mac now into the saved order. Known profiles keep their place, new ones go
 /// last.
 pub fn Catalog.merge(saved: [SavedProfile], installed: [Browser], found: ProfileDiscovery) -> Catalog {
@@ -122,7 +91,7 @@ pub fn Catalog.merge(saved: [SavedProfile], installed: [Browser], found: Profile
                 now = .Some(p.clone())
             }
         }
-        let blocked = listed(found.denied.view_of(), s.browser_id)
+        let blocked = found.denied.any { b => b.id == s.browser_id }
         // The browser's folder was opened up: its first profile takes the place of the whole browser.
         if now is .None && s.directory.is_empty() && !blocked {
             for p in found.profiles {
@@ -133,7 +102,7 @@ pub fn Catalog.merge(saved: [SavedProfile], installed: [Browser], found: Profile
             }
         }
         if move now is .Some(p) {
-            let slot = newcomer(slots.view_of(), saved, p, count_of(found.profiles.view_of(), p.browser.id) == 1u64)
+            let slot = newcomer(slots.view_of(), saved, p, (found.profiles.count { other => other.browser.id == p.browser.id }) == 1u64)
             if !s.directory.is_empty() && !s.deleted && (s.given || p.name.is_empty()) {
                 slot.profile.name = s.name.clone()
                 slot.unnamed = s.unnamed
@@ -147,7 +116,7 @@ pub fn Catalog.merge(saved: [SavedProfile], installed: [Browser], found: Profile
         }
         let kind: BrowserKind = if s.directory.is_empty() { .App } else { .Chromium }
         let browser = Browser { id: s.browser_id.clone(), name: s.browser.clone(), root: "", kind }
-        let here = listed(installed, s.browser_id)
+        let here = std.slice.any(installed) { b => b.id == s.browser_id }
         let deleted = !s.directory.is_empty() && (s.deleted || (here && !blocked))
         let state: SlotState = if !here {
             .BrowserGone
@@ -161,12 +130,12 @@ pub fn Catalog.merge(saved: [SavedProfile], installed: [Browser], found: Profile
     for b in installed {
         for p in found.profiles {
             if p.browser.id == b.id && !holds(slots.view_of(), p.id()) {
-                let slot = newcomer(slots.view_of(), saved, p, count_of(found.profiles.view_of(), b.id) == 1u64)
+                let slot = newcomer(slots.view_of(), saved, p, (found.profiles.count { other => other.browser.id == b.id }) == 1u64)
                 slot.fresh = !saved.is_empty()
                 slots.push(move slot)
             }
         }
-        if listed(found.denied.view_of(), b.id) && !holds_browser(slots.view_of(), b.id) {
+        if (found.denied.any { d => d.id == b.id }) && !(slots.any { s => s.profile.browser.id == b.id }) {
             slots.push(Slot { profile: whole(b), state: .Blocked })
         }
     }
@@ -174,12 +143,7 @@ pub fn Catalog.merge(saved: [SavedProfile], installed: [Browser], found: Profile
 }
 
 pub fn Catalog.find(c: Catalog, id: str) -> Option<Slot> {
-    for slot in c.slots {
-        if slot.profile.id() == id {
-            return .Some(slot.clone())
-        }
-    }
-    .None
+    c.slots.find { slot => slot.profile.id() == id }
 }
 
 /// The key for a profile, 1 to 9. Hidden ones have none; deleted ones still use up theirs.

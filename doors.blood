@@ -33,7 +33,7 @@ pub fn doors() -> Theme {
         paint: doors_paint
         strip: doors_strip
         strip_pictures: doors_strip_pictures
-        mark: doors_mark
+        mark: { at => mark_picture(at, mark_at, DOORS_MARKS, DOORS_MARKS + 6u64) }
         preview: doors_preview
     }
 }
@@ -198,9 +198,6 @@ priv fn doors_gone(light: bool) -> svg.Surface {
 /// For a browser whose folder macOS hides.
 priv fn doors_lock() -> svg.Surface { lock_picture("#2A0A18", "#FFF6F5", "#FFF6F5", 22.0) }
 
-// Where things lie on a door, in the design's units. Everything is multiplied by the size of the doors.
-priv const DOORS_NUMBER: Type = Type { pt: 100.0, weight: .Bold }
-
 fn doors_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<Paint> {
     let out: Vec<Paint> = [.Picture { at: ui.Rect.new(0.0, 0.0, plan.size.w, plan.size.h), picture: 0u64 }]
     let g = doors_geo(tiles.len())
@@ -341,12 +338,7 @@ fn doors_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
             out.push(.Picture { at: ui.Rect.new(cells[i].x + cells[i].w / 2.0 + 6.0, cells[i].y + 1.0, 15.0, 15.0), picture: DOORS_LOCK })
         }
     }
-    // Last, so a neighbour's door does not cover the name.
-    for i in 0u64..tiles.len() {
-        for line in tiles[i].lines {
-            out.push(.Plate { at: ui.Rect.new(cells[i].x - 40.0, cells[i].y + 44.0, cells[i].w + 80.0, 20.0), text: line.clone(), font: Type { pt: 12.0, weight: .Semibold }, ink: p.on_mark, fill: p.mark, radius: 7.0 })
-        }
-    }
+    strip_names(mut out, cells, tiles, 40.0, 44.0, 20.0, p.on_mark, p.mark)
     out
 }
 
@@ -375,11 +367,6 @@ fn doors_strip_pictures(light: bool) -> Vec<svg.Surface> {
 priv fn doors_small(body: str) -> svg.Surface { layer(body, 0.0 - 4.0, 0.0 - 5.0, 38.0, 64.0, 38.0, 64.0) }
 
 priv fn doors_mark_picture(body: str) -> svg.Surface { layer("<g transform='translate(8 1.3)'>${body}</g>", 0.0, 0.0, 38.0, 34.6, 38.0, 34.6) }
-
-// No letter on it: the panel puts a mark's letter where the name is.
-fn doors_mark(at: Option<u64>) -> u64 {
-    match at { .Some(i) => DOORS_MARKS + mark_at(i), .None => DOORS_MARKS + 6u64 }
-}
 
 /// Three doors on a wall, the first one ajar.
 fn doors_preview(light: bool) -> svg.Surface {

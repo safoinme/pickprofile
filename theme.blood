@@ -223,3 +223,21 @@ fn svg_colour(c: u32) -> str {
     }
     out
 }
+
+/// Draw last so neighbouring tiles cannot cover the hovered name.
+fn strip_names(mut out: Vec<Paint>, cells: [ui.Rect], tiles: [TileView], pad: f32, y: f32, h: f32, ink: u32, fill: u32) {
+    for i in 0u64..tiles.len() {
+        let cell = cells[i]
+        for line in tiles[i].lines {
+            let at = ui.Rect.new(cell.x - pad, cell.y + y, cell.w + 2.0 * pad, h)
+            out.push(.Plate { at, text: line.clone(), font: Type { pt: 12.0, weight: .Semibold }, ink, fill, radius: 7.0 })
+        }
+    }
+}
+
+fn mark_picture(at: Option<u64>, shape: fn(u64) -> u64, first: u64, gone: u64) -> u64 {
+    match at { .Some(i) => first + shape(i), .None => gone }
+}
+
+/// Shift the next group of six by one shape.
+fn list_shape(i: u64) -> u64 { (i + i / 6u64) % 6u64 }

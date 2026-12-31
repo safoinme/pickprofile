@@ -87,9 +87,9 @@ fn quiet_text(mut v: ui.View<Msg>, key: str, text: str, style: ui.StyleId) {
     }
 }
 
-/// Draws what the theme asked for. None of it can be clicked or is read aloud.
 priv fn across(a: Align) -> ui.Justify { match a { .Start => ui.Justify.Start, .Center => ui.Justify.Center, .End => ui.Justify.End } }
 
+/// Draws the decorative layer beneath the click targets.
 fn draw_paint(mut v: ui.View<Msg>, pictures: [ui.ImageId], paint: [Paint]) {
     for i in 0u64..paint.len() {
         let key = "p${i}"
@@ -183,30 +183,17 @@ pub fn short_browser(name: str) -> str {
 pub fn slot_badge(s: Slot) -> str { if s.unnamed || s.profile.browser.kind is .App { "" } else { first_letter(browser_line(s.profile)) } }
 
 /// Call it where the tiles are drawn, or `hovered` is wrong.
-priv fn App.tiles(a: App, mut v: ui.View<Msg>, plan: Plan) -> Vec<TileView> {
-    let out: Vec<TileView> = []
-    let slots = a.places()
+priv fn App.tiles(a: App, mut v: ui.View<Msg>, plan: Plan, slots: [Slot]) -> Vec<TileView> {
     let t = a.theme.theme()
     if slots.len() > 6u64 && t.list_width > 0.0 {
         t.name_width = t.list_width
     }
+    let out = plain_tiles(mut v, slots, t, a.now)
     let under = v.hovered()
     let here = v.scope_id()
     for i in 0u64..slots.len() {
-        let s = slots[i]
-        let id = s.profile.id()
-        let line = slot_line(s, a.now)
-        let badge = slot_badge(s)
-        out.push(TileView {
-            number: if i < 9u64 && !s.hidden { .Some(i + 1u64) } else { .None }
-            lines: name_lines(mut v, s.profile.name, t)
-            letter: first_letter(s.profile.name)
-            browser: move line
-            badge: move badge
-            availability: match s.state { .Here => .Open, .Blocked => .Blocked, _ => .Empty }
-            highlighted: id == a.picker.highlighted
-            hovered: under == here.child("pick-${i}-at").child("pick-${i}")
-        })
+        out[i].highlighted = slots[i].profile.id() == a.picker.highlighted
+        out[i].hovered = under == here.child("pick-${i}-at").child("pick-${i}")
     }
     for k in 0u64..plan.ground.len() {
         let at = plan.ground[k].place
@@ -374,13 +361,14 @@ pub fn App.revealed(a: App, plan: Plan) -> f32 {
 pub fn App.plan(a: App, mut v: ui.View<Msg>) -> Plan {
     let t = a.theme.theme()
     let lines: u64 = 1
-    if a.places().len() > 6u64 && t.list_width > 0.0 {
+    let slots = a.places()
+    if slots.len() > 6u64 && t.list_width > 0.0 {
         t.name_width = t.list_width
     }
-    for slot in a.places() {
+    for slot in slots {
         lines = std.num.max(lines, name_lines(mut v, slot.profile.name, t).len())
     }
-    let room = Room { count: a.places().len(), lines }
+    let room = Room { count: slots.len(), lines }
     // The width does not depend on what is said, so ask for it first.
     let width = (t.plan)(room).top.w
     let above = a.above(mut v, width)
@@ -479,11 +467,11 @@ pub fn draw_picker(a: App, mut v: ui.View<Msg>) {
 
 priv fn draw_card(a: App, mut v: ui.View<Msg>, plan: Plan, front: WaitingLink, link: WebLink, p: Palette) {
     let t = a.theme.theme()
-    let tiles = a.tiles(mut v, plan)
+    let slots = a.places()
+    let tiles = a.tiles(mut v, plan, slots.view_of())
     draw_paint(mut v, a.pictures.view_of(), (t.paint)(plan, tiles.view_of(), a.picker.paused, p).view_of())
     draw_header(a, mut v, plan, front, link, p.lying_on(p.header))
     draw_above(a, mut v, plan.top, p)
-    let slots = a.places()
     for k in 0u64..plan.ground.len() {
         let g = plan.ground[k]
         if g.place < slots.len() && slots[g.place].opens() {

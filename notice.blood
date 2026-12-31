@@ -34,7 +34,7 @@ pub fn App.notice_size(a: App) -> ui.Size { if a.notice.act is .Name { .. } { NA
 priv fn App.likely_names(a: App) -> Vec<str> {
     let out: Vec<str> = []
     for name in ["Work", "Personal", "School", "Client", "Side project"] {
-        if out.len() < 2u64 && (a.desk.catalog.slots.filter { s => s.profile.name == name }).is_empty() {
+        if out.len() < 2u64 && !(a.desk.catalog.slots.any { s => s.profile.name == name }) {
             out.push(name.clone())
         }
     }

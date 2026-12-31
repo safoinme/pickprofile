@@ -40,7 +40,7 @@ priv layer BrowserHost.Stand(dir: str): BrowserHost, Stand needs { std.sys.Fs } 
         let saved = std.sys.Fs.read_text(std.path.join(dir, "waiting.json")) catch { _ => "nothing saved" }
         disk.with { mut all => all.push(saved.clone()) }
         if (broken.with { b => b == profile.browser.id }) {
-            fail LaunchError { message: "did not start" }
+            fail LaunchError {}
         }
         let entry = "${profile.id()} ${link.url}"
         log.with { mut all => all.push(entry.clone()) }

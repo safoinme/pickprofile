@@ -26,7 +26,7 @@ pub fn pegs() -> Theme {
         paint: pegs_paint
         strip: pegs_strip
         strip_pictures: pegs_strip_pictures
-        mark: pegs_mark
+        mark: { at => mark_picture(at, mark_at, MARKS, MARKS + 6u64) }
         preview: pegs_preview
     }
 }
@@ -106,12 +106,7 @@ fn pegs_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
             out.push(.Words { at: ui.Rect.new(mid - 12.0, at.y + 23.5, 24.0, 20.0), text: "${n}", font: Type { pt: 11.5, weight: .Bold }, ink: if t.availability is .Empty { 0x7A6443u32 } else { 0x1A1E1Du32 }, align: .Center })
         }
     }
-    // Last, so a neighbour's hat does not cover the name.
-    for i in 0u64..tiles.len() {
-        for line in tiles[i].lines {
-            out.push(.Plate { at: ui.Rect.new(cells[i].x - 40.0, cells[i].y + 47.0, cells[i].w + 80.0, 20.0), text: line.clone(), font: Type { pt: 12.0, weight: .Semibold }, ink: p.on_mark, fill: p.mark, radius: 7.0 })
-        }
-    }
+    strip_names(mut out, cells, tiles, 40.0, 47.0, 20.0, p.on_mark, p.mark)
     out
 }
 
@@ -135,10 +130,6 @@ fn pegs_strip_pictures(light: bool) -> Vec<svg.Surface> {
 }
 
 priv fn small(body: str) -> svg.Surface { layer(body, -12.0, -24.47, 144.0, 131.29, 38.0, 34.6) }
-
-fn pegs_mark(at: Option<u64>) -> u64 {
-    match at { .Some(i) => MARKS + mark_at(i), .None => MARKS + 6u64 }
-}
 
 fn pegs_preview(light: bool) -> svg.Surface {
     let hats = ""

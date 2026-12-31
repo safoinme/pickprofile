@@ -32,7 +32,7 @@ pub fn print() -> Theme {
         paint: print_paint
         strip: print_strip
         strip_pictures: print_strip_pictures
-        mark: print_mark
+        mark: { at => mark_picture(at, list_shape, PRINT_MARKS, PRINT_MARKS + 6u64) }
         preview: print_preview
     }
 }
@@ -73,9 +73,6 @@ priv const PRINT_GONE: u64 = 13
 priv const PRINT_LOCK: u64 = 19
 priv const PRINT_FLAT: u64 = 20
 priv const PRINT_MARKS: u64 = 26
-
-/// The second six start one hat further on, so equal hats do not stand next to each other.
-priv fn print_shape(i: u64) -> u64 { (i + i / 6u64) % 6u64 }
 
 fn print_pictures(light: bool) -> Vec<svg.Surface> {
     let out: Vec<svg.Surface> = []
@@ -183,10 +180,6 @@ priv fn print_dim(light: bool) -> str { if light { "#76837E" } else { "#828D88" 
 /// For a browser whose folder macOS hides.
 priv fn print_lock(light: bool) -> svg.Surface { if light { lock_picture("#10221C", "#F5F6F4", "#10221C", 22.0) } else { lock_picture("#F3F5F2", "#141917", "#F3F5F2", 22.0) } }
 
-fn print_mark(at: Option<u64>) -> u64 {
-    match at { .Some(i) => PRINT_MARKS + print_shape(i), .None => PRINT_MARKS + 6u64 }
-}
-
 /// The card, with a shadow that fits the small margin of the window.
 fn print_back(plan: Plan, light: bool) -> svg.Surface {
     let w = plan.card.w
@@ -246,7 +239,7 @@ fn print_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<P
     for i in 0u64..n {
         let t = tiles[i]
         let c = plan.places[i]
-        let shape = print_shape(i)
+        let shape = list_shape(i)
         let empty = t.availability is .Empty
         let big = c.h >= 168.0
         let lh = if big { 20.0 } else { 18.0 }
@@ -316,7 +309,7 @@ fn print_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
     for i in 0u64..tiles.len() {
         let t = tiles[i]
         let c = cells[i]
-        let shape = print_shape(i)
+        let shape = list_shape(i)
         let empty = t.availability is .Empty
         let box = ui.Rect.new(c.x + 3.0, c.y + 2.0, c.w - 6.0, c.h - 4.0)
         let mid = c.x + c.w / 2.0
@@ -346,12 +339,7 @@ fn print_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
             out.push(.Words { at: ui.Rect.new(c.x, box.y + 37.0, c.w, 16.0), text: "${k}", font: Type { pt: 12.0, weight: .Bold }, ink: if empty { p.quiet } else { ink }, align: .Center })
         }
     }
-    // Last, so a neighbour's box does not cover the name.
-    for i in 0u64..tiles.len() {
-        for line in tiles[i].lines {
-            out.push(.Plate { at: ui.Rect.new(cells[i].x - 40.0, cells[i].y + 36.0, cells[i].w + 80.0, 20.0), text: line.clone(), font: Type { pt: 12.0, weight: .Semibold }, ink: p.on_mark, fill: p.mark, radius: 7.0 })
-        }
-    }
+    strip_names(mut out, cells, tiles, 40.0, 36.0, 20.0, p.on_mark, p.mark)
     out
 }
 

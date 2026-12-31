@@ -7,45 +7,45 @@
 #include <string.h>
 
 // Wakes the window loop, which otherwise sleeps until the next event.
-static void hp_wake(void) {
+static void pp_wake(void) {
     NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0
                                       timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];
     if (NSApp && wake) [NSApp postEvent:wake atStart:NO];
 }
 
-// Everything below runs on the main thread, so plain arrays are enough.
-static NSMutableArray<NSString *> *hp_links;
-static NSMutableArray<NSNumber *> *hp_actions;
-static bool hp_role_asked;
-static int hp_role_round;  // an old question must not answer for a new one
-static bool hp_choosing;   // a window of macOS that PickProfile opened has the keyboard
+// Only the main thread reads and writes these queues.
+static NSMutableArray<NSString *> *pp_links;
+static NSMutableArray<NSNumber *> *pp_actions;
+static bool pp_role_asked;
+static int pp_role_round;  // an old question must not answer for a new one
+static bool pp_choosing;   // a window of macOS that PickProfile opened has the keyboard
 
 // What macOS knows about the keyboard. The test copy puts its own answers here, because a script cannot
 // press real keys.
 double (*pickprofile_since)(CGEventSourceStateID, CGEventType) = CGEventSourceSecondsSinceLastEventType;
 bool (*pickprofile_key_down)(CGEventSourceStateID, CGKeyCode) = CGEventSourceKeyState;
 CGEventFlags (*pickprofile_flags)(CGEventSourceStateID) = CGEventSourceFlagsState;
-static bool hp_is_key(NSWindow *w) { return w.keyWindow; }
-bool (*pickprofile_is_key)(NSWindow *) = hp_is_key;
+static bool pp_is_key(NSWindow *w) { return w.keyWindow; }
+bool (*pickprofile_is_key)(NSWindow *) = pp_is_key;
 
 // Shared with MacAction in mac.blood.
 enum { HP_LOOK_CHANGED = 1, HP_WOKE = 2, HP_QUIT = 3, HP_SCREENS_CHANGED = 4, HP_TOGGLE_PANEL = 5, HP_SHOW_PANEL = 6,
        HP_PANEL_LOST_KEYS = 7, HP_ROLE_ANSWERED = 8 };
 
-static void hp_push(int32_t action) {
-    [hp_actions addObject:@(action)];
-    hp_wake();
+static void pp_push(int32_t action) {
+    [pp_actions addObject:@(action)];
+    pp_wake();
 }
 
 int32_t pickprofile_take_action(void) {
-    if (hp_actions.count == 0) return 0;
-    int32_t next = hp_actions[0].intValue;
-    [hp_actions removeObjectAtIndex:0];
+    if (pp_actions.count == 0) return 0;
+    int32_t next = pp_actions[0].intValue;
+    [pp_actions removeObjectAtIndex:0];
     return next;
 }
 
 // Copies UTF-8 text out. Returns its length, 0 for none, or -N when N bytes are needed.
-static int64_t hp_copy(NSString *text, uint8_t *buf, size_t cap) {
+static int64_t pp_copy(NSString *text, uint8_t *buf, size_t cap) {
     NSData *utf8 = [text dataUsingEncoding:NSUTF8StringEncoding];
     if (utf8.length == 0) return 0;
     if (!buf || utf8.length > cap) return -(int64_t)utf8.length;
@@ -53,29 +53,29 @@ static int64_t hp_copy(NSString *text, uint8_t *buf, size_t cap) {
     return (int64_t)utf8.length;
 }
 
-static NSString *hp_text(const uint8_t *bytes, size_t len) {
+static NSString *pp_text(const uint8_t *bytes, size_t len) {
     return [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding] ?: @"";
 }
 
-@interface HPHost : NSObject
+@interface PPHost : NSObject
 @property(nonatomic, strong) NSStatusItem *item;
 @property(nonatomic) NSInteger chosen;
 @end
-static HPHost *hp_host;
+static PPHost *pp_host;
 
 // What changes this Mac, or asks the person in a window of macOS. The test copy puts stand-ins here.
-static NSURL *hp_handler(NSString *scheme) {
+static NSURL *pp_handler(NSString *scheme) {
     return [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:[NSURL URLWithString:[scheme stringByAppendingString:@"://example.com"]]];
 }
-static void hp_set_handler(NSURL *app, void (^done)(void)) {
+static void pp_set_handler(NSURL *app, void (^done)(void)) {
     NSWorkspace *space = NSWorkspace.sharedWorkspace;
-    int round = hp_role_round;
+    int round = pp_role_round;
     [space setDefaultApplicationAtURL:app toOpenURLsWithScheme:@"http" completionHandler:^(NSError *no) {
         // macOS answers on a thread of its own.
         dispatch_async(dispatch_get_main_queue(), ^{
             if (no) { done(); return; }
             // Someone cancelled and asked for something else meanwhile.
-            if (round != hp_role_round) return;
+            if (round != pp_role_round) return;
             [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:app toOpenURLsWithScheme:@"https" completionHandler:^(NSError *also) {
                 (void)also;
                 dispatch_async(dispatch_get_main_queue(), done);
@@ -83,33 +83,33 @@ static void hp_set_handler(NSURL *app, void (^done)(void)) {
         });
     }];
 }
-static bool hp_login(void) { return SMAppService.mainAppService.status == SMAppServiceStatusEnabled; }
-static bool hp_set_login(bool on) {
+static bool pp_login(void) { return SMAppService.mainAppService.status == SMAppServiceStatusEnabled; }
+static bool pp_set_login(bool on) {
     SMAppService *me = SMAppService.mainAppService;
     return on ? [me registerAndReturnError:nil] : [me unregisterAndReturnError:nil];
 }
-static EventHotKeyRef hp_key;
-static bool hp_set_key(uint32_t code) {
-    if (hp_key) { UnregisterEventHotKey(hp_key); hp_key = NULL; }
+static EventHotKeyRef pp_key;
+static bool pp_set_key(uint32_t code) {
+    if (pp_key) { UnregisterEventHotKey(pp_key); pp_key = NULL; }
     if (code == UINT32_MAX) return true;
-    return RegisterEventHotKey(code, cmdKey | controlKey, (EventHotKeyID){ 'PkPr', 1 }, GetApplicationEventTarget(), 0, &hp_key) == noErr;
+    return RegisterEventHotKey(code, cmdKey | controlKey, (EventHotKeyID){ 'PkPr', 1 }, GetApplicationEventTarget(), 0, &pp_key) == noErr;
 }
-NSURL *(*pickprofile_handler)(NSString *) = hp_handler;
-void (*pickprofile_set_handler)(NSURL *, void (^)(void)) = hp_set_handler;
-bool (*pickprofile_login)(void) = hp_login;
-bool (*pickprofile_change_login)(bool) = hp_set_login;
-bool (*pickprofile_set_key)(uint32_t) = hp_set_key;
-static void hp_reveal(NSURL *file) { [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[file]]; }
-void (*pickprofile_reveal)(NSURL *) = hp_reveal;
-static double hp_panel_lost = -1;
-static int32_t hp_click_command;
+NSURL *(*pickprofile_handler)(NSString *) = pp_handler;
+void (*pickprofile_set_handler)(NSURL *, void (^)(void)) = pp_set_handler;
+bool (*pickprofile_login)(void) = pp_login;
+bool (*pickprofile_change_login)(bool) = pp_set_login;
+bool (*pickprofile_set_key)(uint32_t) = pp_set_key;
+static void pp_reveal(NSURL *file) { [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[file]]; }
+void (*pickprofile_reveal)(NSURL *) = pp_reveal;
+static double pp_panel_lost = -1;
+static int32_t pp_click_command;
 
-static NSWindow *hp_window(const uint8_t *title, size_t len) {
-    for (NSWindow *w in NSApp.windows) if ([w.title isEqualToString:hp_text(title, len)]) return w;
+static NSWindow *pp_window(const uint8_t *title, size_t len) {
+    for (NSWindow *w in NSApp.windows) if ([w.title isEqualToString:pp_text(title, len)]) return w;
     return nil;
 }
 
-@implementation HPHost
+@implementation PPHost
 - (void)link:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
     (void)reply;
     NSString *url = [event paramDescriptorForKeyword:keyDirectObject].stringValue;
@@ -120,91 +120,91 @@ static NSWindow *hp_window(const uint8_t *title, size_t len) {
     BOOL real = app.activationPolicy != NSApplicationActivationPolicyProhibited
         && [app.bundleURL.path rangeOfString:@".app/Contents/"].location == NSNotFound;
     BOOL fn = (pickprofile_flags(kCGEventSourceStateCombinedSessionState) & kCGEventFlagMaskSecondaryFn) != 0;
-    [hp_links addObject:[NSString stringWithFormat:@"%d\t%@\t%@", fn, real ? (app.bundleIdentifier ?: @"") : @"", url]];
-    hp_wake();
+    [pp_links addObject:[NSString stringWithFormat:@"%d\t%@\t%@", fn, real ? (app.bundleIdentifier ?: @"") : @"", url]];
+    pp_wake();
 }
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     (void)path; (void)object; (void)change; (void)context;
-    hp_push(HP_LOOK_CHANGED);
+    pp_push(HP_LOOK_CHANGED);
 }
 // Clicking the icon takes the keyboard from the open panel, which closes it. That click must not open it again.
-- (void)icon:(id)sender { (void)sender; if (NSProcessInfo.processInfo.systemUptime - hp_panel_lost > 0.3) hp_push(HP_TOGGLE_PANEL); }
-- (void)reopen:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply { (void)event; (void)reply; hp_push(HP_SHOW_PANEL); }
+- (void)icon:(id)sender { (void)sender; if (NSProcessInfo.processInfo.systemUptime - pp_panel_lost > 0.3) pp_push(HP_TOGGLE_PANEL); }
+- (void)reopen:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply { (void)event; (void)reply; pp_push(HP_SHOW_PANEL); }
 - (void)choose:(NSMenuItem *)item { self.chosen = item.tag; }
 @end
 
 // Call before the first window. Links that started the app arrive once it has launched.
 void pickprofile_install(void) {
     @autoreleasepool {
-        if (hp_host) return;
-        hp_host = [HPHost new];
-        hp_links = [NSMutableArray new];
-        hp_actions = [NSMutableArray new];
+        if (pp_host) return;
+        pp_host = [PPHost new];
+        pp_links = [NSMutableArray new];
+        pp_actions = [NSMutableArray new];
         [NSApplication sharedApplication];
-        [NSAppleEventManager.sharedAppleEventManager setEventHandler:hp_host andSelector:@selector(link:reply:)
+        [NSAppleEventManager.sharedAppleEventManager setEventHandler:pp_host andSelector:@selector(link:reply:)
                                                        forEventClass:kInternetEventClass andEventID:kAEGetURL];
         // A panel can join another app's full screen only if PickProfile has no Dock icon by then. Blood
         // gives it one just before this.
         [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationWillFinishLaunchingNotification object:nil queue:nil
             usingBlock:^(NSNotification *note) { (void)note; [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]; }];
         [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidWakeNotification object:nil
-            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; hp_push(HP_WOKE); }];
+            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; pp_push(HP_WOKE); }];
         [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil
-            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; hp_push(HP_SCREENS_CHANGED); }];
+            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; pp_push(HP_SCREENS_CHANGED); }];
         [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResignKeyNotification object:nil queue:nil
             usingBlock:^(NSNotification *note) {
-                hp_wake();
-                if (hp_choosing || ![[note.object title] isEqualToString:@"PickProfile panel"]) return;
-                hp_panel_lost = NSProcessInfo.processInfo.systemUptime;
-                hp_push(HP_PANEL_LOST_KEYS);
+                pp_wake();
+                if (pp_choosing || ![[note.object title] isEqualToString:@"PickProfile panel"]) return;
+                pp_panel_lost = NSProcessInfo.processInfo.systemUptime;
+                pp_push(HP_PANEL_LOST_KEYS);
             }];
         // Someone can close the question of macOS without answering it. Then our window gets the keyboard back.
         [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil
             usingBlock:^(NSNotification *note) {
                 (void)note;
-                int round = hp_role_round;
-                if (hp_role_asked) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                int round = pp_role_round;
+                if (pp_role_asked) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
                     // The question about https can be open by now.
-                    if (hp_role_asked && round == hp_role_round && NSApp.active) { hp_role_asked = false; hp_push(HP_ROLE_ANSWERED); }
+                    if (pp_role_asked && round == pp_role_round && NSApp.active) { pp_role_asked = false; pp_push(HP_ROLE_ANSWERED); }
                 });
             }];
         [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp handler:^NSEvent *(NSEvent *e) {
-            hp_click_command = (e.modifierFlags & NSEventModifierFlagCommand) ? 1 : 0;
+            pp_click_command = (e.modifierFlags & NSEventModifierFlagCommand) ? 1 : 0;
             return e;
         }];
         [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
-            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; hp_push(HP_LOOK_CHANGED); }];
-        [NSApp addObserver:hp_host forKeyPath:@"effectiveAppearance" options:0 context:NULL];
+            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; pp_push(HP_LOOK_CHANGED); }];
+        [NSApp addObserver:pp_host forKeyPath:@"effectiveAppearance" options:0 context:NULL];
     }
 }
 
-static OSStatus hp_key_pressed(EventHandlerCallRef next, EventRef event, void *context) {
+static OSStatus pp_key_pressed(EventHandlerCallRef next, EventRef event, void *context) {
     (void)next; (void)event; (void)context;
-    hp_push(HP_TOGGLE_PANEL);
+    pp_push(HP_TOGGLE_PANEL);
     return noErr;
 }
 
 void pickprofile_install_menu_bar(void) {
     @autoreleasepool {
-        if (hp_host.item) return;
+        if (pp_host.item) return;
         NSStatusItem *item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-        item.button.target = hp_host;
+        item.button.target = pp_host;
         item.button.action = @selector(icon:);
         [item.button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown];
-        hp_host.item = item;
+        pp_host.item = item;
         // Blood gives the hidden app menu ⌘Q and ⌘H. In the picker those were meant for another app.
         for (NSMenuItem *top in NSApp.mainMenu.itemArray) for (NSMenuItem *i in top.submenu.itemArray)
             if ([i.keyEquivalent isEqualToString:@"q"] || [i.keyEquivalent isEqualToString:@"h"]) i.keyEquivalent = @"";
         EventTypeSpec pressed = { kEventClassKeyboard, kEventHotKeyPressed };
-        InstallApplicationEventHandler(&hp_key_pressed, 1, &pressed, NULL, NULL);
+        InstallApplicationEventHandler(&pp_key_pressed, 1, &pressed, NULL, NULL);
         // Opening PickProfile again from the Finder.
-        [NSAppleEventManager.sharedAppleEventManager setEventHandler:hp_host andSelector:@selector(reopen:reply:)
+        [NSAppleEventManager.sharedAppleEventManager setEventHandler:pp_host andSelector:@selector(reopen:reply:)
                                                        forEventClass:kCoreEventClass andEventID:kAEReopenApplication];
     }
 }
 
 // The pointers in the menu bar: 0 plain, 1 with a dot for links not opened, 2 crossed out when not all links come here.
-static NSImage *hp_icon(int32_t state) {
+static NSImage *pp_icon(int32_t state) {
     return [NSImage imageWithSize:NSMakeSize(18, 18) flipped:YES drawingHandler:^BOOL(NSRect box) {
         (void)box;
         // Draws a shape after clearing a gap around it, so it stands apart from what is behind.
@@ -240,48 +240,48 @@ static NSImage *hp_icon(int32_t state) {
 
 void pickprofile_set_icon(int32_t state) {
     @autoreleasepool {
-        NSImage *image = hp_icon(state);
+        NSImage *image = pp_icon(state);
         image.template = YES;
         NSString *label = @[@"PickProfile", @"PickProfile, links not opened", @"PickProfile, links open in another app"][state];
         image.accessibilityDescription = label;
-        hp_host.item.button.image = image;
-        hp_host.item.button.toolTip = label;
+        pp_host.item.button.image = image;
+        pp_host.item.button.toolTip = label;
     }
 }
 
 // The oldest link as "fn<TAB>source app<TAB>address".
 int64_t pickprofile_take_link(uint8_t *buf, size_t cap) {
     @autoreleasepool {
-        if (hp_links.count == 0) return 0;
-        int64_t n = hp_copy(hp_links[0], buf, cap);
-        if (n >= 0) [hp_links removeObjectAtIndex:0];
+        if (pp_links.count == 0) return 0;
+        int64_t n = pp_copy(pp_links[0], buf, cap);
+        if (n >= 0) [pp_links removeObjectAtIndex:0];
         return n;
     }
 }
 
 int64_t pickprofile_own_id(uint8_t *buf, size_t cap) {
-    @autoreleasepool { return hp_copy(NSBundle.mainBundle.bundleIdentifier ?: @"", buf, cap); }
+    @autoreleasepool { return pp_copy(NSBundle.mainBundle.bundleIdentifier ?: @"", buf, cap); }
 }
 
-static NSURL *hp_app(const uint8_t *id, size_t len) {
-    NSString *name = hp_text(id, len);
+static NSURL *pp_app(const uint8_t *id, size_t len) {
+    NSString *name = pp_text(id, len);
     return name.length ? [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:name] : nil;
 }
 
-static NSString *hp_name(NSURL *app) {
+static NSString *pp_name(NSURL *app) {
     NSString *name = [NSFileManager.defaultManager displayNameAtPath:app.path];
     if ([name.pathExtension isEqualToString:@"app"]) name = name.stringByDeletingPathExtension;
     return [[name componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet] componentsJoinedByString:@" "];
 }
 
 int32_t pickprofile_app_installed(const uint8_t *id, size_t len) {
-    @autoreleasepool { return hp_app(id, len) ? 1 : 0; }
+    @autoreleasepool { return pp_app(id, len) ? 1 : 0; }
 }
 
 int64_t pickprofile_app_name(const uint8_t *id, size_t len, uint8_t *buf, size_t cap) {
     @autoreleasepool {
-        NSURL *app = hp_app(id, len);
-        return app ? hp_copy(hp_name(app), buf, cap) : 0;
+        NSURL *app = pp_app(id, len);
+        return app ? pp_copy(pp_name(app), buf, cap) : 0;
     }
 }
 
@@ -298,15 +298,15 @@ int64_t pickprofile_list_browsers(uint8_t *buf, size_t cap) {
             if (name.length == 0 || [seen containsObject:name]) continue;
             if (![kinds isKindOfClass:NSArray.class] || ![kinds containsObject:NSUserActivityTypeBrowsingWeb]) continue;
             [seen addObject:name];
-            [out appendFormat:@"%@\t%@\n", name, hp_name(app)];
+            [out appendFormat:@"%@\t%@\n", name, pp_name(app)];
         }
-        return hp_copy(out, buf, cap);
+        return pp_copy(out, buf, cap);
     }
 }
 
 // The keyboard's letters. Chinese, Japanese and Korean input has none of its own, so it answers with the
 // Latin keyboard behind it. Release `source` afterwards.
-static CFDataRef hp_layout(TISInputSourceRef *source) {
+static CFDataRef pp_layout(TISInputSourceRef *source) {
     *source = TISCopyCurrentKeyboardLayoutInputSource();
     CFDataRef data = *source ? TISGetInputSourceProperty(*source, kTISPropertyUnicodeKeyLayoutData) : NULL;
     if (data) return data;
@@ -315,7 +315,7 @@ static CFDataRef hp_layout(TISInputSourceRef *source) {
     return *source ? TISGetInputSourceProperty(*source, kTISPropertyUnicodeKeyLayoutData) : NULL;
 }
 
-static NSString *hp_typed(CFDataRef layout, UInt16 code) {
+static NSString *pp_typed(CFDataRef layout, UInt16 code) {
     UInt32 dead = 0; UniChar out[4]; UniCharCount n = 0;
     UCKeyTranslate((const UCKeyboardLayout *)CFDataGetBytePtr(layout), code, kUCKeyActionDown, 0, LMGetKbdType(),
                    kUCKeyTranslateNoDeadKeysMask, &dead, 4, &n, out);
@@ -325,60 +325,60 @@ static NSString *hp_typed(CFDataRef layout, UInt16 code) {
 // ⌃⌘ and a letter, or "off". Finds the key that types the letter on this keyboard.
 int32_t pickprofile_set_shortcut(const uint8_t *letter, size_t len) {
     @autoreleasepool {
-        NSString *want = hp_text(letter, len).lowercaseString;
+        NSString *want = pp_text(letter, len).lowercaseString;
         if ([want isEqualToString:@"off"]) return pickprofile_set_key(UINT32_MAX) ? 1 : 0;
         uint32_t code = 37;
         TISInputSourceRef source;
-        CFDataRef data = hp_layout(&source);
-        for (UInt16 k = 0; data && k < 50; k++) if ([hp_typed(data, k) isEqualToString:want]) { code = k; break; }
+        CFDataRef data = pp_layout(&source);
+        for (UInt16 k = 0; data && k < 50; k++) if ([pp_typed(data, k) isEqualToString:want]) { code = k; break; }
         if (source) CFRelease(source);
         return pickprofile_set_key(code) ? 1 : 0;
     }
 }
 
-static BOOL hp_is(NSURL *app, NSString *own) {
+static BOOL pp_is(NSURL *app, NSString *own) {
     return own && app && [[NSBundle bundleWithURL:app].bundleIdentifier caseInsensitiveCompare:own] == NSOrderedSame;
 }
-static BOOL hp_is_me(NSURL *app) { return hp_is(app, NSBundle.mainBundle.bundleIdentifier); }
+static BOOL pp_is_me(NSURL *app) { return pp_is(app, NSBundle.mainBundle.bundleIdentifier); }
 
 // How many of http and https that app opens.
 int32_t pickprofile_opens_links(const uint8_t *id, size_t len) {
-    @autoreleasepool { return hp_is(pickprofile_handler(@"http"), hp_text(id, len)) + hp_is(pickprofile_handler(@"https"), hp_text(id, len)); }
+    @autoreleasepool { return pp_is(pickprofile_handler(@"http"), pp_text(id, len)) + pp_is(pickprofile_handler(@"https"), pp_text(id, len)); }
 }
 
 // How many of http and https come here.
 int32_t pickprofile_has_role(void) {
-    @autoreleasepool { return hp_is_me(pickprofile_handler(@"http")) + hp_is_me(pickprofile_handler(@"https")); }
+    @autoreleasepool { return pp_is_me(pickprofile_handler(@"http")) + pp_is_me(pickprofile_handler(@"https")); }
 }
 
 // "bundle-id<TAB>name" of the app that opens links. With only one of http and https here, it names the other's.
 int64_t pickprofile_link_holder(uint8_t *buf, size_t cap) {
     @autoreleasepool {
         NSURL *app = pickprofile_handler(@"https");
-        if (hp_is_me(app)) app = pickprofile_handler(@"http");
+        if (pp_is_me(app)) app = pickprofile_handler(@"http");
         NSString *name = app ? [NSBundle bundleWithURL:app].bundleIdentifier : nil;
-        return name ? hp_copy([NSString stringWithFormat:@"%@\t%@", name, hp_name(app)], buf, cap) : 0;
+        return name ? pp_copy([NSString stringWithFormat:@"%@\t%@", name, pp_name(app)], buf, cap) : 0;
     }
 }
 
-static void hp_ask_role(NSURL *app) {
-    int round = ++hp_role_round;
-    hp_role_asked = app != nil;
-    if (!app) { hp_push(HP_ROLE_ANSWERED); return; }
+static void pp_ask_role(NSURL *app) {
+    int round = ++pp_role_round;
+    pp_role_asked = app != nil;
+    if (!app) { pp_push(HP_ROLE_ANSWERED); return; }
     pickprofile_set_handler(app, ^{
         // An answer to an older question says nothing about this one.
-        if (round != hp_role_round) return;
-        hp_role_asked = false;
-        hp_push(HP_ROLE_ANSWERED);
+        if (round != pp_role_round) return;
+        pp_role_asked = false;
+        pp_push(HP_ROLE_ANSWERED);
     });
 }
-void pickprofile_take_role(void) { @autoreleasepool { hp_ask_role(NSBundle.mainBundle.bundleURL); } }
-void pickprofile_give_role(const uint8_t *id, size_t len) { @autoreleasepool { hp_ask_role(hp_app(id, len)); } }
+void pickprofile_take_role(void) { @autoreleasepool { pp_ask_role(NSBundle.mainBundle.bundleURL); } }
+void pickprofile_give_role(const uint8_t *id, size_t len) { @autoreleasepool { pp_ask_role(pp_app(id, len)); } }
 
 int32_t pickprofile_starts_at_login(void) { @autoreleasepool { return pickprofile_login() ? 1 : 0; } }
 int32_t pickprofile_set_login(int32_t on) { @autoreleasepool { return pickprofile_change_login(on != 0) ? 1 : 0; } }
 
-int64_t pickprofile_own_path(uint8_t *buf, size_t cap) { @autoreleasepool { return hp_copy(NSBundle.mainBundle.bundlePath, buf, cap); } }
+int64_t pickprofile_own_path(uint8_t *buf, size_t cap) { @autoreleasepool { return pp_copy(NSBundle.mainBundle.bundlePath, buf, cap); } }
 
 // 1 quit, 2 stop using, 0 cancel; plus 10 when it should not ask again.
 int32_t pickprofile_confirm_quit(void) {
@@ -416,7 +416,7 @@ int32_t pickprofile_confirm_loss(int32_t count) {
 void pickprofile_bring_forward(const uint8_t *title, size_t len) {
     @autoreleasepool {
         [NSApp activateIgnoringOtherApps:YES];
-        [hp_window(title, len) makeKeyAndOrderFront:nil];
+        [pp_window(title, len) makeKeyAndOrderFront:nil];
     }
 }
 
@@ -425,13 +425,13 @@ int64_t pickprofile_number_keys(uint8_t *buf, size_t cap) {
     @autoreleasepool {
         static const UInt16 codes[9] = { 18, 19, 20, 21, 23, 22, 26, 28, 25 };
         TISInputSourceRef source;
-        CFDataRef data = hp_layout(&source);
+        CFDataRef data = pp_layout(&source);
         NSMutableArray<NSString *> *lines = [NSMutableArray new];
         for (int i = 0; data && i < 9; i++) {
-            [lines addObject:hp_typed(data, codes[i])];
+            [lines addObject:pp_typed(data, codes[i])];
         }
         if (source) CFRelease(source);
-        return hp_copy([lines componentsJoinedByString:@"\n"], buf, cap);
+        return pp_copy([lines componentsJoinedByString:@"\n"], buf, cap);
     }
 }
 
@@ -477,7 +477,7 @@ void pickprofile_picker_place(float *x, float *y, float *floor) {
 // The picture of a window includes its shadow, so macOS must not add one.
 void pickprofile_no_shadow(const uint8_t *title, size_t len) {
     @autoreleasepool {
-        hp_window(title, len).hasShadow = NO;
+        pp_window(title, len).hasShadow = NO;
     }
 }
 
@@ -485,17 +485,17 @@ void pickprofile_no_shadow(const uint8_t *title, size_t len) {
 // Messages go over the picker and the panel.
 void pickprofile_on_top(const uint8_t *title, size_t len) {
     @autoreleasepool {
-        NSWindow *window = hp_window(title, len);
+        NSWindow *window = pp_window(title, len);
         window.level = NSStatusWindowLevel + ([window.title isEqualToString:@"PickProfile notice"] ? 1 : 0);
     }
 }
 
 // Whether ⌘ was down at the last click, even if it was let go since.
-int32_t pickprofile_click_command(void) { return hp_click_command; }
+int32_t pickprofile_click_command(void) { return pp_click_command; }
 
 void pickprofile_fit_window(const uint8_t *title, size_t len, float w, float h) {
     @autoreleasepool {
-        NSWindow *window = hp_window(title, len);
+        NSWindow *window = pp_window(title, len);
         window.styleMask &= ~NSWindowStyleMaskResizable;
         NSRect old = window.frame, new = [window frameRectForContentRect:NSMakeRect(0, 0, w, h)];
         if (NSEqualSizes(old.size, new.size)) return;
@@ -504,13 +504,13 @@ void pickprofile_fit_window(const uint8_t *title, size_t len, float w, float h) 
 }
 
 int32_t pickprofile_has_keys(const uint8_t *title, size_t len) {
-    @autoreleasepool { return pickprofile_is_key(hp_window(title, len)) ? 1 : 0; }
+    @autoreleasepool { return pickprofile_is_key(pp_window(title, len)) ? 1 : 0; }
 }
 
 // Middle and top of the panel's card, and the space below that. macOS moves an icon that does not fit off the screen or behind the notch.
 void pickprofile_panel_place(float width, float *x, float *y, float *room) {
     @autoreleasepool {
-        NSWindow *icon = hp_host.item.button.window;
+        NSWindow *icon = pp_host.item.button.window;
         NSScreen *screen = icon.screen;
         NSRect at = icon.frame;
         if (!screen || at.size.width < 1 || !(icon.occlusionState & NSWindowOcclusionStateVisible)) {
@@ -527,7 +527,7 @@ void pickprofile_panel_place(float width, float *x, float *y, float *room) {
 }
 
 int64_t pickprofile_pasted_text(uint8_t *buf, size_t cap) {
-    @autoreleasepool { return hp_copy([NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString] ?: @"", buf, cap); }
+    @autoreleasepool { return pp_copy([NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString] ?: @"", buf, cap); }
 }
 
 // Waits for the person to choose an app, and gives the keyboard back to the window.
@@ -540,15 +540,15 @@ int64_t pickprofile_choose_app(const uint8_t *title, size_t len, uint8_t *buf, s
             open.allowedContentTypes = @[UTTypeApplicationBundle];
             open.message = @"Choose the app that links come from.";
             open.level = NSPopUpMenuWindowLevel;
-            hp_choosing = true;
+            pp_choosing = true;
             [NSApp activateIgnoringOtherApps:YES];
             NSModalResponse answer = [open runModal];
-            [hp_window(title, len) makeKeyAndOrderFront:nil];
-            hp_choosing = false;
+            [pp_window(title, len) makeKeyAndOrderFront:nil];
+            pp_choosing = false;
             if (answer != NSModalResponseOK) return 0;
             chosen = [NSBundle bundleWithURL:open.URL].bundleIdentifier ?: @"";
         }
-        int64_t n = hp_copy(chosen, buf, cap);
+        int64_t n = pp_copy(chosen, buf, cap);
         if (n >= 0) chosen = nil;
         return n;
     }
@@ -561,43 +561,43 @@ int32_t pickprofile_command_down(void) {
 void pickprofile_speak(const uint8_t *text, size_t len) {
     @autoreleasepool {
         NSAccessibilityPostNotificationWithUserInfo(NSApp, NSAccessibilityAnnouncementRequestedNotification,
-            @{ NSAccessibilityAnnouncementKey: hp_text(text, len), NSAccessibilityPriorityKey: @(NSAccessibilityPriorityHigh) });
+            @{ NSAccessibilityAnnouncementKey: pp_text(text, len), NSAccessibilityPriorityKey: @(NSAccessibilityPriorityHigh) });
     }
 }
 
 void pickprofile_copy_text(const uint8_t *text, size_t len) {
     @autoreleasepool {
         [NSPasteboard.generalPasteboard clearContents];
-        [NSPasteboard.generalPasteboard setString:hp_text(text, len) forType:NSPasteboardTypeString];
+        [NSPasteboard.generalPasteboard setString:pp_text(text, len) forType:NSPasteboardTypeString];
     }
 }
 
 void pickprofile_show_file(const uint8_t *path, size_t len) {
-    @autoreleasepool { pickprofile_reveal([NSURL fileURLWithPath:hp_text(path, len)]); }
+    @autoreleasepool { pickprofile_reveal([NSURL fileURLWithPath:pp_text(path, len)]); }
 }
 
 // Each line is "state<TAB>key<TAB>text"; state is x for ticked and - for not selectable. Returns the
 // chosen line, or -1. macOS runs the menu, so arrows, typing a name, Esc and VoiceOver work as everywhere.
 int64_t pickprofile_open_menu(const uint8_t *title, size_t title_len, const uint8_t *lines, size_t lines_len) {
     @autoreleasepool {
-        NSWindow *window = hp_window(title, title_len);
+        NSWindow *window = pp_window(title, title_len);
         if (!window) return -1;
         NSMenu *menu = [NSMenu new];
         menu.autoenablesItems = NO;
-        for (NSString *line in [hp_text(lines, lines_len) componentsSeparatedByString:@"\n"]) {
+        for (NSString *line in [pp_text(lines, lines_len) componentsSeparatedByString:@"\n"]) {
             NSArray<NSString *> *cells = [line componentsSeparatedByString:@"\t"];
             if (cells.count < 3) continue;
             if ([cells[2] isEqualToString:@"-"]) { [menu addItem:NSMenuItem.separatorItem]; continue; }
             NSMenuItem *item = [menu addItemWithTitle:cells[2] action:@selector(choose:) keyEquivalent:cells[1]];
-            item.target = hp_host;
+            item.target = pp_host;
             item.tag = menu.numberOfItems - 1;
             item.enabled = ![cells[0] isEqualToString:@"-"];
             item.state = [cells[0] isEqualToString:@"x"] ? NSControlStateValueOn : NSControlStateValueOff;
         }
-        hp_host.chosen = -1;
+        pp_host.chosen = -1;
         NSPoint at = NSEvent.mouseLocation;
         if (!NSPointInRect(at, window.frame)) at = NSMakePoint(NSMidX(window.frame), NSMidY(window.frame));
         [menu popUpMenuPositioningItem:nil atLocation:at inView:nil];
-        return hp_host.chosen;
+        return pp_host.chosen;
     }
 }

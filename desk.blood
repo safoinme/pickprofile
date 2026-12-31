@@ -244,8 +244,8 @@ pub fn Desk.rename(mut d: Desk, id: str, name: str) needs { std.sys.Fs } {
 /// Whether to ask what the person calls this profile. True once, and only when there is another to mix it up with.
 pub fn Desk.ask_name(mut d: Desk, id: str) -> bool needs { std.sys.Fs } {
     let .Some(slot) = d.catalog.find(id) else { return false }
-    let same = d.catalog.slots.filter { s => s.profile.browser.id == slot.profile.browser.id && s.opens() }
-    if !slot.unnamed || slot.asked || same.len() < 2u64 {
+    let same = d.catalog.slots.count { s => s.profile.browser.id == slot.profile.browser.id && s.opens() }
+    if !slot.unnamed || slot.asked || same < 2u64 {
         return false
     }
     d.set_asked(id, true)
@@ -381,7 +381,7 @@ pub fn Desk.change_settings(mut d: Desk, change: |mut Settings| -> ()) -> bool n
 
 /// The person saw the new profiles in settings.
 pub fn Desk.seen(mut d: Desk) needs { std.sys.Fs } {
-    if (d.catalog.slots.filter { s => s.fresh }).is_empty() {
+    if !(d.catalog.slots.any { s => s.fresh }) {
         return
     }
     for i in 0..d.catalog.slots.len() {
@@ -535,12 +535,7 @@ pub fn Desk.reopen(mut d: Desk, id: u64, target: str, always: Option<RuleKey>) -
 }
 
 priv fn Desk.recent_at(d: Desk, id: u64) -> Option<u64> {
-    for i in 0..d.recent.len() {
-        if d.recent[i].link.id == id {
-            return .Some(i)
-        }
-    }
-    .None
+    d.recent.find_index { o => o.link.id == id }
 }
 
 /// What follows an opened pick: remembering the profile, and the rule if one was asked for.

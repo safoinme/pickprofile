@@ -38,7 +38,7 @@ pub fn keys() -> Theme {
         paint: keys_paint
         strip: keys_strip
         strip_pictures: keys_strip_pictures
-        mark: keys_mark
+        mark: { at => mark_picture(at, mark_at, KEYS_ROUND, KEYS_ROUND_GONE) }
         preview: keys_preview
     }
 }
@@ -284,12 +284,7 @@ fn keys_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
             keys_words(mut out, ui.Rect.new(at.x + at.w - 31.0, at.y + down + 14.0, 24.0, 20.0), "${k}", Type { pt: 15.0 }, keys_ink(light, t.highlighted), .End)
         }
     }
-    // Last, so a neighbour's key does not cover the name.
-    for i in 0u64..n {
-        for line in tiles[i].lines {
-            out.push(.Plate { at: ui.Rect.new(cells[i].x - 40.0, cells[i].y + 44.0, cells[i].w + 80.0, 20.0), text: line.clone(), font: Type { pt: 12.0, weight: .Semibold }, ink: p.on_accent, fill: p.accent, radius: 7.0 })
-        }
-    }
+    strip_names(mut out, cells, tiles, 40.0, 44.0, 20.0, p.on_accent, p.accent)
     out
 }
 
@@ -309,13 +304,6 @@ fn keys_strip_pictures(light: bool) -> Vec<svg.Surface> {
     // A profile that is gone: an empty outline where it was.
     out.push(layer("<path d='${keys_shape(1u64, 7.0, 5.3, 24.0)}' fill='none' stroke='${if light { "#6E7375" } else { "#959B9E" }}' stroke-width='1.8'/>", 0.0, 0.0, 38.0, 34.6, 38.0, 34.6))
     out
-}
-
-fn keys_mark(at: Option<u64>) -> u64 {
-    match at {
-        .Some(i) => KEYS_ROUND + mark_at(i)
-        .None => KEYS_ROUND_GONE
-    }
 }
 
 fn keys_preview(light: bool) -> svg.Surface {

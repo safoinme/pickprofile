@@ -107,7 +107,7 @@ static void choose(NSString *title) {
 }
 
 static void key(NSString *name, NSEventModifierFlags flags) {
-    NSDictionary *codes = @{ @"left": @[@123, @"\uF702"], @"right": @[@124, @"\uF703"], @"down": @[@125, @"\uF701"], @"up": @[@126, @"\uF700"],
+    NSDictionary *codes = @{ @"left": @[@123, @"\uF702"], @"right": @[@124, @"\uF703"],
         @"esc": @[@53, @"\x1b"], @"space": @[@49, @" "], @"enter": @[@36, @"\r"], @"tab": @[@48, @"\t"], @"delete": @[@51, @"\x7f"],
         @"1": @[@18, @"1"], @"2": @[@19, @"2"], @"3": @[@20, @"3"], @"4": @[@21, @"4"], @"9": @[@25, @"9"], @"c": @[@8, @"c"], @"v": @[@9, @"v"], @"q": @[@12, @"q"], @"z": @[@6, @"z"] };
     NSArray *k = codes[name] ?: @[@0, name];
@@ -205,7 +205,6 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
     else if ([op isEqual:@"icon"]) click_icon();
     else if ([op isEqual:@"type"]) for (NSUInteger c = 0; c < arg.length; c++) key([arg substringWithRange:NSMakeRange(c, 1)], 0);
     else if ([op isEqual:@"clipboard"]) { [NSPasteboard.generalPasteboard clearContents]; [NSPasteboard.generalPasteboard setString:arg forType:NSPasteboardTypeString]; }
-    else if ([op isEqual:@"wake"]) [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidWakeNotification object:nil];
     else if ([op isEqual:@"use"]) used = [arg isEqual:@"setup"] ? @"Welcome to PickProfile" : [@"PickProfile " stringByAppendingString:arg];
     else if ([op isEqual:@"answer"]) answer = arg;
     else if ([op isEqual:@"away"]) holder = [NSURL fileURLWithPath:@"/Applications/Safari.app"];
@@ -272,10 +271,6 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
     }
     else if ([op isEqual:@"copied"]) say([NSString stringWithFormat:@"copied %@", [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString]]);
     else if ([op isEqual:@"cmd"]) key(arg, NSEventModifierFlagCommand);
-    else if ([op isEqual:@"move"]) {
-        over = NSMakePoint(xy[0].doubleValue, window().contentView.bounds.size.height - xy[1].doubleValue);
-        mouse(NSEventTypeMouseMoved, xy[0].doubleValue, xy[1].doubleValue, 0);
-    }
     else if ([op isEqual:@"press"]) mouse(NSEventTypeLeftMouseDown, xy[0].doubleValue, xy[1].doubleValue, 1);
     else if ([op isEqual:@"release"]) mouse(NSEventTypeLeftMouseUp, xy[0].doubleValue, xy[1].doubleValue, 1);
     else if ([op isEqual:@"ax"]) tree(window().contentView, 0);

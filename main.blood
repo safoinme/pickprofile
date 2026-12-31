@@ -172,9 +172,7 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
             }
             a.pictures = move ids
             let _ = r.with_window(1u64) { mut w => let _ = w.set_glass(clear(a.dark)) }
-            for p in (t.strip_pictures)(!a.dark) {
-                pictures.push(p.clone())
-            }
+            pictures.append_move((t.strip_pictures)(!a.dark))
             let small = a.panel.pictures.clone()
             let _ = r.with_window(2u64) { mut w =>
                 let _ = w.set_glass(clear(a.dark))
@@ -198,7 +196,7 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
         if a.prefs.visible && previewed != .Some(a.dark) {
             let pictures: Vec<svg.Surface> = []
             for t in all_themes() {
-                pictures.push((t.theme().preview)(!a.dark).clone())
+                pictures.push((t.theme().preview)(!a.dark))
             }
             let ids = a.prefs.previews.clone()
             let _ = r.with_window(4u64) { mut w => show_pictures(mut w, mut ids, 0u64, pictures.view_of()) }
@@ -208,7 +206,7 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
         }
         let home = measured(mut measure) { mut v => a.setup_plan(mut v) }
         if a.setup.visible && shelved != .Some((home.clone(), a.dark)) {
-            let shelf: Vec<svg.Surface> = [pegs_shelf(home, !a.dark).clone()]
+            let shelf: Vec<svg.Surface> = [pegs_shelf(home, !a.dark)]
             let ids = a.setup.pictures.clone()
             let _ = r.with_window(3u64) { mut w => show_pictures(mut w, mut ids, 0u64, shelf.view_of()) }
             a.setup.pictures = move ids
@@ -216,7 +214,7 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
             fit_window(SETUP_TITLE, home.size)
             r.invalidate(3u64)
         }
-        let kept = !(a.desk.waiting.filter { w => w.later }).is_empty()
+        let kept = (a.desk.waiting.any { w => w.later })
         let state = if kept && a.some_role { 1i32 } else if !a.role { 2i32 } else { 0i32 }
         if state != icon {
             MacSys.set_icon(state)
@@ -226,8 +224,8 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
         if a.picker.visible && (MacSys.command_down() == 1i32 && has_keys(PICKER_TITLE)) != a.picker.command {
             let _ = r.send(mut a, 0u64, .Command { down: !a.picker.command }, { mut a, move m, mut c => a.update(move m, mut c) })
         }
-        if a.errand.is_some() {
-            let _ = r.send(mut a, 0u64, .Home { msg: .Run }, { mut a, move m, mut c => a.update(move m, mut c) })
+        if a.quit_pending {
+            let _ = r.send(mut a, 0u64, .Home { msg: .ConfirmQuit }, { mut a, move m, mut c => a.update(move m, mut c) })
             continue
         }
         if a.menu.clone() is .Some(menu) {

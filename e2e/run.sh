@@ -312,16 +312,20 @@ end
 
 scene_15() {
 begin "the full address shows on request and Copy takes all of it"; six
+local url="https://accounts.example.com/callback?code=abcdefghijklmnopqrstuvwxyz0123456789&state=abcdefghijklmnopqrstuvwxyz0123456789&next=https%3A%2F%2Fexample.com"
 again <<S
 look light
-link https://accounts.example.com/callback?code=abcdefghijklmnopqrstuvwxyz0123456789&state=abcdefghijklmnopqrstuvwxyz0123456789&next=https%3A%2F%2Fexample.com
+link $url
 ax
 click accounts.example.com
 shot $SHOTS/address-light.png
 ax
+cmd c
+copied
 key esc
 S
 opened ""
+grep -Fxq "copied $url" <<< "$OUT" || { echo "FAIL $NAME: incomplete copy"; BAD=1; touch "$LOGS/failed"; }
 # The address runs over several lines, which break anywhere.
 OUT="$(sed -n 's/^ax AXStaticText "" value="\(.*\)"$/\1/p' <<< "$OUT" | tr -d '\n')
 $OUT"; says "&next=https%3A%2F%2Fexample.com"
@@ -460,6 +464,7 @@ shot $SHOTS/panel-pasted-dark.png
 ax
 key 1
 wait 0.4
+clipboard sentinel
 cmd c
 copied
 S
@@ -1002,7 +1007,9 @@ link https://ask.example.com/
 use picker
 info picker
 S
-says "picker: visible=0"; [ -n "$BAD" ] || echo "ok   $NAME"
+says "picker: visible=0"
+file_has waiting.json ask.example.com
+opened ""
 end
 }
 
@@ -1020,9 +1027,11 @@ icon
 use panel
 click Open in Studio
 wait 0.3
-ax
 S
-file_has rules.json '"target":"com.google.Chrome/Default"'; file_lacks rules.json "Profile 2"; [ -n "$BAD" ] || echo "ok   $NAME"
+file_has rules.json '"target":"com.google.Chrome/Default"'
+file_lacks rules.json "Profile 2"
+opened "com.google.Chrome/Default https://figma.com/a
+com.google.Chrome/Profile 2 https://figma.com/a"
 end
 }
 
@@ -1277,7 +1286,13 @@ end
 }
 
 # "ONLY=scene_34 SHOW=1 e2e/run.sh" runs one scene and prints what the app said.
-if [ -n "${ONLY:-}" ]; then $ONLY; rm -r "$LOGS"; exit; fi
+if [ -n "${ONLY:-}" ]; then
+  $ONLY
+  RESULT=$?
+  [ ! -e "$LOGS/failed" ] || RESULT=1
+  rm -r "$LOGS"
+  exit "$RESULT"
+fi
 scene_1 > "$LOGS/scene_1" 2>&1
 # Too many at once and the Mac is too busy to answer in time. An open menu closes when another app opens
 # one, so scenes with a menu take turns.

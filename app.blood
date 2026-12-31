@@ -119,7 +119,7 @@ pub struct App {
     pub panel: Panel = Panel {}
     pub setup: Setup = Setup {}
     pub prefs: Prefs = Prefs {}
-    pub errand: Option<Errand> = .None
+    pub quit_pending: bool = false
     /// A window to bring to the front, by title.
     pub raise: str = ""
     /// Delete everything on the way out.
@@ -180,13 +180,11 @@ pub fn App.asking(a: App) -> Vec<WaitingLink> {
 
 /// The link in front.
 pub fn App.front(a: App) -> Option<WaitingLink> {
-    let asking = a.asking()
-    for w in asking {
-        if w.id == a.picker.first {
-            return .Some(w.clone())
-        }
+    if a.picker.first != 0u64 {
+        let selected = a.desk.waiting.find { w => !w.later && w.id == a.picker.first }
+        if selected.is_some() { return selected }
     }
-    if asking.is_empty() { .None } else { .Some(asking[0].clone()) }
+    a.desk.waiting.find { w => !w.later }
 }
 
 priv fn App.place_picker(mut a: App) needs { MacSys } {
@@ -606,7 +604,7 @@ pub fn App.menu_lines(a: App, menu: MenuId) -> Vec<MenuLine> needs { std.sys.Fs 
             out.push(MenuLine { text: "Copy link", key: "c" })
             out.push(MenuLine { text: if a.picker.full { "Hide full address" } else { "Show full address" } })
             out.push(MenuLine { text: "Rules and settings…", key: "," })
-            if !(a.desk.catalog.slots.filter { s => s.hidden }).is_empty() {
+            if (a.desk.catalog.slots.any { s => s.hidden }) {
                 out.push(MenuLine { text: "Show hidden profiles", ticked: a.picker.hidden })
             }
         }
@@ -726,7 +724,7 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
                 a.place_picker()
                 a.place_panel()
             }
-            .Quit => { a.errand = .Some(.Quit) }
+            .Quit => { a.quit_pending = true }
             .RoleAnswered => a.home_update(.RoleAnswered, mut cmds)
             .TogglePanel => a.panel_update(.Toggle, mut cmds)
             .ShowPanel => a.panel_update(.Show, mut cmds)
