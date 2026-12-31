@@ -34,6 +34,11 @@ enum { HP_LOOK_CHANGED = 1, HP_WOKE = 2, HP_QUIT = 3, HP_SCREENS_CHANGED = 4, HP
 
 static void pp_push(int32_t action) {
     [pp_actions addObject:@(action)];
+    // A question left open, perhaps on another desktop, would keep a link or a click waiting. It counts as cancelled.
+    if (action == HP_LINKS_CAME || action == HP_TOGGLE_PANEL || action == HP_SHOW_PANEL) {
+        if ([NSApp.modalWindow isKindOfClass:NSSavePanel.class]) [(NSSavePanel *)NSApp.modalWindow cancel:nil];
+        else if (NSApp.modalWindow) [NSApp stopModalWithCode:NSModalResponseAbort];
+    }
     pp_wake();
 }
 
@@ -186,28 +191,31 @@ void pickprofile_install(void) {
 }
 
 // macOS sometimes starts a second copy, such as one left on a disk image, and gives that one the link. It passes
-// everything to the copy that runs and answers 1. With no other copy there, it waits a moment and answers 0.
+// everything to the copy that runs and answers 1. When that fails it keeps the links, waits a moment and answers 0.
 int32_t pickprofile_hand_over(void) {
     @autoreleasepool {
+        static bool launched;
+        if (!launched) {
+            // The link comes once this copy has launched.
+            launched = true;
+            [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+            [NSApp finishLaunching];
+            NSDate *end = [NSDate dateWithTimeIntervalSinceNow:1];
+            while (end.timeIntervalSinceNow > 0) {
+                NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:end inMode:NSDefaultRunLoopMode dequeue:YES];
+                if (e) [NSApp sendEvent:e];
+                if (pp_links.count) end = [end earlierDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+            }
+        }
         NSRunningApplication *first = nil;
         for (NSRunningApplication *a in [NSRunningApplication runningApplicationsWithBundleIdentifier:NSBundle.mainBundle.bundleIdentifier ?: @""])
             if (a.processIdentifier != getpid() && !a.terminated && (!first || [a.launchDate compare:first.launchDate] == NSOrderedAscending)) first = a;
-        if (!first.bundleURL) { usleep(200000); return 0; }
-        // The link comes once this copy has launched.
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-        [NSApp finishLaunching];
-        NSDate *end = [NSDate dateWithTimeIntervalSinceNow:1];
-        while (end.timeIntervalSinceNow > 0) {
-            NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:end inMode:NSDefaultRunLoopMode dequeue:YES];
-            if (e) [NSApp sendEvent:e];
-            if (pp_links.count) end = [end earlierDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
-        }
-        __block NSUInteger left = MAX(pp_links.count, 1u);
-        for (NSUInteger i = 0; i < MAX(pp_links.count, 1u); i++) {
+        bool any = pp_links.count > 0;
+        do {
             NSWorkspaceOpenConfiguration *how = [NSWorkspaceOpenConfiguration configuration];
             how.activates = NO;
-            if (i < pp_links.count) {
-                NSArray<NSString *> *link = [pp_links[i] componentsSeparatedByString:@"\t"];
+            if (any) {
+                NSArray<NSString *> *link = [pp_links[0] componentsSeparatedByString:@"\t"];
                 NSAppleEventDescriptor *event = [NSAppleEventDescriptor appleEventWithEventClass:kInternetEventClass eventID:kAEGetURL
                     targetDescriptor:nil returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
                 NSString *url = [[link subarrayWithRange:NSMakeRange(2, link.count - 2)] componentsJoinedByString:@"\t"];
@@ -215,14 +223,18 @@ int32_t pickprofile_hand_over(void) {
                 [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:[NSString stringWithFormat:@"%@ %@", link[0], link[1]]] forKeyword:'PPfr'];
                 how.appleEvent = event;
             }
-            [NSWorkspace.sharedWorkspace openApplicationAtURL:first.bundleURL configuration:how completionHandler:^(NSRunningApplication *a, NSError *no) {
-                (void)a; (void)no;
-                dispatch_async(dispatch_get_main_queue(), ^{ left--; });
+            __block pid_t took = 0;
+            __block bool answered = false;
+            if (first.bundleURL) [NSWorkspace.sharedWorkspace openApplicationAtURL:first.bundleURL configuration:how completionHandler:^(NSRunningApplication *a, NSError *no) {
+                pid_t pid = no ? 0 : a.processIdentifier;
+                dispatch_async(dispatch_get_main_queue(), ^{ took = pid; answered = true; });
             }];
-        }
-        end = [NSDate dateWithTimeIntervalSinceNow:5];
-        while (left > 0 && end.timeIntervalSinceNow > 0)
-            [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+            NSDate *end = [NSDate dateWithTimeIntervalSinceNow:5];
+            while (first.bundleURL && !answered && end.timeIntervalSinceNow > 0)
+                [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+            if (took == 0 || took == getpid()) { usleep(200000); return 0; }
+            if (any) [pp_links removeObjectAtIndex:0];
+        } while (pp_links.count > 0);
         return 1;
     }
 }

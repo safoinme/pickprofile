@@ -17,7 +17,12 @@ send A cold; opened cold
 send A warm; opened warm
 send B second-copy; opened second-copy
 send B; sleep 2
+# The first copy shows its panel then: a window about 400 to 700 points wide.
+osascript -l JavaScript -e "ObjC.import('CoreGraphics'); ObjC.deepUnwrap(ObjC.castRefToObject(\$.CGWindowListCopyWindowInfo(1, 0))).filter(w => w.kCGWindowOwnerPID == $(pgrep -f "$T/A/") && w.kCGWindowBounds.Width > 300).length" | grep -q '^[1-9]' \
+  && echo "ok   opening a second copy shows the panel" || { echo "FAIL opening a second copy shows nothing"; BAD=1; }
 [ "$(pgrep -f "$T/" | wc -l)" -eq 1 ] && echo "ok   one copy runs" || { echo "FAIL more than one copy runs"; BAD=1; }
+rm -rf "$T/A/$NAME"; ditto "$SRC" "$T/A/$NAME"; send A replaced-while-running; opened replaced-while-running
+send B second-after-that; opened second-after-that
 pkill -f "$T/A/"; rm -rf "$T/A/$NAME"; ditto "$SRC" "$T/A/$NAME"; send A; send A updated; opened updated
 [ "$(sort "$B/opened.txt" | uniq -d | wc -l)" -eq 0 ] || { echo "FAIL a link opened twice"; BAD=1; }
 [ -z "$BAD" ] && echo "copies: all passed" || { echo "copies: FAILED"; exit 1; }

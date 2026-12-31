@@ -1294,6 +1294,31 @@ opened ""
 end
 }
 
+scene_47() {
+begin "a question left open keeps no link and no click waiting"; six
+again <<S
+icon
+use panel
+click Quit
+wait 0.6
+link https://one.example.com/
+wait 0.6
+use picker
+info link
+key 1
+wait 0.4
+use panel
+click Quit
+wait 0.6
+icon
+wait 0.6
+alert Cancel
+S
+says "link: visible=1"; says "no alert with Cancel"
+opened "com.google.Chrome/Default https://one.example.com/"
+end
+}
+
 # Not a check: "ONLY=speed e2e/run.sh" prints how long 30 pickers took to appear, fastest first.
 speed() {
 begin "speed"; six
