@@ -92,7 +92,7 @@ static EventHotKeyRef hp_key;
 static bool hp_set_key(uint32_t code) {
     if (hp_key) { UnregisterEventHotKey(hp_key); hp_key = NULL; }
     if (code == UINT32_MAX) return true;
-    return RegisterEventHotKey(code, cmdKey | controlKey, (EventHotKeyID){ 'Htpg', 1 }, GetApplicationEventTarget(), 0, &hp_key) == noErr;
+    return RegisterEventHotKey(code, cmdKey | controlKey, (EventHotKeyID){ 'PkPr', 1 }, GetApplicationEventTarget(), 0, &hp_key) == noErr;
 }
 static NSURL *hp_folder(NSURL *at, NSString *message) {
     NSOpenPanel *open = [NSOpenPanel openPanel];
@@ -215,13 +215,44 @@ void pickprofile_install_menu_bar(void) {
     }
 }
 
-// The hat in the menu bar: 0 plain, 1 with a dot for links not opened, 2 crossed out when not all links come here.
+// The pointers in the menu bar: 0 plain, 1 with a dot for links not opened, 2 crossed out when not all links come here.
+static NSImage *hp_icon(int32_t state) {
+    return [NSImage imageWithSize:NSMakeSize(18, 18) flipped:YES drawingHandler:^BOOL(NSRect box) {
+        (void)box;
+        // Draws a shape after clearing a gap around it, so it stands apart from what is behind.
+        void (^over)(NSBezierPath *, CGFloat, CGFloat) = ^(NSBezierPath *path, CGFloat line, CGFloat gap) {
+            path.lineJoinStyle = NSLineJoinStyleRound;
+            path.lineCapStyle = NSLineCapStyleRound;
+            NSGraphicsContext.currentContext.compositingOperation = NSCompositingOperationClear;
+            path.lineWidth = line + 2 * gap; [path fill]; [path stroke];
+            NSGraphicsContext.currentContext.compositingOperation = NSCompositingOperationSourceOver;
+            path.lineWidth = line; [path fill]; [path stroke];
+        };
+        [NSColor.blackColor set];
+        for (int i = 1; i >= 0; i--) {
+            CGFloat o = 2.4 + 4.1 * i;
+            NSBezierPath *arrow = [NSBezierPath bezierPath];
+            [arrow moveToPoint:NSMakePoint(o, o)];
+            [arrow lineToPoint:NSMakePoint(o + 9.2, o + 3.5)];
+            [arrow lineToPoint:NSMakePoint(o + 5.3, o + 5.3)];
+            [arrow lineToPoint:NSMakePoint(o + 3.5, o + 9.2)];
+            [arrow closePath];
+            over(arrow, 2, 1.1);
+        }
+        if (state == 1) over([NSBezierPath bezierPathWithOvalInRect:NSMakeRect(13, 1.5, 3.4, 3.4)], 1, 1.2);
+        if (state == 2) {
+            NSBezierPath *slash = [NSBezierPath bezierPath];
+            [slash moveToPoint:NSMakePoint(15.8, 2.2)];
+            [slash lineToPoint:NSMakePoint(2.2, 15.8)];
+            over(slash, 1.6, 1.2);
+        }
+        return YES;
+    }];
+}
+
 void pickprofile_set_icon(int32_t state) {
     @autoreleasepool {
-        NSString *cut = @[@"", @"<circle cx='15' cy='3.2' r='3.9' fill='#000'/>", @"<path d='M2.5 1 15.5 15.5' stroke='#000' stroke-width='4' stroke-linecap='round'/>"][state];
-        NSString *top = @[@"", @"<circle cx='15' cy='3.2' r='2.5'/>", @"<path d='M2.5 1 15.5 15.5' stroke='#000' stroke-width='1.7' stroke-linecap='round'/>"][state];
-        NSString *svg = [NSString stringWithFormat:@"<svg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 -1 18 18'><mask id='m' maskUnits='userSpaceOnUse' x='0' y='-1' width='18' height='18'><rect y='-1' width='18' height='18' fill='#fff'/>%@</mask><g mask='url(#m)'><g transform='translate(.2 2) scale(.1465)'><path fill-rule='evenodd' d='M29.5 50C30.6 34 32.6 18 36 8C39-2 50-3 60 3C70-3 81-2 84 8C87.4 18 89.4 34 90.5 50C73 54.5 47 54.5 29.5 50ZM60 17A12 12 0 1 0 60.01 17ZM29 58.5C46 63 74 63 91 58.5C102 57.5 110 56.5 115 57C121 58 121 64 116 67C103 76 82 80 60 80S17 76 4 67C-1 64-1 58 5 57C10 56.5 18 57.5 29 58.5Z'/></g></g>%@</svg>", cut, top];
-        NSImage *image = [[NSImage alloc] initWithData:[svg dataUsingEncoding:NSUTF8StringEncoding]];
+        NSImage *image = hp_icon(state);
         image.template = YES;
         NSString *label = @[@"PickProfile", @"PickProfile, links not opened", @"PickProfile, links open in another app"][state];
         image.accessibilityDescription = label;

@@ -465,7 +465,7 @@ pub fn draw_setup(a: App, mut v: ui.View<Msg>) {
     v.stack("setup", ui.Box { w: .Fixed { pt: plan.size.w }, h: .Fixed { pt: plan.size.h }, style: back }) { mut v =>
         let head = if ready { "Ready. Now click any link" } else if a.lonely() { "You have one profile" } else { "Every link, in the right profile" }
         let text = if ready {
-            "In Slack, Mail, Messages or anywhere outside your browser. Links you click inside a browser stay there. PickProfile lives in the menu bar, under the small hat."
+            "In Slack, Mail, Messages or anywhere outside your browser. Links you click inside a browser stay there. PickProfile lives in the menu bar, under the small arrow."
         } else if a.lonely() {
             "PickProfile helps when you have two or more, so you may not need it yet."
         } else {
