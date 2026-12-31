@@ -337,9 +337,19 @@ pub fn suggested(w: WaitingLink) -> Vec<RuleKey> {
     suggested_rules(link, w.source())
 }
 
+/// The same for the link on screen. A rule that already decides it comes first: a wider one would change nothing.
+priv fn App.offers(a: App, w: WaitingLink) -> Vec<RuleKey> {
+    let all = suggested(w)
+    let .Forced { would: .Rule { rule }, .. } = a.picker.why else { return all }
+    let .Some(key) = rule.key() else { return all }
+    let out: Vec<RuleKey> = [key.clone()]
+    out.append_move(all.filter { k => k != key })
+    out
+}
+
 /// The rule that "Always" makes now.
 pub fn App.picker_key(a: App, w: WaitingLink) -> Option<RuleKey> {
-    let offers = suggested(w)
+    let offers = a.offers(w)
     if a.picker.scope < offers.len() { .Some(offers[a.picker.scope].clone()) } else { .None }
 }
 
@@ -473,7 +483,7 @@ priv fn App.stops(a: App) -> Vec<Stop> {
     }
     out.push(.Profiles)
     if a.picker.all.is_empty() {
-        let offers = match a.front() { .Some(w) => suggested(w).len(), .None => 0u64 }
+        let offers = match a.front() { .Some(w) => a.offers(w).len(), .None => 0u64 }
         if offers > 0u64 || !a.picker.trouble.repair.is_empty() {
             out.push(.Always)
         }
@@ -561,7 +571,7 @@ priv fn App.show_address(mut a: App) {
 }
 
 /// Whether the menu beside "Always" has anything to say.
-pub fn App.has_scopes(a: App, w: WaitingLink) -> bool { suggested(w).len() > 1u64 || is_unsure(w) }
+pub fn App.has_scopes(a: App, w: WaitingLink) -> bool { a.offers(w).len() > 1u64 || is_unsure(w) }
 
 /// The site has several accounts behind one address, and nothing tells them apart.
 priv fn is_unsure(w: WaitingLink) -> bool {
@@ -584,7 +594,7 @@ pub fn App.menu_lines(a: App, menu: MenuId) -> Vec<MenuLine> needs { std.sys.Fs 
     let .Some(front) = a.front() else { return out }
     match menu {
         .Scope => {
-            let offers = suggested(front)
+            let offers = a.offers(front)
             for i in 0u64..offers.len() {
                 out.push(MenuLine { text: a.scope_words(offers[i], offers.view_of()), ticked: i == a.picker.scope })
             }

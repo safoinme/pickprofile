@@ -5,8 +5,8 @@ namespace pickprofile
 pub struct LinkPattern {
     pub host: str
     pub port: Option<u16> = .None
-    /// Path prefix such as `/fernhill-studio`; empty covers every path. Lowercase on code hosts, whose
-    /// owner names ignore case; elsewhere case matters.
+    /// Path prefix such as `/fernhill-studio`; empty covers every path. On code hosts the owner and
+    /// project are lowercase, because case does not matter there.
     pub path: str = ""
 }
 
@@ -32,7 +32,7 @@ pub fn LinkPattern.parse(text: str) -> Option<LinkPattern> {
         return .None
     }
     let host = without_trailing_dot(link.host)
-    if host.is_empty() {
+    if host.is_empty() || host.ends_with(".") {
         return .None
     }
     // URL parsing drops a scheme's usual port, but one that was typed still limits the rule.
@@ -73,7 +73,18 @@ priv fn is_code_host(host: str) -> bool {
 }
 
 priv fn comparable_path(host: str, path: str) -> str {
-    if is_code_host(host) { ascii_lower(path) } else { path.clone() }
+    if !is_code_host(host) {
+        return path.clone()
+    }
+    // Owner and project ignore case there; branches and files after them do not.
+    let slashes: u64 = 0
+    for i in 0u64..path.len() {
+        slashes += if path.byte(i) == 47u8 { 1u64 } else { 0u64 }
+        if slashes == 3u64 {
+            return "${ascii_lower(path[0u64..i].clone())}${path[i..]}"
+        }
+    }
+    ascii_lower(path)
 }
 
 pub fn LinkPattern.text(p: LinkPattern) -> str {

@@ -215,7 +215,7 @@ priv fn App.lasting_problem(a: App) -> Trouble needs { std.sys.Fs } {
     }
     for p in a.desk.problems {
         return match p {
-            .WaitingNotSaved => Trouble { text: "Links you have not opened cannot be saved right now. They are kept until PickProfile quits." }
+            .WaitingNotSaved => Trouble { text: "The list of waiting links cannot be saved right now. New ones are kept until PickProfile quits, and old ones may come back." }
             .MovedAside { name } => Trouble { text: "The saved ${if name == "waiting" { "links you had not opened" } else { "order of your profiles" }} could not be read. PickProfile started afresh and kept the old file." }
             .OrderNotSaved => Trouble { text: "The order of your profiles cannot be saved right now." }
             .LastUsedNotSaved => Trouble { text: "Settings cannot be saved right now." }

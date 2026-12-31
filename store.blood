@@ -23,24 +23,36 @@ priv fn save_file(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoE
     std.sys.write_text(path, body)?
 }
 
-/// Deletes PickProfile's own files, by name, so nothing else in the folder is lost.
-fn erase_files(dir: str) needs { std.sys.Fs } {
+/// When a damaged file was moved aside, which is in its name.
+priv fn damaged_at(file: str, name: str) -> Option<i64> {
+    let at: Option<i64> = try std.num.parse_i64(file.replace("${name}-damaged-", "").replace(".json", ""))
+    if at is .Some(t) && file == "${name}-damaged-${t}.json" { at } else { .None }
+}
+
+/// Links in a damaged file are kept no longer than the others.
+fn forget_damaged(dir: str, before: i64) needs { std.sys.Fs } {
     let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
     for e in entries {
-        let ours = e.name == "rules-last-good.json"
-        for name in ["rules", "settings", "profiles", "waiting"] {
-            // A damaged file that was moved aside has the time in its name.
-            ours = ours || e.name == "${name}.json"
-            let time = e.name.replace("${name}-damaged-", "").replace(".json", "")
-            let at: Option<i64> = try std.num.parse_i64(time)
-            if at is .Some(t) {
-                ours = ours || e.name == "${name}-damaged-${t}.json"
-            }
-        }
-        if ours {
+        if damaged_at(e.name, "waiting") is .Some(t) && t <= before {
             std.sys.Fs.remove(std.path.join(dir, e.name)) catch { _ => {} }
         }
     }
+}
+
+/// Deletes PickProfile's own files, by name, so nothing else in the folder is lost. False when one is left.
+fn erase_files(dir: str) -> bool needs { std.sys.Fs } {
+    let all = true
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return false }
+    for e in entries {
+        let ours = e.name == "rules-last-good.json"
+        for name in ["rules", "settings", "profiles", "waiting"] {
+            ours = ours || e.name == "${name}.json" || damaged_at(e.name, name).is_some()
+        }
+        if ours {
+            std.sys.Fs.remove(std.path.join(dir, e.name)) catch { _ => { all = false } }
+        }
+    }
+    all
 }
 
 /// A file only PickProfile writes. `damaged` means it could not be understood and was moved aside.

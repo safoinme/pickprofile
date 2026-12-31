@@ -134,14 +134,14 @@ pub fn Catalog.merge(saved: [SavedProfile], installed: [Browser], found: Profile
         }
         if move now is .Some(p) {
             let slot = newcomer(slots.view_of(), saved, p, count_of(found.profiles.view_of(), p.browser.id) == 1u64)
-            if !s.directory.is_empty() && (s.given || p.name.is_empty()) {
+            if !s.directory.is_empty() && !s.deleted && (s.given || p.name.is_empty()) {
                 slot.profile.name = s.name.clone()
                 slot.unnamed = s.unnamed
                 slot.asked = s.asked
                 slot.given = s.given
             }
             slot.hidden = s.hidden
-            slot.fresh = s.fresh
+            slot.fresh = s.fresh || s.deleted
             slots.push(move slot)
             continue
         }

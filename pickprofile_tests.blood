@@ -607,6 +607,77 @@ test "profiles without names are found, keep their stand-ins, and take the perso
     }
 }
 
+test "a new profile in a deleted one's folder gets neither its name nor its links" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        let chrome = std.path.join(base, "Google/Chrome")
+        provide { BrowserHost.Stand(dir) } {
+            let d = Desk.start(dir, NOW)
+            d.rename(WORK, "Office")
+            d.save_rule(site("work.example", ""), WORK)?
+            d.set_default(WORK)?
+            std.sys.Fs.remove_tree(std.path.join(chrome, "Default"))?
+            // The file cannot be read just then: the deleted profile must not open anyway.
+            let order = std.path.join(dir, "profiles.json")
+            chmod("000", order)
+            d.refresh_profiles(NOW)
+            chmod("600", order)
+            assert d.catalog.slots[0].state is .Gone
+            d.refresh_profiles(NOW)
+            add_profile(chrome, "Default")?
+            let back = Desk.start(dir, NOW)
+            assert back.catalog.slots[0].state is .Here && back.catalog.slots[0].profile.name != "Office"
+            back.receive([from("", "https://work.example/")[0].clone(), from("", "https://else.example/")[0].clone()], NOW)
+            assert Stand.opened() == [] && back.waiting.len() == 2u64
+        }
+    }
+}
+
+test "correcting an old pick leaves a rule alone that was made again since" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        provide { BrowserHost.Stand(dir) } {
+            let d = Desk.start(dir, NOW)
+            let key = site("work.example", "")
+            d.receive(from("", "https://work.example/"), NOW)
+            assert d.pick(d.waiting[0].id, WORK, .Some(key.clone())) is .Opened
+            let first = d.recent[0].link.id
+            d.remove_rule(key)?
+            d.save_rule(key, WORK)?
+            assert d.reopen(first, LAB, .None) is .Opened
+            assert load_rules(dir)?.target(key) == .Some(WORK)
+        }
+    }
+}
+
+test "links are gone from disk after a day, also those in a damaged file" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        provide { BrowserHost.Stand(dir) } {
+            make_private_dir(dir)?
+            let file = std.path.join(dir, "waiting.json")
+            // A time no clock can show must not stop PickProfile from starting.
+            std.sys.write_text(file, "{\"links\":[{\"id\":1,\"url\":\"https://a.example/\",\"app\":\"\",\"arrived\":-9223372036854775808,\"ask\":false,\"later\":true,\"failed\":\"\"}]}")?
+            assert Desk.start(dir, NOW).waiting.is_empty()
+            std.sys.write_text(file, "{\"links\":[{\"url\":\"https://secret.example/")?
+            let d = Desk.start(dir, NOW)
+            let aside = std.path.join(dir, "waiting-damaged-${NOW}.json")
+            assert std.sys.Fs.exists(aside)?
+            d.expire(NOW + KEEP_SECONDS)
+            assert !std.sys.Fs.exists(aside)?
+        }
+    }
+}
+
 test "a browser with one nameless profile is called by its own name and never asked about" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("pickprofile")?

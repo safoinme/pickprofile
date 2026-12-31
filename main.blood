@@ -276,8 +276,9 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
             }
         }
     }
-    if a.erase {
-        erase_files(dir)
+    if a.erase && !erase_files(dir) {
+        // The person asked for these to go, so show what is left.
+        show_file(dir)
     }
     0u8
 }

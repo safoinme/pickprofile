@@ -126,7 +126,15 @@ priv fn Desk.report(mut d: Desk, move p: Problem) {
 /// Starts from what was saved. Links from last time wait; none opens by itself.
 pub fn Desk.start(dir: str, now: i64) -> Desk needs { std.sys.Fs, BrowserHost } {
     let d = Desk { dir: dir.clone() }
-    match try load_file<SavedWaiting>(dir, "waiting", now) {
+    d.read_waiting(now)
+    d.expire(now)
+    d.refresh_profiles(now)
+    d
+}
+
+priv fn Desk.read_waiting(mut d: Desk, now: i64) needs { std.sys.Fs } {
+    d.keep_file = false
+    match try load_file<SavedWaiting>(d.dir, "waiting", now) {
         .Ok(file) => {
             if file.damaged {
                 d.report(.MovedAside { name: "waiting" })
@@ -148,39 +156,68 @@ pub fn Desk.start(dir: str, now: i64) -> Desk needs { std.sys.Fs, BrowserHost } 
             d.report(.WaitingNotSaved)
         }
     }
-    d.expire(now)
-    d.refresh_profiles(now)
-    d
 }
 
 /// Looks at the browsers again. The order is saved only when something changed.
 pub fn Desk.refresh_profiles(mut d: Desk, now: i64) needs { std.sys.Fs, BrowserHost } {
+    let shown = d.catalog.saved()
     let file = load_file<SavedCatalog>(d.dir, "profiles", now) catch {
         std.sys.IoError { .. } => {
             d.keep_order = true
             d.report(.OrderNotSaved)
             // Keep the numbers already on screen; the file is left alone.
-            if d.catalog.slots.is_empty() {
-                d.catalog = d.look([])
-            }
+            d.catalog = d.look(shown.profiles.view_of())
             return
         }
     }
+    // What could not be written is newer than the file, unless the file was never read.
+    let newer = !d.keep_order && d.problems.contains(.OrderNotSaved)
     d.keep_order = false
-    d.problems = d.problems.filter { p => p != .OrderNotSaved }
     if file.damaged {
         d.report(.MovedAside { name: "profiles" })
     }
-    let before = file.value ?? SavedCatalog { profiles: [] }
+    let before = if newer { shown.clone() } else { file.value.clone() ?? shown.clone() }
     d.catalog = d.look(before.profiles.view_of())
-    if d.catalog.saved() != before {
+    for s in before.profiles {
+        // Another profile now has the folder of a deleted one. Its links are not the new one's.
+        if s.deleted && d.catalog.find(s.id()) is .Some(slot) {
+            if slot.state is .Here {
+                d.retire(s.id())
+            }
+        }
+    }
+    if file.value != .Some(d.catalog.saved()) {
         d.save_catalog()
+    } else {
+        d.problems = d.problems.filter { p => p != .OrderNotSaved }
+    }
+}
+
+/// Rules and the default that led to a deleted profile ask from now on, whatever takes its folder.
+priv fn Desk.retire(d: Desk, id: str) needs { std.sys.Fs } {
+    let gone = "${id} (deleted)"
+    if (try load_rules(d.dir)) is .Ok(book) {
+        let next = book.clone()
+        for i in 0u64..next.rules.len() {
+            if next.rules[i].target == id {
+                next.rules[i].target = gone.clone()
+            }
+        }
+        if next != book {
+            let _saved: Option<()> = try save_rules(d.dir, next)
+        }
+    }
+    if load_settings(d.dir) is .Some(s) {
+        if s.default_target == id {
+            s.default_target = gone.clone()
+            let _saved: Option<()> = try save_settings(d.dir, s)
+        }
     }
 }
 
 priv fn Desk.look(d: Desk, saved: [SavedProfile]) -> Catalog needs { std.sys.Fs, BrowserHost } {
     let installed = BrowserHost.installed(Browser.known_in(d.support_dir()).view_of())
-    let c = Catalog.merge(saved, installed.view_of(), ProfileDiscovery.scan(installed.view_of()))
+    let c = Catalog.merge(saved, installed.view_of(), ProfileDiscovery.scan(installed.view_of(), saved))
     for i in 0u64..c.slots.len() {
         if c.slots[i].unnamed && c.slots[i].state is .Here {
             c.slots[i].used = last_browsed(c.slots[i].profile)
@@ -224,7 +261,7 @@ pub fn Desk.set_asked(mut d: Desk, id: str, asked: bool) needs { std.sys.Fs } {
     d.save_catalog()
 }
 
-/// Tries again to keep the waiting links. False when they would be lost by quitting.
+/// Tries again to write the waiting links. False when some would be lost by quitting.
 pub fn Desk.kept(mut d: Desk) -> bool needs { std.sys.Fs } {
     if d.problems.contains(.WaitingNotSaved) {
         d.save_waiting()
@@ -248,6 +285,11 @@ priv fn Desk.save_catalog(mut d: Desk) needs { std.sys.Fs } {
 pub fn Desk.reorder(mut d: Desk, id: str, to: u64) needs { std.sys.Fs } {
     if d.catalog.number_place(id) == .Some(to) {
         return
+    }
+    for slot in d.catalog.slots {
+        if slot.state is .Gone {
+            d.retire(slot.profile.id())
+        }
     }
     d.catalog = d.catalog.reorder(id, to)
     d.save_catalog()
@@ -276,6 +318,10 @@ priv fn Desk.save_waiting(mut d: Desk) needs { std.sys.Fs } {
 
 /// Forgets every link not opened within a day, because links can hold sign-in secrets.
 pub fn Desk.expire(mut d: Desk, now: i64) needs { std.sys.Fs } {
+    if d.keep_file {
+        d.read_waiting(now)
+    }
+    forget_damaged(d.dir, now - KEEP_SECONDS)
     let changed = false
     for i in 0..d.waiting.len() {
         // A clock that was ahead must not keep a link for longer.
@@ -284,7 +330,7 @@ pub fn Desk.expire(mut d: Desk, now: i64) needs { std.sys.Fs } {
             changed = true
         }
     }
-    let kept = d.waiting.filter { w => now - w.arrived < KEEP_SECONDS }
+    let kept = d.waiting.filter { w => w.arrived > now - KEEP_SECONDS }
     if changed || kept.len() != d.waiting.len() {
         d.waiting = move kept
         d.save_waiting()
@@ -558,18 +604,32 @@ priv fn Desk.change_rules(mut d: Desk, move wanted: Vec<(RuleKey, Option<str>)>)
             keys.push(key.clone())
         }
     }
-    if book == start {
+    let rules: Vec<RuleChange> = []
+    for key in keys {
+        if start.target(key) != book.target(key) {
+            rules.push(RuleChange { key: key.clone(), before: start.target(key), after: book.target(key) })
+        }
+    }
+    if rules.is_empty() && book.rules.len() == start.rules.len() {
         // Undo must not take back an older change.
         d.last_change = .None
         return
     }
     save_rules(d.dir, book)?
-    let rules: Vec<RuleChange> = []
-    for key in keys {
-        rules.push(RuleChange { key: key.clone(), before: start.target(key), after: book.target(key) })
-    }
+    d.disown(rules.view_of())
     d.last_change = .Some(.Rules { rules: move rules })
     d.open_covered(.Some(keys.clone()))
+}
+
+/// A rule that changed no longer belongs to the pick that made it.
+priv fn Desk.disown(mut d: Desk, rules: [RuleChange]) {
+    for i in 0u64..d.recent.len() {
+        for r in rules {
+            if d.recent[i].made == .Some(r.key.clone()) {
+                d.recent[i].made = .None
+            }
+        }
+    }
 }
 
 /// Brings back the last rules that could be read, and opens the links that only asked because of the mistake.
@@ -607,13 +667,13 @@ pub fn Desk.undo(mut d: Desk) needs { std.sys.Fs } fails { RulesUnreadable, std.
                 }
             }
             save_rules(d.dir, book)?
+            d.disown(rules.view_of())
         }
         .Default { before, after } => {
-            if load_settings(d.dir) is .Some(s) {
-                if s.default_target == after {
-                    s.default_target = before.clone()
-                    save_settings(d.dir, s)?
-                }
+            let .Some(s) = load_settings(d.dir) else { fail RulesUnreadable {} }
+            if s.default_target == after {
+                s.default_target = before.clone()
+                save_settings(d.dir, s)?
             }
         }
     }
@@ -641,4 +701,5 @@ pub fn Desk.put_off(mut d: Desk, id: u64) needs { std.sys.Fs } {
 pub fn Desk.clear_put_off(mut d: Desk) needs { std.sys.Fs } {
     d.waiting = d.waiting.filter { w => !w.later }
     d.save_waiting()
+    forget_damaged(d.dir, 9223372036854775807i64)
 }

@@ -186,7 +186,8 @@ priv fn scan_browser(browser: Browser) -> Vec<BrowserProfile> needs { std.sys.Fs
 }
 
 /// macOS 27 lets no other app list or read a browser's folder, but still says whether something is there.
-priv fn look_for(browser: Browser) -> Vec<BrowserProfile> needs { std.sys.Fs } {
+/// `saved` profiles are looked for by name: a long gap or an error must not make one look deleted.
+priv fn look_for(browser: Browser, saved: [SavedProfile]) -> Vec<BrowserProfile> needs { std.sys.Fs } {
     let found: Vec<BrowserProfile> = []
     let misses: u64 = 0
     let n: u64 = 0
@@ -201,6 +202,17 @@ priv fn look_for(browser: Browser) -> Vec<BrowserProfile> needs { std.sys.Fs } {
         }
         n += 1u64
     }
+    if found.is_empty() {
+        return found
+    }
+    for s in saved {
+        let seen = !(found.filter { p => p.directory == s.directory }).is_empty()
+        if s.browser_id == browser.id && !s.directory.is_empty() && !s.deleted && !seen {
+            if (try std.sys.Fs.exists(std.path.join(std.path.join(browser.root, s.directory), "Preferences"))) != .Ok(false) {
+                found.push(BrowserProfile { browser: browser.clone(), directory: s.directory.clone(), name: "" })
+            }
+        }
+    }
     found
 }
 
@@ -210,7 +222,7 @@ fn last_browsed(p: BrowserProfile) -> i64 needs { std.sys.Fs } {
     match history { .Some(st) => st.modified.ns / 1_000_000_000i64, .None => 0i64 }
 }
 
-pub fn ProfileDiscovery.scan(browsers: [Browser]) -> ProfileDiscovery needs { std.sys.Fs } {
+pub fn ProfileDiscovery.scan(browsers: [Browser], saved: [SavedProfile]) -> ProfileDiscovery needs { std.sys.Fs } {
     let profiles: Vec<BrowserProfile> = []
     let denied: Vec<Browser> = []
     for browser in browsers {
@@ -226,7 +238,7 @@ pub fn ProfileDiscovery.scan(browsers: [Browser]) -> ProfileDiscovery needs { st
                 match err.kind {
                     .NotFound | .NotDir => {}
                     _ => {
-                        let seen = look_for(browser)
+                        let seen = look_for(browser, saved)
                         if seen.is_empty() { denied.push(browser.clone()) } else { profiles.append_move(move seen) }
                     }
                 }
