@@ -203,7 +203,7 @@ key 1
 S
 opened "com.google.Chrome/Default https://github.com/fernhill/site"
 says "github.com/fernhill, only from PickProfile E2E"; says "All of github.com"; says "Always open links from PickProfile E2E here"
-file_has rules.json local.PickProfile.e2e
+file_has rules.json io.github.safoinme.pickprofile.e2e
 end
 }
 

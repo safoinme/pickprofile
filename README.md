@@ -32,12 +32,12 @@ While this repository is private, with the [GitHub command line tool](https://cl
 
 ```sh
 cd "$(mktemp -d)"
-gh release download v0.2.0 --repo safoinme/pickprofile
+gh release download v0.2.1 --repo safoinme/pickprofile
 shasum -a 256 -c PickProfile.dmg.sha256
 open PickProfile.dmg
 ```
 
-If you are updating, quit PickProfile first; your rules and settings stay. Drag PickProfile onto Applications, then open it from there.
+If you are updating, quit PickProfile first; your rules and settings stay. Drag PickProfile onto Applications, then open it from there. Coming from 0.2.0 or older, choose **Open my links here** once more and set starting at login again: the app has a new identifier, so macOS sees a different app.
 
 A copy downloaded with a web browser is blocked by macOS, because Apple has not checked this version.
 
