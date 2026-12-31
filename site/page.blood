@@ -3,7 +3,7 @@ namespace pickprofile_site
 // The words of the page. What repeats comes from lists: a new look is one line in `looks`.
 
 /// The film, in seconds.
-priv const LENGTH: str = "25"
+priv const LENGTH: str = "42"
 
 /// From the link to a finished picker, in ms. Measured with the app itself on an M1 Max: change it, and `speed`,
 /// only together with a new measurement.
@@ -228,13 +228,16 @@ priv fn film(f: Files) -> str {
     out.push(f.at("poster.avif"))
     out.push(r##"" aria-label="How PickProfile works. All instructions appear on screen."><source src="pickprofile.mp4" type="video/mp4"></video><button type="button" id="start" aria-label="Play PickProfile film" hidden><svg aria-hidden="true" viewBox="0 0 32 32"><path d="M10 5 28 16 10 27Z" fill="currentColor" stroke-linejoin="round" stroke-width="2"/></svg></button></div>
   <details><summary>Read the film transcript</summary>
-   <p>The film has soft music and quiet clicks. There is no spoken dialogue.</p>
-   <p><b>0:00–0:03</b><br>“Work link. Wrong profile.” A Slack message says, “Here is the budget: Team budget.” The pointer clicks the link. Chrome opens it in the green Personal profile. A red lock appears above the words “You need access.”</p>
-   <p><b>0:03–0:08</b><br>“PickProfile lets you choose.” The same click now brings up a choice of three Chrome profiles and Safari. Personal is number 1, Work is 2, Family is 3, and Safari is 4. “Press 2 for Work.” The violet outline switches to Work. The team budget opens in Chrome with an amber W and a green check mark.</p>
-   <p><b>0:08–0:13</b><br>“Want it to remember?” Holding Command checks the box marked “Always open docs.google.com from Slack here.” Pressing 2 while holding Command saves Work as the choice. “Next doc from Slack? Straight to Work.” A Slack message says, “Here are the notes: Meeting notes.” Clicking the link opens the notes in Work without asking again.</p>
-   <p><b>0:13–0:16</b><br>“From Messages? You still choose.” A message says, “Our weekend hike: Hiking plan.” Clicking the link brings up the picker. The pointer selects Personal.</p>
-   <p><b>0:16–0:20</b><br>“Wrong profile? Open it in Family too.” The hiking plan is open in Personal. The pointer clicks the PickProfile menu bar icon and chooses the blue F for Family. The same link opens in Family. The Personal tab stays open.</p>
-   <p><b>0:20–0:25</b><br>The PickProfile icon and name appear. “Open links in the right browser and profile. Fast. Free for Mac.” The pointer points to pickprofile.pages.dev.</p>
+   <p>The film has music and quiet clicks. There is no spoken dialogue. Music: “Advertime” by Rafael Krux.</p>
+   <p><b>0:00–0:04</b><br>“Links come from everywhere. And land in the same browser.” Links fly from Slack, Mail and Messages into one Chrome window.</p>
+   <p><b>0:04–0:08</b><br>“A work link from Mia.” A Mac shows Slack, a green Personal Chrome and an amber Work Chrome. The pointer clicks “Team budget” in Slack. “It opens in the wrong Chrome.” Personal shows a red lock and the words “You need access.”</p>
+   <p><b>0:08–0:10</b><br>“Meet PickProfile.” The app’s icon appears.</p>
+   <p><b>0:10–0:18</b><br>“Now it asks you first.” The same click brings up a choice: Personal is number 1, Work is 2, Family is 3 and Safari is 4. “Press 2 for Work.” The team budget opens in Work Chrome.</p>
+   <p><b>0:18–0:24</b><br>“Don’t want to choose every time? Hold Command and it remembers.” Mia sends “Meeting notes”. Holding Command checks the box marked “Always open docs.google.com from Slack here.” Pressing 2 opens the notes in Work and saves the choice.</p>
+   <p><b>0:24–0:28</b><br>“Work opens in Work.” The next link from Mia, “Spring plan”, goes straight to Work. “Home stays at home.” A link from Sam in Messages, “Our weekend hike”, opens in Personal.</p>
+   <p><b>0:28–0:34</b><br>“Your own browsers’ icons. Or ten other looks.” The picker appears with browser icons, then in ten other designs.</p>
+   <p><b>0:34–0:36</b><br>“35 ms. From the link to the picker. Fast.”</p>
+   <p><b>0:36–0:42</b><br>“Open links in the right browser and profile.” The address pickprofile.pages.dev appears with “Free for Mac · Open source”.</p>
   </details>
  </div>
 </section>"##)
