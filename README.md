@@ -75,3 +75,5 @@ If the problem lets someone else read your links or open a profile you did not c
 ## Licence
 
 [MIT](LICENSE). Parts of Blood are included; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+Made by [Safoine El Khabich](https://x.com/safoinme). Built with [Blood](https://blood-lang.org/).

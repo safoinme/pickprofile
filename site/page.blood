@@ -158,7 +158,8 @@ priv fn cover(f: Files) -> str {
    </div>
    <p class="fine"><b>Fast: the picker is ready in "##)
     out.push(READY)
-    out.push(r##" ms.</b> Written in Blood · Free and open source</p>
+    out.push(r##" ms.</b> Free and open source</p>
+   <p class="fine"><b>Built with <a href="https://blood-lang.org/">Blood</a></b> · Made by <a href="https://x.com/safoinme">Safoine El Khabich</a></p>
    <p class="fine">Apple silicon, macOS 15 or later · Notarized by Apple</p>
   </div>
   <div class="hands" id="try">
@@ -325,6 +326,7 @@ priv fn foot() -> str {
   <a class="button" href=""##)
     out.push(DMG)
     out.push(r##""><svg aria-hidden="true"><use href="#download"/></svg> Download for Mac</a>
+  <p class="credit">Made by <a href="https://x.com/safoinme">Safoine El Khabich</a>. The app and this page are built with <a href="https://blood-lang.org/">Blood</a>.</p>
  </div>
 </footer>"##)
     out

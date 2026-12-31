@@ -163,6 +163,8 @@ details p:last-child{margin-bottom:28px}
 .index button[aria-pressed=true],.switch button[aria-pressed=true]{background:var(--button);color:var(--on);border-color:transparent}
 footer .wrap{gap:36px;padding:58px 0;font-size:15px;font-weight:500;flex-wrap:wrap}
 footer .brand{margin-right:auto}
+footer .credit{flex-basis:100%;font-size:17px}
+footer .credit a,.fine a{color:inherit;text-decoration:underline;text-underline-offset:4px}
 
 @media(max-width:1020px){
  .button,.watch{font-size:15px}
