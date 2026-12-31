@@ -66,10 +66,10 @@ pub fn page(f: Files, style: str, mode: str, script: str) -> str {
     out.push(head(f, style, mode))
     out.push(cover(f))
     out.push("<main>")
+    out.push(film(f))
     out.push(why())
     out.push(remember(f))
     out.push(mistake(f))
-    out.push(film(f))
     out.push(install())
     out.push(speed())
     out.push(look_part(f))
@@ -194,10 +194,10 @@ priv fn message(app: str, who: str, text: str, link: str) -> str {
 }
 
 priv fn why() -> str {
-    let out = "<section class='wrap section' aria-labelledby='whyTitle'><h2 id='whyTitle'>Links open in the profile <br><em>you used last.</em></h2><p class='bodyCopy'>You have one Chrome for work and one for yourself. Your Mac doesn’t know which one a link is for.</p><div class='cases'>"
+    let out = "<section class='why' aria-labelledby='whyTitle'><div class='wrap section'><h2 id='whyTitle'>Links open in the profile <br><em>you used last.</em></h2><p class='bodyCopy'>You have one Chrome for work and one for yourself. Your Mac doesn’t know which one a link is for.</p><div class='cases'>"
     out.push("<div>${message("Slack", "Mia", "Here is the budget:", "Team budget")}<svg class='down' aria-hidden='true'><use href='#arrow'/></svg>${window("Personal", "<strong>You need access</strong><p>Your own account can’t open it.</p>")}<h3>A work document opens in Personal.</h3><p>You copy the link, switch windows and paste it.</p></div>")
     out.push("<div>${message("Messages", "Sam", "Watch this!", "Our weekend hike")}<svg class='down' aria-hidden='true'><use href='#arrow'/></svg>${window("Work", "<strong>Our weekend hike</strong><p>Now it’s in your work history.</p>")}<h3>A friend’s video opens in Work.</h3><p>You wanted it in your own account.</p></div>")
-    out.push("</div></section>")
+    out.push("</div></div></section>")
     out
 }
 
@@ -211,9 +211,9 @@ priv fn remember(f: Files) -> str {
 }
 
 priv fn mistake(f: Files) -> str {
-    let out = "<section class='wrap section mistake' aria-labelledby='mistakeTitle'><div><h2 id='mistakeTitle'>Wrong one? <br><em>Send it again.</em></h2><p class='bodyCopy'>Click the PickProfile icon in the menu bar and choose another profile. The link opens there too. The first tab stays open.</p><p class='bodyCopy'>One more click makes that a rule.</p><button type='button' class='textlink' id='again' ${both(f, "panel-after")} data-back='Show it before the change'>Send the hiking plan to Family</button></div><div class='demo'>"
+    let out = "<section class='why' aria-labelledby='mistakeTitle'><div class='wrap section mistake'><div><h2 id='mistakeTitle'>Wrong one? <br><em>Send it again.</em></h2><p class='bodyCopy'>Click the PickProfile icon in the menu bar and choose another profile. The link opens there too. The first tab stays open.</p><p class='bodyCopy'>One more click makes that a rule.</p><button type='button' class='textlink' id='again' ${both(f, "panel-after")} data-back='Show it before the change'>Send the hiking plan to Family</button></div><div class='demo'>"
     out.push(picture(f, "panel-before", "panel", "width='1120' height='998'", "The menu bar panel. A hiking plan from Messages opened in Personal.", "loading='lazy' decoding='async' ${both(f, "panel-before")}"))
-    out.push("</div></section>")
+    out.push("</div></div></section>")
     out
 }
 
