@@ -157,20 +157,14 @@ pub fn theme_named(id: str) -> ThemeId {
     .Pegs
 }
 
-/// A small picture beside a profile's name in lists.
-@derive(Copy, Eq, Show)
-pub struct Mark {
-    pub picture: u64
-    /// The colour of the profile's letter on it, if it has one.
-    pub letter: Option<u32> = .None
-}
-
 pub struct Theme {
     /// Kept in the settings.
     pub id: str
     pub name: str
     pub name_font: Type
     pub name_width: f32
+    /// Its room when more than six profiles make the theme a list instead, or 0 when they do not.
+    pub list_width: f32 = 0.0
     /// 1 or 2.
     pub name_lines: u64
     pub dark: Palette
@@ -183,8 +177,8 @@ pub struct Theme {
     /// The profiles as small rows in the panel, in cells `STRIP_ROW` high.
     pub strip: fn([ui.Rect], [TileView], Palette) -> Vec<Paint>
     pub strip_pictures: fn(bool) -> Vec<svg.Surface>
-    /// The small picture for the profile at this place, or for one that is gone.
-    pub mark: fn(Option<u64>) -> Mark
+    /// Which small picture stands beside the name of the profile at this place, or of one that is gone.
+    pub mark: fn(Option<u64>) -> u64
     /// How the theme looks, `PREVIEW` large, for Settings.
     pub preview: fn(bool) -> svg.Surface
 }
@@ -205,5 +199,23 @@ fn card_back(plan: Plan, light: bool, fill: str, radius: f32) -> svg.Surface {
     over(mut out, shadow(on_card(plan, "<rect width='${w}' height='${h}' rx='${radius}'/>"), 9.0, 12.0, r, g, b, if light { 0.16 } else { 0.28 }), 1.0)
     let (edge, rim) = if light { ("rgba(255,255,255,.9)", "rgba(20,40,36,.20)") } else { ("rgba(255,255,255,.17)", "rgba(0,0,0,.55)") }
     over(mut out, on_card(plan, "<rect x='-.5' y='-.5' width='${w + 1.0}' height='${h + 1.0}' rx='${radius + 0.5}' fill='${rim}'/><rect width='${w}' height='${h}' rx='${radius}' fill='${fill}'/><rect x='.5' y='.5' width='${w - 1.0}' height='${h - 1.0}' rx='${radius - 0.5}' fill='none' stroke='${edge}'/>"), 1.0)
+    out
+}
+
+/// The small lock on a profile whose folder is closed.
+fn lock_picture(disc: str, sign: str, rim: str, size: f32) -> svg.Surface {
+    layer("<circle cx='11' cy='11' r='10.7' fill='${rim}'/><circle cx='11' cy='11' r='9.8' fill='${disc}'/><path d='M7.8 10V7.8A3.2 3.2 0 0 1 14.2 7.8V10' fill='none' stroke='${sign}' stroke-width='1.7'/><rect x='6.2' y='9.6' width='9.6' height='7' rx='1.7' fill='${sign}'/>", 0.0, 0.0, 22.0, 22.0, size, size)
+}
+
+/// A colour as SVG writes it.
+fn svg_colour(c: u32) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = "#"
+    let unit: u32 = 1048576u32
+    for _k in 0u64..6u64 {
+        let n = ((c / unit) % 16u32).to_u64()
+        out.push(digits[n..n + 1u64])
+        unit = unit / 16u32
+    }
     out
 }

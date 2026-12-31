@@ -137,8 +137,8 @@ fn pegs_strip_pictures(light: bool) -> Vec<svg.Surface> {
 
 priv fn small(body: str) -> svg.Surface { layer(body, -12.0, -24.47, 144.0, 131.29, 38.0, 34.6) }
 
-fn pegs_mark(at: Option<u64>) -> Mark {
-    Mark { picture: match at { .Some(i) => MARKS + shape_at(i), .None => MARKS + 6u64 } }
+fn pegs_mark(at: Option<u64>) -> u64 {
+    match at { .Some(i) => MARKS + shape_at(i), .None => MARKS + 6u64 }
 }
 
 fn pegs_preview(light: bool) -> svg.Surface {

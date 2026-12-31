@@ -1,7 +1,582 @@
 namespace hatpeg
 
-// Aperture: not drawn yet. It looks like Pegs until it is.
+// Aperture: up to six profiles on the wedges of a dial around an aperture; more become a list in the
+// same colours. The shapes and colours come from the approved design.
+
+priv const APERTURE_DIAL_W: f32 = 756.0
+priv const APERTURE_SIDE: f32 = 90.0
+priv const APERTURE_TOP: f32 = 60.0
+priv const APERTURE_BOTTOM: f32 = 120.0
+// Where the wedges end and the grey bar starts.
+priv const APERTURE_BASE: f32 = 285.0
+// The bar holds the address and the footer: 11 above the address, 103 down to the bottom edge.
+priv const APERTURE_BAR: f32 = 103.0
+priv const APERTURE_BAND: f32 = 12.0
+
+priv const APERTURE_LIST_W: f32 = 600.0
+priv const APERTURE_LIST_SIDE: f32 = 80.0
+priv const APERTURE_LIST_TOP: f32 = 36.0
+priv const APERTURE_LIST_BOTTOM: f32 = 96.0
+priv const APERTURE_ROW: f32 = 36.0
+
+priv const APERTURE_NAME: Type = Type { pt: 14.0, weight: .Semibold }
+priv const APERTURE_LETTER: u32 = 0x161819
+
+// Picture numbers.
+priv const APERTURE_DISCS: u64 = 1
+priv const APERTURE_RING: u64 = 7
+priv const APERTURE_GONE: u64 = 8
+priv const APERTURE_LOCK: u64 = 9
+priv const APERTURE_FANS: u64 = 10
 
 pub fn aperture() -> Theme {
-    Theme { id: "aperture", name: "Aperture", ..pegs() }
+    Theme {
+        id: "aperture"
+        name: "Aperture"
+        name_font: APERTURE_NAME
+        name_width: 112.0
+        list_width: 220.0
+        name_lines: 1
+        dark: Palette { card: 0x2B2B2D, text: 0xFAF8F5, quiet: 0xBBBABA, soft: 0x18191B, mark: 0xFFBD65, on_mark: 0x24170A, tick: 0xFFBD65, on_tick: 0x24170A, accent: 0xFFBD65, on_accent: 0x24170A, header: .Some(Surface { card: 0x202123, text: 0xFAF8F5, quiet: 0xBBBABA, soft: 0x303133 }), footer: .Some(Surface { card: 0x202123, text: 0xFAF8F5, quiet: 0xBBBABA, soft: 0x303133 }) }
+        light: Palette { card: 0xF8F7F5, text: 0x181716, quiet: 0x585859, soft: 0xE2E1DF, mark: 0x914100, on_mark: 0xFFFFFF, tick: 0x914100, on_tick: 0xFFFFFF, accent: 0x914100, on_accent: 0xFFFFFF, header: .Some(Surface { card: 0xF0EFED, text: 0x181716, quiet: 0x585859, soft: 0xE4E3E1 }), footer: .Some(Surface { card: 0xF0EFED, text: 0x181716, quiet: 0x585859, soft: 0xE4E3E1 }) }
+        plan: aperture_plan
+        back: aperture_back
+        pictures: aperture_pictures
+        paint: aperture_paint
+        strip: aperture_strip
+        strip_pictures: aperture_strip_pictures
+        mark: aperture_mark
+        preview: aperture_preview
+    }
+}
+
+// ---- Where things go on the dial
+
+priv fn aperture_rad(deg: f32) -> f32 { deg * 0.017453292 }
+
+/// A point on an ellipse around the middle of the flat edge. The angle runs from the left.
+priv fn aperture_pt(a: f32, b: f32, deg: f32) -> (f32, f32) {
+    (378.0 - a * std.f32.cos(aperture_rad(deg)), APERTURE_BASE - b * std.f32.sin(aperture_rad(deg)))
+}
+
+/// What the design gives at an angle, from the left: the disc's distance across and up from the middle
+/// of the flat edge, and the number's distance from the disc. Only the angles that a dial of 1 to 6 uses.
+priv fn aperture_knot(k: u64) -> (f32, f32, f32, f32, f32) {
+    match k {
+        0u64 => (15.0, 304.0, 76.0, 94.0, 52.0)
+        1u64 => (18.0, 294.0, 80.0, 92.0, 52.0)
+        2u64 => (22.5, 279.0, 100.0, 86.0, 54.0)
+        3u64 => (30.0, 262.0, 134.0, 80.0, 56.0)
+        4u64 => (45.0, 207.0, 190.0, 58.0, 65.0)
+        5u64 => (54.0, 168.0, 207.0, 55.0, 76.0)
+        6u64 => (67.5, 108.0, 224.0, 34.0, 88.0)
+        7u64 => (75.0, 74.0, 228.0, 18.0, 92.0)
+        _ => (90.0, 0.0, 232.0, 0.0, 95.0)
+    }
+}
+
+/// The disc's middle and the number's middle for profile `i` of `n`, from the card's corner.
+priv fn aperture_spot(n: u64, i: u64) -> (f32, f32, f32, f32) {
+    let mid = (i.to_f32() + 0.5) * 180.0 / n.to_f32()
+    let right = mid > 90.0
+    let t = if right { 180.0 - mid } else { mid }
+    let k: u64 = 0
+    while k < 7u64 && t > aperture_knot(k + 1u64).0 {
+        k += 1u64
+    }
+    let a = aperture_knot(k)
+    let b = aperture_knot(k + 1u64)
+    let f = std.num.clamp((t - a.0) / (b.0 - a.0), 0.0, 1.0)
+    let across = a.1 + (b.1 - a.1) * f
+    let up = a.2 + (b.2 - a.2) * f
+    let inward = a.3 + (b.3 - a.3) * f
+    let down = a.4 + (b.4 - a.4) * f
+    let side = if right { 1.0 } else { 0.0 - 1.0 }
+    let x = 378.0 + side * across
+    let y = APERTURE_BASE - up
+    (x, y, x - side * inward, y + down)
+}
+
+/// All of a profile's tile: disc, name, browser and number, from the card's corner.
+priv fn aperture_cell(n: u64, i: u64) -> ui.Rect {
+    let (x, y, nx, ny) = aperture_spot(n, i)
+    let left = std.num.min(x - 56.0, nx - 16.0)
+    let top = y - 30.0
+    ui.Rect.new(left, top, std.num.max(x + 56.0, nx + 16.0) - left, std.num.max(y + 68.0, ny + 15.0) - top)
+}
+
+priv struct ApertureSpan {
+    a: f32
+    b: f32
+}
+
+/// Where the line between wedge `j` and the one before it crosses a row of the dial, `up` above the edge.
+priv fn aperture_cut(j: u64, n: u64, up: f32) -> f32 {
+    let deg = j.to_f32() * 180.0 / n.to_f32()
+    378.0 - up * (std.f32.cos(aperture_rad(deg)) / std.f32.sin(aperture_rad(deg))) * (377.0 / 284.0)
+}
+
+/// Strips that cover each wedge but for the places, the hub and the others' strips. A strip belongs to the
+/// wedge that has the middle of its row.
+priv fn aperture_ground(card: ui.Rect, cells: [ui.Rect]) -> Vec<Ground> {
+    let out: Vec<Ground> = []
+    let n = cells.len()
+    if n == 0u64 {
+        return out
+    }
+    let y: f32 = 2.0
+    while y < 284.0 {
+        let h = std.num.min(APERTURE_BAND, APERTURE_BASE - y)
+        let up = APERTURE_BASE - y - h / 2.0
+        let edge = up / 279.0
+        if edge < 1.0 {
+            let half = 372.0 * std.f32.sqrt(1.0 - edge * edge)
+            let skip: Vec<ApertureSpan> = []
+            for c in cells {
+                if c.y < y + h && c.y + c.h > y {
+                    skip.push(ApertureSpan { a: c.x, b: c.x + c.w })
+                }
+            }
+            // The hub reaches from 211 to 295.
+            let gap = if y <= 253.0 && 253.0 <= y + h { 0.0 } else { std.num.min(std.f32.abs(y - 253.0), std.f32.abs(y + h - 253.0)) }
+            if gap < 45.0 {
+                let chord = std.f32.sqrt(45.0 * 45.0 - gap * gap)
+                skip.push(ApertureSpan { a: 378.0 - chord, b: 378.0 + chord })
+            }
+            for k in 0u64..n {
+                let l = if k == 0u64 { 378.0 - half } else { std.num.clamp(aperture_cut(k, n, up), 378.0 - half, 378.0 + half) }
+                let r = if k + 1u64 == n { 378.0 + half } else { std.num.clamp(aperture_cut(k + 1u64, n, up), 378.0 - half, 378.0 + half) }
+                let segs: Vec<ApertureSpan> = [ApertureSpan { a: l, b: r }]
+                for s in skip {
+                    let next: Vec<ApertureSpan> = []
+                    for g in segs {
+                        if s.b <= g.a || s.a >= g.b {
+                            next.push(ApertureSpan { a: g.a, b: g.b })
+                        } else {
+                            if s.a > g.a {
+                                next.push(ApertureSpan { a: g.a, b: s.a })
+                            }
+                            if s.b < g.b {
+                                next.push(ApertureSpan { a: s.b, b: g.b })
+                            }
+                        }
+                    }
+                    segs = move next
+                }
+                for g in segs {
+                    if g.b - g.a >= 3.0 {
+                        out.push(Ground { at: ui.Rect.new(card.x + g.a, card.y + y, g.b - g.a, h), place: k })
+                    }
+                }
+            }
+        }
+        y += h
+    }
+    out
+}
+
+fn aperture_plan(room: Room) -> Plan {
+    if room.count > 6u64 {
+        return aperture_list_plan(room)
+    }
+    // A note between the dial and the address lies on the card, below the hub.
+    let bar = if room.top > 0.0 { 300.0 + room.top } else { APERTURE_BASE }
+    let card = ui.Rect.new(APERTURE_SIDE, APERTURE_TOP, APERTURE_DIAL_W, bar + APERTURE_BAR + room.bottom)
+    let cells: Vec<ui.Rect> = []
+    let places: Vec<ui.Rect> = []
+    for i in 0u64..room.count {
+        let c = aperture_cell(room.count, i)
+        cells.push(c)
+        places.push(ui.Rect.new(card.x + c.x, card.y + c.y, c.w, c.h))
+    }
+    let header_y = card.y + bar + 11.0
+    Plan {
+        size: ui.Size { w: card.w + 2.0 * APERTURE_SIDE, h: card.h + APERTURE_TOP + APERTURE_BOTTOM }
+        card
+        header: ui.Rect.new(card.x + 24.0, header_y, card.w - 48.0, 36.0)
+        footer: ui.Rect.new(card.x + 26.0, header_y + 38.0 + room.bottom, card.w - 52.0, 46.0)
+        top: ui.Rect.new(card.x + 26.0, card.y + 300.0, card.w - 52.0, room.top)
+        bottom: ui.Rect.new(card.x + 26.0, header_y + 36.0, card.w - 52.0, room.bottom)
+        places: move places
+        columns: std.num.max(1u64, room.count)
+        ground: aperture_ground(card, cells.view_of())
+    }
+}
+
+/// From seven profiles on: one row each, under a grey bar with the address.
+fn aperture_list_plan(room: Room) -> Plan {
+    let rows = APERTURE_ROW * room.count.to_f32()
+    let rows_y = 56.0 + room.top
+    let bar_y = rows_y + rows + 4.0 + room.bottom
+    let card = ui.Rect.new(APERTURE_LIST_SIDE, APERTURE_LIST_TOP, APERTURE_LIST_W, bar_y + 62.0)
+    let places: Vec<ui.Rect> = []
+    for i in 0u64..room.count {
+        places.push(ui.Rect.new(card.x + 12.0, card.y + rows_y + APERTURE_ROW * i.to_f32(), card.w - 24.0, APERTURE_ROW))
+    }
+    Plan {
+        size: ui.Size { w: card.w + 2.0 * APERTURE_LIST_SIDE, h: card.h + APERTURE_LIST_TOP + APERTURE_LIST_BOTTOM }
+        card
+        header: ui.Rect.new(card.x + 24.0, card.y + 8.0, card.w - 48.0, 36.0)
+        footer: ui.Rect.new(card.x + 26.0, card.y + bar_y + 8.0, card.w - 52.0, 46.0)
+        top: ui.Rect.new(card.x + 26.0, card.y + 52.0, card.w - 52.0, room.top)
+        bottom: ui.Rect.new(card.x + 26.0, card.y + rows_y + rows + 4.0, card.w - 52.0, room.bottom)
+        places: move places
+        columns: 1
+    }
+}
+
+// ---- The surface behind the picker
+
+priv fn aperture_tick(deg: f32, len: f32, colour: str, width: str) -> str {
+    let (x0, y0) = aperture_pt(169.0, 103.0, deg)
+    let (x1, y1) = aperture_pt(169.0 - len, 103.0 - len, deg)
+    "<path d='M${x0} ${y0}L${x1} ${y1}' stroke='${colour}' stroke-width='${width}'/>"
+}
+
+/// Small ticks every 3 degrees, longer ones on the dividers, bright ones at the middle of each wedge.
+priv fn aperture_ticks(n: u64, light: bool) -> str {
+    let (dim, bright) = if light { ("#77716b", "#111") } else { ("#747474", "#fcf9f3") }
+    let step = 180.0 / n.to_f32()
+    let out = ""
+    for j in 0u64..61u64 {
+        let deg = j.to_f32() * 3.0
+        let k = deg / step
+        let edge = std.f32.abs(k - std.f32.round(k)) * step
+        let mid = std.f32.abs(k - std.f32.floor(k) - 0.5) * step
+        if edge >= 1.5 && mid >= 1.5 {
+            out.push(aperture_tick(deg, 5.0, dim, "1"))
+        }
+    }
+    for e in 0u64..(n + 1u64) {
+        out.push(aperture_tick(step * e.to_f32(), 9.0, dim, "1"))
+    }
+    for m in 0u64..n {
+        out.push(aperture_tick(step * (m.to_f32() + 0.5), 15.0, bright, "1.75"))
+    }
+    out
+}
+
+priv fn aperture_blade(k: u64) -> str {
+    let fill = match k { 0u64 => "#ffc473", 1u64 => "#ed9a45", 2u64 => "#da792e", 3u64 => "#fca74e", 4u64 => "#ffd48e", _ => "#ffe7b2" }
+    "<g transform='rotate(${60u64 * k} 50 50)'><g transform='translate(71 26) scale(0.957) translate(-71 -26)'><path d='M50 2A48 48 0 0 1 91.569 26Q90 43 72 56.7L66.802 34.297Q63.938 11.86 50 2Z' fill='${fill}'/></g></g>"
+}
+
+/// The aperture in the middle, 110 across, whose top left corner is at 323 202.
+priv fn aperture_hub() -> str {
+    let blades = ""
+    for k in 0u64..6u64 {
+        blades.push(aperture_blade(k))
+    }
+    "<g transform='translate(323 202) translate(12 8) scale(.86)'><circle cx='50' cy='50' r='49' fill='#111113' stroke='#797573' stroke-width='1'/><circle cx='50' cy='50' r='45' fill='#222223' stroke='#020203' stroke-width='3'/><circle cx='50' cy='50' r='37' fill='#0a0a0b'/><g transform='translate(13 13) scale(.74)'>${blades}</g></g>"
+}
+
+/// The dial for `n` wedges, drawn in the card's own coordinates. `bar` is where the grey bar starts.
+priv fn aperture_dial(n: u64, light: bool, h: f32, bar: f32) -> str {
+    let (shell, edge, top, line, well, shade, paper) = if light { ("#f8f7f5", "#0003", "#fff", "#0002", "#dfdedb", "#c2c1bf", "#f0efed") } else { ("#2b2b2d", "#ffffff46", "#ffffff66", "#ffffff21", "#1a1a1b", "#0a0a0a", "#202123") }
+    let spokes = ""
+    for j in 1u64..n {
+        let deg = j.to_f32() * 180.0 / n.to_f32()
+        let (x0, y0) = aperture_pt(190.0, 122.0, deg)
+        let (x1, y1) = aperture_pt(366.0, 272.0, deg)
+        spokes.push("<path d='M${x0} ${y0}L${x1} ${y1}' stroke='${line}' stroke-width='1'/>")
+    }
+    let low = h - 31.0
+    let end = h - 1.0
+    "<path d='M1 285A377 284 0 0 1 755 285V${low}Q755 ${end} 725 ${end}H31Q1 ${end} 1 ${low}Z' fill='${shell}' stroke='${edge}' stroke-width='1.4'/><path d='M2 285A376 283 0 0 1 754 285' fill='none' stroke='${top}' stroke-width='1'/>${spokes}<path d='M197 285A181 113 0 0 1 559 285' fill='${well}' stroke='${edge}' stroke-width='1.25'/><path d='M199 285A179 111 0 0 1 557 285' fill='none' stroke='${shade}' stroke-width='2'/>${aperture_ticks(n, light)}<path d='M2 285H754' stroke='${line}'/><path d='M2 ${bar}V${low - 1.0}Q2 ${h - 2.0} 32 ${h - 2.0}H724Q754 ${h - 2.0} 754 ${low - 1.0}V${bar}Z' fill='${paper}'/><path d='M2 ${bar}H754' stroke='${line}'/>"
+}
+
+fn aperture_back(plan: Plan, light: bool) -> svg.Surface {
+    if plan.places.len() > 6u64 {
+        return aperture_list_back(plan, light)
+    }
+    let h = plan.card.h
+    let bar = h - APERTURE_BAR - plan.bottom.h
+    let shape = on_card(plan, "<path d='M1 285A377 284 0 0 1 755 285V${h - 31.0}Q755 ${h - 1.0} 725 ${h - 1.0}H31Q1 ${h - 1.0} 1 ${h - 31.0}Z'/>")
+    let out = if light { shadow(shape, 18.0, 26.0, 36u8, 35u8, 38u8, 0.14) } else { shadow(shape, 24.0, 24.0, 0u8, 0u8, 0u8, 0.33) }
+    over(mut out, if light { shadow(shape, 3.0, 6.0, 36u8, 35u8, 38u8, 0.12) } else { shadow(shape, 4.0, 6.0, 0u8, 0u8, 0u8, 0.2) }, 1.0)
+    over(mut out, on_card(plan, aperture_dial(std.num.max(1u64, plan.places.len()), light, h, bar)), 1.0)
+    let hub = on_card(plan, aperture_hub())
+    // Not far onto the bar, where the address has its own box.
+    let glow = shadow(hub, 4.0, 5.0, 0u8, 0u8, 0u8, 0.4)
+    mask(mut glow, on_card(plan, "<rect x='-10' y='-10' width='776' height='${APERTURE_BASE + 18.0}'/>"), false)
+    over(mut out, glow, 1.0)
+    over(mut out, hub, 1.0)
+    out
+}
+
+priv fn aperture_list_back(plan: Plan, light: bool) -> svg.Surface {
+    let w = plan.card.w
+    let h = plan.card.h
+    let (shell, paper, line) = if light { ("#F8F7F5", "#F0EFED", "rgba(0,0,0,.13)") } else { ("#2B2B2D", "#202123", "rgba(255,255,255,.13)") }
+    let out = card_back(plan, light, shell, 24.0)
+    let low = h - 62.0
+    over(mut out, on_card(plan, "<path d='M1 52V25Q1 1 25 1H${w - 25.0}Q${w - 1.0} 1 ${w - 1.0} 25V52Z' fill='${paper}'/><rect x='1' y='51' width='${w - 2.0}' height='1' fill='${line}'/><path d='M1 ${low}H${w - 1.0}V${h - 25.0}Q${w - 1.0} ${h - 1.0} ${w - 25.0} ${h - 1.0}H25Q1 ${h - 1.0} 1 ${h - 25.0}Z' fill='${paper}'/><rect x='1' y='${low}' width='${w - 2.0}' height='1' fill='${line}'/>"), 1.0)
+    out
+}
+
+// ---- Pictures
+
+priv fn aperture_tint(i: u64) -> str {
+    match i { 0u64 => "#9fddb1", 1u64 => "#ffd283", 2u64 => "#a6cbff", 3u64 => "#83d8d2", 4u64 => "#c5c7cc", _ => "#f5f0e9" }
+}
+
+/// The same six come round again, shifted so equal ones do not stand next to each other.
+priv fn aperture_shape_at(i: u64) -> u64 { (i + i / 6u64) % 6u64 }
+
+/// Pictures of a disc are 66 by 60, the shape of a mark, with the disc in the middle.
+priv fn aperture_art(body: str) -> svg.Surface { layer(body, 0.0, 0.0, 66.0, 60.0, 66.0, 60.0) }
+
+priv fn aperture_disc(i: u64) -> svg.Surface {
+    let face = aperture_art("<circle cx='33' cy='30' r='23' fill='${aperture_tint(i)}'/>")
+    let out = shadow(face, 1.0, 1.0, 0u8, 0u8, 0u8, 0.2)
+    over(mut out, face, 1.0)
+    // Lit from above: a soft white rim on top and a faint dark one below, kept inside the disc.
+    let rim = aperture_art("<circle cx='33' cy='31.3' r='23.6' fill='none' stroke='#fff' stroke-width='2' opacity='.42'/><circle cx='33' cy='28.6' r='23.6' fill='none' stroke='#000' stroke-width='2' opacity='.07'/>")
+    mask(mut rim, face, false)
+    over(mut out, rim, 1.0)
+    out
+}
+
+/// Where a profile is gone: its disc as a dashed outline.
+priv fn aperture_gone(light: bool) -> svg.Surface {
+    let dashes = ""
+    for k in 0u64..16u64 {
+        let from = k.to_f32() * 22.5
+        let (x0, y0) = aperture_around(from)
+        let (x1, y1) = aperture_around(from + 12.0)
+        dashes.push("M${x0} ${y0}A23 23 0 0 1 ${x1} ${y1}")
+    }
+    aperture_art("<path d='${dashes}' fill='none' stroke='${if light { "#6b6a68" } else { "#9c9b9b" }}' stroke-width='2' stroke-linecap='round'/>")
+}
+
+priv fn aperture_around(deg: f32) -> (f32, f32) {
+    (33.0 + 23.0 * std.f32.cos(aperture_rad(deg)), 30.0 + 23.0 * std.f32.sin(aperture_rad(deg)))
+}
+
+priv fn aperture_ring(light: bool) -> svg.Surface {
+    aperture_art("<circle cx='33' cy='30' r='28.15' fill='none' stroke='${if light { "#ad4f00" } else { "#ffbd65" }}' stroke-width='2.3'/>")
+}
+
+/// For a browser whose folder macOS hides.
+priv fn aperture_lock() -> svg.Surface { lock_picture("#27292B", "#FAF8F5", "#8A8A8A", 22.0) }
+
+/// The needle of the chosen wedge: from the tick at its middle to the hub.
+priv fn aperture_needle(n: u64, i: u64) -> (f32, f32, f32, f32) {
+    let mid = (i.to_f32() + 0.5) * 180.0 / n.to_f32()
+    let t = if mid > 90.0 { 180.0 - mid } else { mid }
+    let toward = 30.4 + 0.64 * t
+    let (sx, sy) = aperture_pt(162.0, 96.0, mid)
+    let (ex, ey) = aperture_pt(65.2, 70.1, if mid > 90.0 { 180.0 - toward } else { toward })
+    (sx, sy, ex, ey)
+}
+
+/// What the picture of a chosen wedge covers, from the card's corner.
+priv fn aperture_fan_box(n: u64, i: u64) -> ui.Rect {
+    let lo = i.to_f32() * 180.0 / n.to_f32()
+    let hi = (i.to_f32() + 1.0) * 180.0 / n.to_f32()
+    let (sx, sy, ex, ey) = aperture_needle(n, i)
+    let x0 = std.num.min(sx, ex) - 5.0
+    let y0 = std.num.min(sy, ey) - 5.0
+    let x1 = std.num.max(sx, ex) + 5.0
+    let y1 = std.num.max(sy, ey) + 5.0
+    for s in 0u64..9u64 {
+        let deg = lo + (hi - lo) * s.to_f32() / 8.0
+        let (ox, oy) = aperture_pt(375.0, 282.0, deg)
+        let (ix, iy) = aperture_pt(181.0, 113.0, deg)
+        x0 = std.num.min(x0, std.num.min(ox, ix) - 2.0)
+        y0 = std.num.min(y0, std.num.min(oy, iy) - 2.0)
+        x1 = std.num.max(x1, std.num.max(ox, ix) + 2.0)
+        y1 = std.num.max(y1, std.num.max(oy, iy) + 2.0)
+    }
+    ui.Rect.new(x0, y0, x1 - x0, y1 - y0)
+}
+
+/// The chosen wedge and its needle, in the size of its box.
+priv fn aperture_fan(n: u64, i: u64, light: bool) -> svg.Surface {
+    let (fill, accent) = if light { ("#f7e9d5", "#914100") } else { ("#3c3632", "#ffbd65") }
+    let lo = i.to_f32() * 180.0 / n.to_f32()
+    let hi = (i.to_f32() + 1.0) * 180.0 / n.to_f32()
+    let (ox0, oy0) = aperture_pt(375.0, 282.0, lo)
+    let (ox1, oy1) = aperture_pt(375.0, 282.0, hi)
+    let (ix0, iy0) = aperture_pt(181.0, 113.0, lo)
+    let (ix1, iy1) = aperture_pt(181.0, 113.0, hi)
+    let wide = if n == 1u64 { 1u8 } else { 0u8 }
+    let (sx, sy, ex, ey) = aperture_needle(n, i)
+    let box = aperture_fan_box(n, i)
+    layer("<path d='M${ox0} ${oy0}A375 282 0 0 1 ${ox1} ${oy1}L${ix1} ${iy1}A181 113 0 ${wide} 0 ${ix0} ${iy0}Z' fill='${fill}'/><path d='M${sx} ${sy}L${ex} ${ey}' stroke='${accent}' stroke-width='1.75'/><circle cx='${sx}' cy='${sy}' r='3.6' fill='${accent}'/>", box.x, box.y, box.w, box.h, box.w, box.h)
+}
+
+priv fn aperture_fan_picture(n: u64, i: u64) -> u64 { APERTURE_FANS + n * (n - 1u64) / 2u64 + i }
+
+fn aperture_pictures(light: bool) -> Vec<svg.Surface> {
+    let out: Vec<svg.Surface> = []
+    for i in 0u64..6u64 {
+        out.push(aperture_disc(i))
+    }
+    out.push(aperture_ring(light))
+    out.push(aperture_gone(light))
+    out.push(aperture_lock())
+    for n in 1u64..7u64 {
+        for i in 0u64..n {
+            out.push(aperture_fan(n, i, light))
+        }
+    }
+    out
+}
+
+fn aperture_strip_pictures(light: bool) -> Vec<svg.Surface> {
+    let out: Vec<svg.Surface> = []
+    out
+}
+
+fn aperture_mark(at: Option<u64>) -> u64 {
+    match at {
+        .Some(i) => APERTURE_DISCS + aperture_shape_at(i)
+        .None => APERTURE_GONE
+    }
+}
+
+// ---- Drawing the profiles
+
+priv fn aperture_name(t: TileView) -> str {
+    let out = ""
+    for k in 0u64..t.lines.len() {
+        out = if k == 0u64 { t.lines[k].clone() } else { "${out} ${t.lines[k]}" }
+    }
+    out
+}
+
+fn aperture_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<Paint> {
+    let out: Vec<Paint> = [.Picture { at: ui.Rect.new(0.0, 0.0, plan.size.w, plan.size.h), picture: 0u64 }]
+    if tiles.len() > 6u64 {
+        aperture_paint_rows(mut out, plan, tiles, paused, p)
+        return out
+    }
+    let n = tiles.len()
+    for i in 0u64..n {
+        let t = tiles[i]
+        let gone = t.availability is .Empty
+        let (cx, cy, nx, ny) = aperture_spot(n, i)
+        let x = plan.card.x + cx
+        let y = plan.card.y + cy
+        if t.highlighted && !gone {
+            let box = aperture_fan_box(n, i)
+            out.push(.Picture { at: ui.Rect.new(plan.card.x + box.x, plan.card.y + box.y, box.w, box.h), picture: aperture_fan_picture(n, i) })
+            out.push(.Picture { at: ui.Rect.new(x - 33.0, y - 30.0, 66.0, 60.0), picture: APERTURE_RING })
+        }
+        out.push(.Picture { at: ui.Rect.new(x - 33.0, y - 30.0, 66.0, 60.0), picture: if gone { APERTURE_GONE } else { APERTURE_DISCS + aperture_shape_at(i) } })
+        if !gone {
+            out.push(.Words { at: ui.Rect.new(x - 23.0, y - 23.0, 46.0, 46.0), text: t.letter.clone(), font: Type { pt: 23.5, weight: .Semibold }, ink: APERTURE_LETTER, align: .Center })
+        }
+        if t.availability is .Blocked {
+            out.push(.Picture { at: ui.Rect.new(x + 10.0, y + 8.0, 22.0, 22.0), picture: APERTURE_LOCK })
+        }
+        let line = ui.Rect.new(x - 56.0, y + 33.0, 112.0, 17.0)
+        if gone {
+            out.push(.Words { at: line, text: "Empty", font: APERTURE_NAME, ink: p.quiet, align: .Center })
+        } else {
+            if t.hovered && !t.highlighted {
+                out.push(.Block { at: ui.Rect.new(x - 56.0, y + 31.0, 112.0, 21.0), fill: .Some(p.soft), line: .None, width: 0.0, radius: 8.0 })
+            }
+            out.push(.Words { at: line, text: aperture_name(t), font: APERTURE_NAME, ink: p.text, align: .Center })
+            out.push(.Badge { at: ui.Rect.new(x - 56.0, y + 52.0, 112.0, 16.0), letter: t.badge.clone(), text: t.browser.clone(), pt: 12.0, ink: p.quiet, align: .Center })
+        }
+        if t.number is .Some(k) {
+            let cap = ui.Rect.new(plan.card.x + nx - 16.0, plan.card.y + ny - 15.0, 32.0, 30.0)
+            let chosen = t.highlighted && !gone && !paused
+            if gone {
+                out.push(.Block { at: cap, fill: .None, line: .Some(p.quiet), width: 1.0, radius: 9.0 })
+            } else if chosen {
+                out.push(.Block { at: cap, fill: .Some(p.accent), line: .None, width: 0.0, radius: 9.0 })
+            } else {
+                out.push(.Block { at: cap, fill: .Some(p.soft), line: if t.hovered || t.highlighted { .Some(p.accent) } else { .None }, width: 2.0, radius: 9.0 })
+            }
+            let ink = if paused || gone { p.quiet } else if chosen { p.on_accent } else { p.text }
+            out.push(.Words { at: cap, text: "${k}", font: Type { pt: 15.0, weight: .Semibold }, ink, align: .Center })
+        }
+    }
+    out
+}
+
+/// Seven profiles or more.
+priv fn aperture_paint_rows(mut out: Vec<Paint>, plan: Plan, tiles: [TileView], paused: bool, p: Palette) {
+    for i in 0u64..tiles.len() {
+        let t = tiles[i]
+        let at = plan.places[i]
+        let gone = t.availability is .Empty
+        let chosen = t.highlighted && !gone
+        let (text, quiet) = if chosen { (p.on_mark, p.on_mark) } else { (p.text, p.quiet) }
+        if chosen {
+            out.push(.Block { at: ui.Rect.new(at.x, at.y + 1.0, at.w, at.h - 2.0), fill: .Some(p.mark), line: .None, width: 0.0, radius: 10.0 })
+            out.push(.Block { at: ui.Rect.new(at.x + 6.0, at.y + 9.0, 3.0, at.h - 18.0), fill: .Some(p.on_mark), line: .None, width: 0.0, radius: 1.5 })
+        } else if t.hovered {
+            out.push(.Block { at: ui.Rect.new(at.x, at.y + 1.0, at.w, at.h - 2.0), fill: .Some(p.soft), line: .None, width: 0.0, radius: 10.0 })
+        }
+        out.push(.Picture { at: ui.Rect.new(at.x + 12.0, at.y - 2.0, 44.0, 40.0), picture: if gone { APERTURE_GONE } else { APERTURE_DISCS + aperture_shape_at(i) } })
+        if !gone {
+            out.push(.Words { at: ui.Rect.new(at.x + 19.0, at.y, 30.0, at.h), text: t.letter.clone(), font: Type { pt: 15.0, weight: .Semibold }, ink: APERTURE_LETTER, align: .Center })
+        }
+        if t.availability is .Blocked {
+            out.push(.Picture { at: ui.Rect.new(at.x + 40.0, at.y + 18.0, 16.0, 16.0), picture: APERTURE_LOCK })
+        }
+        let right = at.x + at.w - 14.0
+        out.push(.Words { at: ui.Rect.new(at.x + 66.0, at.y, 300.0, at.h), text: if gone { "Empty".clone() } else { aperture_name(t) }, font: APERTURE_NAME, ink: if gone { p.quiet } else { text }, align: .Start })
+        if !gone {
+            out.push(.Badge { at: ui.Rect.new(right - 32.0 - 12.0 - 150.0, at.y + 10.0, 150.0, 16.0), letter: t.badge.clone(), text: t.browser.clone(), pt: 12.0, ink: quiet, align: .End })
+        }
+        if t.number is .Some(k) {
+            let cap = ui.Rect.new(right - 32.0, at.y + 5.0, 32.0, 26.0)
+            if gone {
+                out.push(.Block { at: cap, fill: .None, line: .Some(p.quiet), width: 1.0, radius: 9.0 })
+            } else if chosen {
+                out.push(.Block { at: cap, fill: .Some(p.on_mark), line: .None, width: 0.0, radius: 9.0 })
+            } else {
+                out.push(.Block { at: cap, fill: .Some(if t.hovered { p.card } else { p.soft }), line: .None, width: 0.0, radius: 9.0 })
+            }
+            let ink = if paused || gone { p.quiet } else if chosen { p.mark } else { p.text }
+            out.push(.Words { at: cap, text: "${k}", font: Type { pt: 15.0, weight: .Semibold }, ink, align: .Center })
+        }
+    }
+}
+
+/// The same discs in the panel's cells.
+fn aperture_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
+    let out: Vec<Paint> = []
+    for i in 0u64..tiles.len() {
+        let t = tiles[i]
+        let at = cells[i]
+        let mid = at.x + at.w / 2.0
+        let gone = t.availability is .Empty
+        let disc = ui.Rect.new(mid - 22.0, at.y + 1.0, 44.0, 40.0)
+        out.push(.Picture { at: disc, picture: if gone { APERTURE_GONE } else { APERTURE_DISCS + aperture_shape_at(i) } })
+        if t.highlighted && !gone {
+            out.push(.Picture { at: disc, picture: APERTURE_RING })
+        }
+        if !gone {
+            out.push(.Words { at: ui.Rect.new(mid - 15.0, at.y + 1.0, 30.0, 40.0), text: t.letter.clone(), font: Type { pt: 17.0, weight: .Semibold }, ink: APERTURE_LETTER, align: .Center })
+        }
+        if t.availability is .Blocked {
+            out.push(.Picture { at: ui.Rect.new(mid - 21.0, at.y + 26.0, 16.0, 16.0), picture: APERTURE_LOCK })
+        }
+        if t.number is .Some(k) {
+            let cap = ui.Rect.new(mid + 8.0, at.y + 27.0, 19.0, 19.0)
+            out.push(.Block { at: cap, fill: .Some(p.soft), line: .Some(p.card), width: 1.5, radius: 9.5 })
+            out.push(.Words { at: cap, text: "${k}", font: Type { pt: 10.5, weight: .Bold }, ink: if gone { p.quiet } else { p.text }, align: .Center })
+        }
+    }
+    // Last, so a neighbour's disc does not cover the name.
+    for i in 0u64..tiles.len() {
+        for line in tiles[i].lines {
+            out.push(.Plate { at: ui.Rect.new(cells[i].x - 40.0, cells[i].y + 47.0, cells[i].w + 80.0, 20.0), text: line.clone(), font: Type { pt: 12.0, weight: .Semibold }, ink: p.on_mark, fill: p.mark, radius: 7.0 })
+        }
+    }
+    out
+}
+
+// ---- Settings
+
+fn aperture_preview(light: bool) -> svg.Surface {
+    let (shell, paper, edge, line, well, picked, ring) = if light { ("#F8F7F5", "#F0EFED", "rgba(0,0,0,.2)", "rgba(0,0,0,.14)", "#dfdedb", "#f7e9d5", "#ad4f00") } else { ("#2B2B2D", "#202123", "rgba(255,255,255,.28)", "rgba(255,255,255,.14)", "#1a1a1b", "#3c3632", "#ffbd65") }
+    let body = "<rect width='150' height='94' rx='12' fill='${shell}'/><path d='M41.7 17.6A66.5 51.3 0 0 1 108.3 17.6L92 39.5A34 26 0 0 0 58 39.5Z' fill='${picked}'/><path d='M41.7 17.6L58 39.5M108.3 17.6L92 39.5' stroke='${line}'/><path d='M41 62A34 26 0 0 1 109 62Z' fill='${well}' stroke='${edge}'/><path d='M5 62A70 54 0 0 1 145 62' fill='none' stroke='${edge}'/><path d='M0 62H150V82A12 12 0 0 1 138 94H12A12 12 0 0 1 0 82Z' fill='${paper}'/><path d='M0 62H150' stroke='${line}'/><circle cx='30' cy='42' r='8.5' fill='#9fddb1'/><circle cx='75' cy='22' r='8.5' fill='#ffd283'/><circle cx='120' cy='42' r='8.5' fill='#a6cbff'/><circle cx='75' cy='22' r='11.5' fill='none' stroke='${ring}' stroke-width='1.5'/><circle cx='75' cy='58' r='9' fill='#111113' stroke='#797573'/><circle cx='75' cy='58' r='5.5' fill='#ed9a45'/><rect x='.5' y='.5' width='149' height='93' rx='11.5' fill='none' stroke='#808080' stroke-opacity='.75'/><rect x='1.5' y='1.5' width='147' height='91' rx='10.5' fill='none' stroke='${if light { "#fff" } else { "#000" }}' stroke-opacity='.35'/>"
+    layer(body, 0.0, 0.0, PREVIEW.w, PREVIEW.h, PREVIEW.w, PREVIEW.h)
 }

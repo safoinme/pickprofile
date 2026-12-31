@@ -394,10 +394,7 @@ priv fn rings_gone(light: bool) -> svg.Surface {
 }
 
 /// For a browser whose folder macOS hides.
-priv fn rings_lock(light: bool) -> svg.Surface {
-    let (disc, lock, rim) = if light { ("#171614", "#F8F5EC", "#F1F0EC") } else { ("#F6F2E7", "#151413", "#1A1917") }
-    layer("<circle cx='12' cy='12' r='11.5' fill='${rim}'/><circle cx='12' cy='12' r='10.5' fill='${disc}'/><path d='M8.8 11V8.8A3.2 3.2 0 0 1 15.2 8.8V11' fill='none' stroke='${lock}' stroke-width='1.7'/><rect x='7.2' y='10.6' width='9.6' height='7' rx='1.7' fill='${lock}'/>", 0.0, 0.0, 24.0, 24.0, 24.0, 24.0)
-}
+priv fn rings_lock(light: bool) -> svg.Surface { if light { lock_picture("#171614", "#F8F5EC", "#F1F0EC", 24.0) } else { lock_picture("#F6F2E7", "#151413", "#1A1917", 24.0) } }
 
 // ---- the tiles ----
 
@@ -565,10 +562,10 @@ priv fn rings_mark_gone(light: bool) -> svg.Surface {
     layer("<circle cx='19' cy='17.3' r='15.5' fill='none' stroke='${ink}' stroke-width='1.2'/><circle cx='19' cy='17.3' r='10' fill='none' stroke='${ink}' stroke-width='1.2'/>", 0.0, 0.0, 38.0, 34.6, 38.0, 34.6)
 }
 
-fn rings_mark(at: Option<u64>) -> Mark {
+fn rings_mark(at: Option<u64>) -> u64 {
     match at {
-        .Some(i) => Mark { picture: RINGS_MARKS + rings_shape_at(i) }
-        .None => Mark { picture: RINGS_MARKS + 6u64 }
+        .Some(i) => RINGS_MARKS + rings_shape_at(i)
+        .None => RINGS_MARKS + 6u64
     }
 }
 

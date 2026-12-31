@@ -298,6 +298,11 @@ void drive_start(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { menu = n.object; }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; menu = nil; }];
     hatpeg_since = since; hatpeg_key_down = key_down; hatpeg_flags = flags; hatpeg_is_key = is_key;
+    // Copies that run at once take the keyboard and the pointer from each other. Here a window that shows has
+    // both, as on a locked Mac, where macOS gives them to nobody.
+    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskMouseEntered | NSEventMaskMouseExited handler:^NSEvent *(NSEvent *e) { (void)e; return nil; }];
+    method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(isKeyWindow)), imp_implementationWithBlock(^BOOL(NSWindow *w) { return w.visible; }));
+    method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(resignKeyWindow)), imp_implementationWithBlock(^(NSWindow *w) { (void)w; }));
     // The person's own clipboard is left alone.
     NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
     method_setImplementation(class_getClassMethod(NSPasteboard.class, @selector(generalPasteboard)),

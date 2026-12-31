@@ -153,10 +153,7 @@ priv fn hop_dashed(light: bool, w: f32, h: f32) -> svg.Surface {
 }
 
 /// For a browser whose folder macOS hides.
-priv fn hop_lock(light: bool) -> svg.Surface {
-    let (back, front) = if light { ("#16191F", "#F8FBFE") } else { ("#FFFFFF", "#16191F") }
-    layer("<circle cx='11' cy='11' r='10.5' fill='${back}'/><path d='M7.8 10V7.800A3.200 3.200 0 0 1 14.200 7.800V10' fill='none' stroke='${front}' stroke-width='1.700'/><rect x='6.200' y='9.600' width='9.600' height='7' rx='1.700' fill='${front}'/>", 0.0, 0.0, 22.0, 22.0, 18.0, 18.0)
-}
+priv fn hop_lock(light: bool) -> svg.Surface { if light { lock_picture("#16191F", "#F8FBFE", "#16191F", 18.0) } else { lock_picture("#FFFFFF", "#16191F", "#FFFFFF", 18.0) } }
 
 /// Hop, the only red thing. Facing right, standing.
 priv fn hop_figure(w: f32, h: f32) -> svg.Surface {
@@ -310,16 +307,11 @@ priv fn hop_small_door(s: u64) -> svg.Surface {
     layer(hop_door_body(s, false), -36.0, -24.63, 120.0, 109.26, 38.0, 34.6)
 }
 
-fn hop_mark(at: Option<u64>) -> Mark {
+fn hop_mark(at: Option<u64>) -> u64 {
     match at {
-        .Some(i) => hop_mark_of(hop_shape_at(i))
-        .None => Mark { picture: HOP_MARKS + 6u64 }
+        .Some(i) => HOP_MARKS + hop_shape_at(i)
+        .None => HOP_MARKS + 6u64
     }
-}
-
-priv fn hop_mark_of(s: u64) -> Mark {
-    // The host draws a mark's letter in the wrong place (see the report), so the doors have none.
-    Mark { picture: HOP_MARKS + s }
 }
 
 /// Three doors, the first with Hop beside it and open a crack. No letters: a picture holds none.

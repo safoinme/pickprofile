@@ -1005,19 +1005,11 @@ priv fn list_row(a: App, mut v: ui.View<Msg>, key: str, top: str, below: str, ta
 
 /// A profile's small picture, the same as in the picker.
 fn draw_mark(a: App, mut v: ui.View<Msg>, pictures: [ui.ImageId], at: Option<u64>) {
-    let mark = (a.theme.theme().mark)(at)
-    let picture = mark.picture
+    let picture = (a.theme.theme().mark)(at)
     v.row("mark", ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center }) { mut v =>
         v.decorative()
         if picture < pictures.len() {
             v.image("i", ui.Size { w: 38.0, h: 34.6 }, pictures[picture])
-        }
-    }
-    let slots = a.shown_places()
-    if at is .Some(i) && mark.letter is .Some(colour) && i < slots.len() {
-        // Over the picture, which it follows.
-        v.row("letter", ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center }) { mut v =>
-            place(mut v, "l", ui.Rect.new(0.0 - 38.0, 0.0, 38.0, 34.0), .Center) { mut v => quiet_text(mut v, "t", first_letter(slots[i].profile.name), ink(mut v, Type { pt: 12.0, weight: .Bold }, colour)) }
         }
     }
 }

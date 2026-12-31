@@ -305,14 +305,16 @@ again <<S
 look light
 link https://accounts.example.com/callback?code=abcdefghijklmnopqrstuvwxyz0123456789&state=abcdefghijklmnopqrstuvwxyz0123456789&next=https%3A%2F%2Fexample.com
 ax
-press 200 95
-release 200 95
+click accounts.example.com
 shot $SHOTS/address-light.png
 ax
 key esc
 S
-opened ""; says "&next=https"
-if [ "$(grep -c 'code=abc' <<< "$OUT")" != 1 ]; then echo "FAIL $NAME: the hidden part was shown before asking"; touch "$LOGS/failed"; fi
+opened ""
+# The address runs over several lines, which break anywhere.
+OUT="$(sed -n 's/^ax AXStaticText "" value="\(.*\)"$/\1/p' <<< "$OUT" | tr -d '\n')
+$OUT"; says "&next=https%3A%2F%2Fexample.com"
+if [ "$(grep -c '^ax.*code=abc' <<< "$OUT")" != 1 ]; then echo "FAIL $NAME: the hidden part was shown before asking"; touch "$LOGS/failed"; fi
 end
 }
 
@@ -339,8 +341,7 @@ wait 0.5
 shot $SHOTS/paused-dark.png
 key 1
 info held
-press 170 200
-release 170 200
+click Fernhill
 S
 opened "com.google.Chrome/Default https://example.com/held"
 says "held: visible=1"
@@ -1074,8 +1075,16 @@ end
 # "ONLY=scene_34 SHOW=1 e2e/run.sh" runs one scene and prints what the app said.
 if [ -n "${ONLY:-}" ]; then $ONLY; rm -r "$LOGS"; exit; fi
 scene_1 > "$LOGS/scene_1" 2>&1
-for scene in $(compgen -A function scene_ | grep -v '_1$'); do $scene > "$LOGS/$scene" 2>&1 & done
+# Too many at once and the Mac is too busy to answer in time. An open menu closes when another app opens
+# one, so scenes with a menu take turns.
+MENUS=""
+for scene in $(compgen -A function scene_ | grep -v '_1$'); do
+  if declare -f "$scene" | grep -q '^menu '; then MENUS="$MENUS $scene"; continue; fi
+  while [ "$(jobs -rp | wc -l)" -ge 14 ]; do sleep 0.1; done
+  $scene > "$LOGS/$scene" 2>&1 &
+done
 wait
+for scene in $MENUS; do $scene > "$LOGS/$scene" 2>&1; done
 cat "$LOGS"/scene_*
 if [ -e "$LOGS/failed" ]; then echo "e2e: FAILED"; RESULT=1; else echo "e2e: all passed"; RESULT=0; fi
 rm -r "$LOGS"

@@ -140,20 +140,9 @@ priv fn keys_shape(shape: u64, x: f32, y: f32, s: f32) -> str {
     "M${x + tl} ${y}H${x + s - tr}A${tr} ${tr} 0 0 1 ${x + s} ${y + tr}V${y + s - br}A${br} ${br} 0 0 1 ${x + s - br} ${y + s}H${x + bl}A${bl} ${bl} 0 0 1 ${x} ${y + s - bl}V${y + tl}A${tl} ${tl} 0 0 1 ${x + tl} ${y}Z"
 }
 
-priv fn keys_hex(c: u32) -> str {
-    let digits = "0123456789ABCDEF"
-    let out = "#"
-    for k in 0u64..6u64 {
-        let v = (c >> ((5u64 - k) * 4u64).to_u32()) & 15u32
-        let at = v.to_u64()
-        out.push(digits[at..at + 1u64])
-    }
-    out
-}
-
 /// A mark on a key, 36 square. The last shape is only an outline.
 priv fn keys_mark_picture(shape: u64, light: bool, down: bool) -> svg.Surface {
-    let c = keys_hex(keys_mark_fill(light, down))
+    let c = svg_colour(keys_mark_fill(light, down))
     let body = if shape == 5u64 {
         "<path d='${keys_shape(shape, 1.35, 1.35, 33.3)}' fill='none' stroke='${c}' stroke-width='2.7'/>"
     } else {
@@ -163,11 +152,7 @@ priv fn keys_mark_picture(shape: u64, light: bool, down: bool) -> svg.Surface {
 }
 
 /// For a browser whose folder macOS hides. In the dark it has a light rim, or it would melt into the key.
-priv fn keys_lock(light: bool) -> svg.Surface {
-    let rim = if light { "" } else { " stroke='#F2F3F2' stroke-width='1'" }
-    let r: f32 = if light { 10.5 } else { 10.0 }
-    layer("<circle cx='11' cy='11' r='${r}' fill='#141516'${rim}/><path d='M7.8 10V7.800A3.200 3.200 0 0 1 14.200 7.800V10' fill='none' stroke='#FAFAF9' stroke-width='1.700'/><rect x='6.200' y='9.600' width='9.600' height='7' rx='1.700' fill='#FAFAF9'/>", 0.0, 0.0, 22.0, 22.0, 22.0, 22.0)
-}
+priv fn keys_lock(light: bool) -> svg.Surface { lock_picture("#141516", "#FAFAF9", if light { "#141516" } else { "#F2F3F2" }, 22.0) }
 
 priv fn keys_words(mut out: Vec<Paint>, at: ui.Rect, text: str, font: Type, ink: u32, align: Align) {
     out.push(.Words { at: at, text: text.clone(), font: font, ink: ink, align: align })
@@ -233,8 +218,8 @@ fn keys_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<Pa
 
 fn keys_back(plan: Plan, light: bool) -> svg.Surface {
     let out = card_back(plan, light, if light { "#EFF0EF" } else { "#1F2123" }, 26.0)
-    let line = keys_hex(keys_bed_line(light))
-    let bed = keys_hex(keys_bed(light))
+    let line = svg_colour(keys_bed_line(light))
+    let bed = svg_colour(keys_bed(light))
     let body = ""
     let i = 0u64
     while i < plan.places.len() {
@@ -327,21 +312,21 @@ fn keys_strip_pictures(light: bool) -> Vec<svg.Surface> {
     out
 }
 
-fn keys_mark(at: Option<u64>) -> Mark {
+fn keys_mark(at: Option<u64>) -> u64 {
     match at {
-        .Some(i) => Mark { picture: KEYS_ROUND + keys_shape_at(i) }
-        .None => Mark { picture: KEYS_ROUND_GONE }
+        .Some(i) => KEYS_ROUND + keys_shape_at(i)
+        .None => KEYS_ROUND_GONE
     }
 }
 
 fn keys_preview(light: bool) -> svg.Surface {
     let card = if light { "#EFF0EF" } else { "#1F2123" }
-    let bed = keys_hex(keys_bed(light))
-    let cap = keys_hex(keys_cap(light, false))
-    let lit = keys_hex(keys_cap_lit(light, false))
-    let edge = keys_hex(keys_cap_edge(light))
-    let ink = keys_hex(keys_mark_fill(light, false))
-    let soft = keys_hex(keys_ink_soft(light, false))
+    let bed = svg_colour(keys_bed(light))
+    let cap = svg_colour(keys_cap(light, false))
+    let lit = svg_colour(keys_cap_lit(light, false))
+    let edge = svg_colour(keys_cap_edge(light))
+    let ink = svg_colour(keys_mark_fill(light, false))
+    let soft = svg_colour(keys_ink_soft(light, false))
     let keys = ""
     for i in 0u64..3u64 {
         let x = 17.0 + 40.0 * i.to_f32()

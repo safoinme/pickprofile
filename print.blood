@@ -181,13 +181,10 @@ priv fn print_gone(i: u64, light: bool, width: f32) -> svg.Surface {
 priv fn print_dim(light: bool) -> str { if light { "#76837E" } else { "#828D88" } }
 
 /// For a browser whose folder macOS hides.
-priv fn print_lock(light: bool) -> svg.Surface {
-    let (disc, key) = if light { ("#10221C", "#F5F6F4") } else { ("#F3F5F2", "#141917") }
-    layer("<circle cx='11' cy='11' r='10.5' fill='${disc}'/><path d='M7.8 10V7.800A3.200 3.200 0 0 1 14.200 7.800V10' fill='none' stroke='${key}' stroke-width='1.700'/><rect x='6.200' y='9.600' width='9.600' height='7' rx='1.700' fill='${key}'/>", 0.0, 0.0, 22.0, 22.0, 22.0, 22.0)
-}
+priv fn print_lock(light: bool) -> svg.Surface { if light { lock_picture("#10221C", "#F5F6F4", "#10221C", 22.0) } else { lock_picture("#F3F5F2", "#141917", "#F3F5F2", 22.0) } }
 
-fn print_mark(at: Option<u64>) -> Mark {
-    Mark { picture: match at { .Some(i) => PRINT_MARKS + print_shape(i), .None => PRINT_MARKS + 6u64 } }
+fn print_mark(at: Option<u64>) -> u64 {
+    match at { .Some(i) => PRINT_MARKS + print_shape(i), .None => PRINT_MARKS + 6u64 }
 }
 
 /// The card, with a shadow that fits the small margin of the window.

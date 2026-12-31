@@ -171,6 +171,9 @@ priv fn App.tiles(a: App, mut v: ui.View<Msg>, plan: Plan) -> Vec<TileView> {
     let out: Vec<TileView> = []
     let slots = a.places()
     let t = a.theme.theme()
+    if slots.len() > 6u64 && t.list_width > 0.0 {
+        t.name_width = t.list_width
+    }
     let under = v.hovered()
     let here = v.scope_id()
     for i in 0u64..slots.len() {
@@ -301,6 +304,9 @@ pub fn App.listed(a: App, mut v: ui.View<Msg>, width: f32) -> u64 {
 pub fn App.plan(a: App, mut v: ui.View<Msg>) -> Plan {
     let t = a.theme.theme()
     let lines: u64 = 1
+    if a.places().len() > 6u64 && t.list_width > 0.0 {
+        t.name_width = t.list_width
+    }
     for slot in a.places() {
         lines = std.num.max(lines, name_lines(mut v, slot.profile.name, t).len())
     }
@@ -418,13 +424,18 @@ priv fn control(a: App, mut v: ui.View<Msg>, key: str, stop: Stop, label: str, p
 
 priv fn draw_header(a: App, mut v: ui.View<Msg>, plan: Plan, front: WaitingLink, link: WebLink, p: Palette) {
     let r = plan.header
+    let site = shown_host(link)
     let big = Type { pt: if plan.stacked { 20.0 } else { 26.0 }, weight: .Bold }
+    // In a narrow column a long site is written smaller before any of it is cut.
+    while plan.stacked && big.pt > 14.0 && v.measure_text(site, font(big)) > r.w {
+        big.pt -= 2.0
+    }
     let small = Type { pt: if plan.stacked { 13.0 } else { 15.0 } }
     let from = if front.app.is_empty() || (a.apps.get(front.app) ?? "").is_empty() { "" } else { "from ${a.app_label(front.app)}" }
     let waiting = a.asking().len()
     let count = if a.picker.all.len() > 1u64 { "${a.picker.all.len()} links" } else if waiting > 1u64 { "1 of ${waiting}" } else { "" }
     let unsafe_site = link.scheme == "http" && link.host != "localhost" && link.host != "127.0.0.1"
-    let host = fit(mut v, shown_host(link), font(big), if plan.stacked { r.w } else { r.w * 0.62 }, true)
+    let host = fit(mut v, site, font(big), if plan.stacked { r.w } else { r.w * 0.62 }, true)
     let used = v.measure_text(host, font(big)) + v.measure_text(from, font(small)) + v.measure_text(count, font(small)) + 72.0 + (if unsafe_site { 90.0 } else { 0.0 })
     let path = if plan.stacked { if link.path == "/" { "" } else { fit(mut v, link.path, font(small), r.w, false) } } else if link.path == "/" || r.w - used < 40.0 { "" } else { fit(mut v, link.path, font(small), std.num.min(r.w - used, 220.0), false) }
     let title = ink(mut v, big, p.text)
@@ -432,7 +443,7 @@ priv fn draw_header(a: App, mut v: ui.View<Msg>, plan: Plan, front: WaitingLink,
     if plan.stacked {
         let about = if from.is_empty() { count.clone() } else if count.is_empty() { from.clone() } else { "${from}, ${count}" }
         place(mut v, "header", ui.Rect.new(r.x - 6.0, r.y, r.w + 12.0, ROW), .Start) { mut v =>
-            control(a, mut v, "link", .Address, "${host}${path}, ${if a.picker.full { "hide" } else { "show" }} the full address", p) { mut v => quiet_text(mut v, "site", host, title) }
+            control(a, mut v, "link", .Address, "${site}${path}, ${if a.picker.full { "hide" } else { "show" }} the full address", p) { mut v => quiet_text(mut v, "site", host, title) }
         }
         place(mut v, "path", ui.Rect.new(r.x, r.y + ROW, r.w, LINE), .Start) { mut v => quiet_text(mut v, "t", path, quiet) }
         place(mut v, "about", ui.Rect.new(r.x, r.y + r.h - LINE, r.w, LINE), .Start) { mut v => v.text("t", about, ink(mut v, small, p.text)) }
@@ -443,7 +454,7 @@ priv fn draw_header(a: App, mut v: ui.View<Msg>, plan: Plan, front: WaitingLink,
     }
     let left = ui.Rect.new(r.x - 6.0, r.y, r.w + 6.0, r.h)
     place(mut v, "header", left, .Start) { mut v =>
-        control(a, mut v, "link", .Address, "${host}${path}, ${if a.picker.full { "hide" } else { "show" }} the full address", p) { mut v =>
+        control(a, mut v, "link", .Address, "${site}${path}, ${if a.picker.full { "hide" } else { "show" }} the full address", p) { mut v =>
             quiet_text(mut v, "site", host, title)
             quiet_text(mut v, "path", path, quiet)
             if unsafe_site {

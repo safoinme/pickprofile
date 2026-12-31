@@ -118,18 +118,6 @@ priv fn signs_paused(shape: u64) -> u32 {
     }
 }
 
-priv fn signs_hex(c: u32) -> str {
-    let digits = "0123456789ABCDEF"
-    let out = "#"
-    let unit: u32 = 1048576u32
-    for _k in 0u64..6u64 {
-        let n = ((c / unit) % 16u32).to_u64()
-        out.push(digits[n..n + 1u64])
-        unit = unit / 16u32
-    }
-    out
-}
-
 priv fn signs_outline(i: u64) -> str {
     match i {
         0u64 => r#"M4 6.5Q12 7.5 20 2.5Q28 7.5 36 6.5V20C36 29 29 35 20 38.5C11 35 4 29 4 20Z"#
@@ -144,8 +132,8 @@ priv fn signs_outline(i: u64) -> str {
 /// A sign on a 40 grid, without its letter. Inverted is for the chosen row, which has the profile's colour.
 priv fn signs_shield_body(i: u64, inverted: bool, light: bool) -> str {
     let (colour, on) = signs_colours(i)
-    let fill = signs_hex(if inverted { on } else { colour })
-    let line = signs_hex(if inverted { colour } else { on })
+    let fill = svg_colour(if inverted { on } else { colour })
+    let line = svg_colour(if inverted { colour } else { on })
     let p = signs_outline(i)
     // Light Safari would melt into the card.
     let edge = if light && i == 5u64 && !inverted { " stroke='#A6A8A8' stroke-width='1.2'" } else { "" }
@@ -185,9 +173,7 @@ priv fn signs_elbow(light: bool, tier: u64) -> svg.Surface {
 }
 
 /// For a browser whose folder macOS hides.
-priv fn signs_lock() -> svg.Surface {
-    layer("<circle cx='11' cy='11' r='10.5' fill='#FFD21F'/><circle cx='11' cy='11' r='10' fill='none' stroke='#14171A' stroke-width='1'/><path d='M7.8 10V7.800A3.200 3.200 0 0 1 14.200 7.800V10' fill='none' stroke='#14171A' stroke-width='1.700'/><rect x='6.200' y='9.600' width='9.600' height='7' rx='1.700' fill='#14171A'/>", 0.0, 0.0, 22.0, 22.0, 22.0, 22.0)
-}
+priv fn signs_lock() -> svg.Surface { lock_picture("#FFD21F", "#14171A", "#14171A", 22.0) }
 
 /// A dashed frame, cut by hand. Its corners are solid.
 priv fn signs_frame(w: f32, h: f32, r: f32) -> str {
@@ -351,8 +337,8 @@ fn signs_strip_pictures(light: bool) -> Vec<svg.Surface> {
 priv fn signs_small(body: str) -> svg.Surface { layer(body, 0.0 - 1.95, 0.0, 43.9, 40.0, 38.0, 34.6) }
 
 /// Without the letter: the panel places a letter over a small picture in the wrong spot.
-fn signs_mark(at: Option<u64>) -> Mark {
-    Mark { picture: SIGNS_MARKS + match at { .Some(i) => signs_shape_at(i), .None => 6u64 } }
+fn signs_mark(at: Option<u64>) -> u64 {
+    SIGNS_MARKS + match at { .Some(i) => signs_shape_at(i), .None => 6u64 }
 }
 
 priv fn signs_icon(i: u64, x: f32, y: f32, fill: str, line: str) -> str {
