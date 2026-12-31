@@ -1,7 +1,587 @@
 namespace hatpeg
 
-// Rings: not drawn yet. It looks like Pegs until it is.
+// Rings: every profile is a nest of growth rings round an off-centre opening. The wood grain runs
+// edge to edge and parts round each opening; the chosen one opens wider and fills with light.
+// The shapes and colours come from the approved design.
+
+priv const RINGS_MARGIN_X: f32 = 90.0
+priv const RINGS_MARGIN_TOP: f32 = 60.0
+priv const RINGS_MARGIN_BOTTOM: f32 = 120.0
+priv const RINGS_ROW_H: f32 = 184.0
+priv const RINGS_LINE_H: f32 = 16.0
+priv const RINGS_PER_ROW: u64 = 6
+priv const RINGS_SLOT: f32 = 104.0
+/// From the top of a place to the middle of its ring.
+priv const RINGS_CY: f32 = 52.0
+priv const RINGS_R: f32 = 37.0
+priv const RINGS_GROW: f32 = 9.0
+priv const RINGS_TAU: f32 = 6.2831855
+
+priv const RINGS_NAME: Type = Type { pt: 13.0, weight: .Bold }
 
 pub fn rings() -> Theme {
-    Theme { id: "rings", name: "Rings", ..pegs() }
+    Theme {
+        id: "rings"
+        name: "Rings"
+        name_font: RINGS_NAME
+        name_width: 100.0
+        name_lines: 2
+        dark: Palette { card: 0x1A1917, text: 0xF4F1E9, quiet: 0xCBC6BB, soft: 0x2A2926, mark: 0xF6F2E7, on_mark: 0x151413, tick: 0xF6F2E7, on_tick: 0x151413, accent: 0xF6F2E7, on_accent: 0x151413 }
+        light: Palette { card: 0xF1F0EC, text: 0x171614, quiet: 0x4D4A43, soft: 0xE5E4E0, mark: 0x171614, on_mark: 0xF8F5EC, tick: 0x171614, on_tick: 0xF8F5EC, accent: 0x171614, on_accent: 0xF8F5EC }
+        plan: rings_plan
+        back: rings_back
+        pictures: rings_pictures
+        paint: rings_paint
+        strip: rings_strip
+        strip_pictures: rings_strip_pictures
+        mark: rings_mark
+        preview: rings_preview
+    }
+}
+
+/// Six to a row, and the rows as even as they can be.
+fn rings_plan(room: Room) -> Plan {
+    let count = room.count
+    let rows = std.num.max(1u64, (count + RINGS_PER_ROW - 1u64) / RINGS_PER_ROW)
+    let columns = std.num.max(1u64, (count + rows - 1u64) / rows)
+    let row_h = RINGS_ROW_H + RINGS_LINE_H * (room.lines - 1u64).to_f32()
+    let card = ui.Rect.new(RINGS_MARGIN_X, RINGS_MARGIN_TOP, std.num.max(520.0, 36.0 + RINGS_SLOT * columns.to_f32()), 136.0 + row_h * rows.to_f32() + room.top + room.bottom)
+    let slot = (card.w - 36.0) / columns.to_f32()
+    let places: Vec<ui.Rect> = []
+    for i in 0u64..count {
+        let x = card.x + 18.0 + slot * ((i % columns).to_f32() + 0.5)
+        places.push(ui.Rect.new(x - RINGS_SLOT / 2.0, card.y + 68.0 + room.top + row_h * (i / columns).to_f32(), RINGS_SLOT, row_h - 8.0))
+    }
+    Plan {
+        size: ui.Size { w: card.w + 2.0 * RINGS_MARGIN_X, h: card.h + RINGS_MARGIN_TOP + RINGS_MARGIN_BOTTOM }
+        card
+        header: ui.Rect.new(card.x + 26.0, card.y + 20.0, card.w - 52.0, 36.0)
+        footer: ui.Rect.new(card.x + 26.0, card.y + card.h - 56.0, card.w - 52.0, 46.0)
+        top: ui.Rect.new(card.x + 26.0, card.y + 60.0, card.w - 52.0, room.top)
+        bottom: ui.Rect.new(card.x + 26.0, card.y + card.h - 68.0 - room.bottom, card.w - 52.0, room.bottom)
+        places: move places
+        columns
+    }
+}
+
+// Picture numbers. Pictures 1 to 14: each ring closed, then chosen, then the gone place and the lock.
+priv const RINGS_CLOSED: u64 = 1
+priv const RINGS_OPEN: u64 = 7
+priv const RINGS_GONE: u64 = 13
+priv const RINGS_LOCK: u64 = 14
+// The strip's pictures follow: the grain, small rings closed and chosen, then the marks.
+priv const RINGS_S_GRAIN: u64 = 15
+priv const RINGS_S_CLOSED: u64 = 16
+priv const RINGS_S_OPEN: u64 = 22
+priv const RINGS_MARKS: u64 = 28
+
+/// The second six start one ring further on, so equal rings do not hang above each other. A profile
+/// keeps its ring however many there are.
+priv fn rings_shape_at(i: u64) -> u64 { (i + i / 6u64) % 6u64 }
+
+// ---- the rings ----
+
+/// Where one profile's rings lie. Every band is thick where the tree grew and thin where it did not.
+@derive(Copy)
+priv struct RingsShape {
+    /// The opening's centre, as a share of the radius.
+    cx: f32
+    cy: f32
+    /// Its half axes.
+    ex: f32
+    ey: f32
+    /// Wobbles: lobes, amount at the opening, amount at the rim, turn.
+    l1: f32
+    a1: f32
+    b1: f32
+    p1: f32
+    l2: f32 = 0.0
+    a2: f32 = 0.0
+    b2: f32 = 0.0
+    p2: f32 = 0.0
+    twist: f32 = 0.0
+    bands: u64
+    weight: f32
+    /// Points on a closed outline.
+    pts: u64 = 40
+    /// A crack that parts the bands: where, and how wide.
+    gap: f32 = 0.0
+    gap_w: f32 = 0.0
+}
+
+priv fn rings_shape(i: u64) -> RingsShape {
+    match i {
+        0u64 => RingsShape { cx: 0.0 - 0.10, cy: 0.13, ex: 0.43, ey: 0.43, l1: 2.0, a1: 0.03, b1: 0.02, p1: 0.6, l2: 3.0, a2: 0.02, b2: 0.015, p2: 1.0, bands: 3, weight: 0.52 }
+        1u64 => RingsShape { cx: 0.13, cy: 0.0 - 0.02, ex: 0.35, ey: 0.50, l1: 3.0, a1: 0.02, b1: 0.0, p1: 0.3, bands: 4, weight: 0.36 }
+        2u64 => RingsShape { cx: 0.05, cy: 0.0 - 0.10, ex: 0.44, ey: 0.44, l1: 2.0, a1: 0.02, b1: 0.01, p1: 2.0, bands: 2, weight: 0.60 }
+        3u64 => RingsShape { cx: 0.0 - 0.04, cy: 0.0 - 0.06, ex: 0.42, ey: 0.42, l1: 8.0, a1: 0.035, b1: 0.05, p1: 0.0, twist: 0.5, bands: 3, weight: 0.44, pts: 64 }
+        4u64 => RingsShape { cx: 0.10, cy: 0.09, ex: 0.42, ey: 0.42, l1: 4.0, a1: 0.0 - 0.05, b1: 0.0 - 0.045, p1: 0.0, bands: 3, weight: 0.50, gap: 0.0 - 0.62, gap_w: 0.2 }
+        _ => RingsShape { cx: 0.0 - 0.09, cy: 0.0 - 0.04, ex: 0.52, ey: 0.37, l1: 3.0, a1: 0.015, b1: 0.0, p1: 0.8, bands: 5, weight: 0.32 }
+    }
+}
+
+priv fn rings_mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// Short numbers keep the drawings small.
+priv fn rings_n(x: f32) -> str {
+    let t = std.f32.round(x * 10.0).to_i32()
+    let a = if t < 0i32 { 0i32 - t } else { t }
+    let sign = if t < 0i32 { "-" } else { "" }
+    "${sign}${a / 10i32}.${a % 10i32}"
+}
+
+/// A point of the outline at depth `t` (0 the opening, 1 the rim), angle `a`, `o` 0 closed or 1 chosen,
+/// seen from the ring's centre.
+priv fn rings_pt(s: RingsShape, t: f32, a: f32, o: f32, r: f32) -> (f32, f32) {
+    let k = 1.0 - 0.55 * o
+    let grow = rings_mix(1.0, 0.70 / std.f32.max(s.ex, s.ey), o)
+    let ex = rings_mix(s.ex * grow, 0.68, 0.45 * o)
+    let ey = rings_mix(s.ey * grow, 0.68, 0.45 * o)
+    let w1 = rings_mix(s.a1, s.b1, t) * std.f32.cos(s.l1 * (a - s.p1) + s.twist * t * s.l1 * 0.9)
+    let w2 = rings_mix(s.a2, s.b2, t) * std.f32.cos(s.l2 * (a - s.p2) + s.twist * t * s.l2 * 0.9)
+    let wob = 1.0 + w1 + w2
+    let rx = rings_mix(ex, 1.0, t) * wob
+    let ry = rings_mix(ey, 1.0, t) * wob
+    (r * (rings_mix(s.cx * k, 0.0, t) + rx * std.f32.cos(a)), r * (rings_mix(s.cy * k, 0.0, t) + ry * std.f32.sin(a)))
+}
+
+/// A smooth closed curve through the outline.
+priv fn rings_loop(s: RingsShape, t: f32, o: f32, r: f32, cx: f32, cy: f32) -> str {
+    let n = s.pts
+    let xs: Vec<f32> = []
+    let ys: Vec<f32> = []
+    for j in 0u64..n {
+        let (x, y) = rings_pt(s, t, RINGS_TAU * j.to_f32() / n.to_f32(), o, r)
+        xs.push(cx + x)
+        ys.push(cy + y)
+    }
+    let d = "M${rings_n(xs[0u64])} ${rings_n(ys[0u64])}"
+    for j in 0u64..n {
+        let a = (j + n - 1u64) % n
+        let c = (j + 1u64) % n
+        let e = (j + 2u64) % n
+        d.push("C${rings_n(xs[j] + (xs[c] - xs[a]) / 6.0)} ${rings_n(ys[j] + (ys[c] - ys[a]) / 6.0)} ${rings_n(xs[c] - (xs[e] - xs[j]) / 6.0)} ${rings_n(ys[c] - (ys[e] - ys[j]) / 6.0)} ${rings_n(xs[c])} ${rings_n(ys[c])}")
+    }
+    d.push("Z")
+    d
+}
+
+/// A band the crack cuts open: the outer edge one way, the inner edge back.
+priv fn rings_arc(s: RingsShape, t1: f32, t0: f32, o: f32, r: f32, cx: f32, cy: f32) -> str {
+    let from = s.gap + s.gap_w * (1.0 - 0.5 * t1)
+    let to = s.gap + RINGS_TAU - s.gap_w * (1.0 - 0.5 * t1)
+    let n: u64 = 64
+    let d = ""
+    for j in 0u64..(n + 1u64) {
+        let f = j.to_f32() / n.to_f32()
+        let (x, y) = rings_pt(s, t1, from + (to - from) * f, o, r)
+        d.push("${if j == 0u64 { "M" } else { "L" }}${rings_n(cx + x)} ${rings_n(cy + y)}")
+    }
+    for j in 0u64..(n + 1u64) {
+        let f = 1.0 - j.to_f32() / n.to_f32()
+        let (x, y) = rings_pt(s, t0, from + (to - from) * f, o, r)
+        d.push("L${rings_n(cx + x)} ${rings_n(cy + y)}")
+    }
+    d.push("Z")
+    d
+}
+
+priv fn rings_bands(s: RingsShape, o: f32, r: f32, cx: f32, cy: f32, most: u64, weight: f32) -> str {
+    let n = std.num.min(most, s.bands)
+    let g = 1.0 / n.to_f32()
+    let d = ""
+    for k in 0u64..n {
+        let t1 = (k + 1u64).to_f32() * g
+        let t0 = t1 - g * weight
+        if s.gap_w > 0.0 {
+            d.push(rings_arc(s, t1, t0, o, r, cx, cy))
+        } else {
+            d.push(rings_loop(s, t1, o, r, cx, cy))
+            d.push(rings_loop(s, t0, o, r, cx, cy))
+        }
+    }
+    d
+}
+
+priv fn rings_band_colour(i: u64, light: bool) -> str {
+    if light {
+        match i {
+            0u64 => "#596A50"
+            1u64 => "#856B3A"
+            2u64 => "#50647A"
+            3u64 => "#3E6B66"
+            4u64 => "#6D6961"
+            _ => "#3E3B35"
+        }
+    } else {
+        match i {
+            0u64 => "#A9B69D"
+            1u64 => "#C9B189"
+            2u64 => "#A6B3C2"
+            3u64 => "#8FB0AA"
+            4u64 => "#ACA8A0"
+            _ => "#DDD6C8"
+        }
+    }
+}
+
+priv fn rings_card(light: bool) -> str { if light { "#F1F0EC" } else { "#1A1917" } }
+
+/// One ring, centred at `cx`, `cy`, `r` wide. It lies on a disc of the card's own colour, so the grain
+/// behind it stops at its edge. `most` bands at most.
+priv fn rings_body(i: u64, open: bool, light: bool, r: f32, cx: f32, cy: f32, most: u64) -> str {
+    let s = rings_shape(i)
+    let o: f32 = if open { 1.0 } else { 0.0 }
+    let card = rings_card(light)
+    let hole = rings_loop(s, 0.0, o, r, cx, cy)
+    let (opening, lip) = if light { ("#FBFAF7", "rgba(255,255,255,.9)") } else { ("#0B0B0A", "rgba(255,250,238,.2)") }
+    let lit = if light { "#171614" } else { "#F6F2E7" }
+    let rule = if s.gap_w > 0.0 { "nonzero" } else { "evenodd" }
+    let out = "<path d='${rings_loop(s, 1.0, o, r, cx, cy)}' fill='${card}' stroke='${card}' stroke-width='3' stroke-linejoin='round'/>"
+    out.push("<path d='${rings_bands(s, o, r, cx, cy, most, s.weight)}' fill='${rings_band_colour(i, light)}' fill-rule='${rule}' opacity='${if open { "1" } else { ".74" }}'/>")
+    out.push("<path d='${hole}' fill='${if open { lit } else { opening }}'/>")
+    if open {
+        out.push("<defs><radialGradient id='v' cx='.5' cy='.6' r='.62'><stop offset='.74' stop-color='#000' stop-opacity='0'/><stop offset='1' stop-color='#000' stop-opacity='.55'/></radialGradient></defs><path d='${hole}' fill='url(#v)' opacity='.5'/>")
+    }
+    out.push("<path d='${hole}' fill='none' stroke='${lip}' stroke-width='1'/>")
+    out
+}
+
+/// The opening's centre, from the ring's centre.
+priv fn rings_hole(i: u64, open: bool, r: f32) -> (f32, f32) {
+    let s = rings_shape(i)
+    let k = if open { 0.45 } else { 1.0 }
+    (r * s.cx * k, r * s.cy * k)
+}
+
+priv fn rings_ring(i: u64, open: bool, light: bool, base: f32, grow: f32, size: f32, most: u64) -> svg.Surface {
+    let r = if open { base + grow } else { base }
+    layer(rings_body(i, open, light, r, size / 2.0, size / 2.0, most), 0.0, 0.0, size, size, size, size)
+}
+
+// ---- the grain ----
+
+/// Long lines that run straight and part round each opening: `xs` are their centres, `rs` how far the
+/// grain keeps off them. `y` is the middle of the row. Up to `lines` a side.
+priv fn rings_grain(w: f32, y: f32, xs: [f32], rs: [f32], lines: u64) -> str {
+    let out = ""
+    let dx: f32 = 7.0
+    let steps = (w / dx).to_u64() + 2u64
+    let n: u64 = 0
+    for si in 0u64..2u64 {
+        let side: f32 = if si == 0u64 { 0.0 - 1.0 } else { 1.0 }
+        for i in 0u64..lines {
+            let fi = i.to_f32()
+            let off: Vec<f32> = []
+            let floor: Vec<f32> = []
+            for j in 0u64..steps {
+                let x = std.f32.min(dx * j.to_f32(), w)
+                let c = 3.0 + fi * 6.5 + 1.5 * std.f32.sin(x * 0.013 + fi * 0.55 + side) + 0.8 * std.f32.sin(x * 0.031 - fi * 0.3)
+                let b: f32 = 0.0
+                for k in 0u64..xs.len() {
+                    let q = rs[k] * rs[k] - (x - xs[k]) * (x - xs[k])
+                    if q > 0.0 {
+                        b = std.f32.max(b, std.f32.sqrt(q))
+                    }
+                }
+                let lo = b
+                let hi = b + c + 140.0
+                for _bisect in 0..16 {
+                    let m = (lo + hi) / 2.0
+                    let s: f32 = 1.0
+                    for k in 0u64..xs.len() {
+                        let t = rs[k] / std.f32.max(std.f32.hypot(x - xs[k], m), 1.0)
+                        s -= t * t * t * t
+                    }
+                    if m * s < c {
+                        lo = m
+                    } else {
+                        hi = m
+                    }
+                }
+                off.push(lo)
+                floor.push(b)
+            }
+            // Relax the line so it flows between openings and never touches one.
+            for _pass in 0..14 {
+                let q = off.clone()
+                for j in 1u64..(off.len() - 1u64) {
+                    let least = if floor[j] > 0.0 { floor[j] + 1.2 + fi * 1.7 } else { 0.0 }
+                    off[j] = std.f32.max((q[j - 1u64] + 2.0 * q[j] + q[j + 1u64]) / 4.0, least)
+                }
+            }
+            let d = ""
+            for j in 0u64..off.len() {
+                d.push("${if j == 0u64 { "M" } else { "L" }}${rings_n(std.f32.min(dx * j.to_f32(), w))} ${rings_n(y + side * off[j])}")
+            }
+            let width = match n % 4u64 { 0u64 => "1.5", 1u64 => "0.8", 2u64 => "1.1", _ => "0.7" }
+            out.push("<path d='${d}' stroke-width='${width}'/>")
+            n += 1u64
+        }
+    }
+    out
+}
+
+/// Grain colour, with the see-through of the design in it. It only ever lies on the card.
+priv fn rings_grain_ink(light: bool) -> (str, str) { if light { ("#463C2A", ".3") } else { ("#ECE4D2", ".27") } }
+
+/// The lines fade out above and below the row.
+priv fn rings_fade(id: str, top: f32, bottom: f32, light: bool) -> str {
+    let (ink, alpha) = rings_grain_ink(light)
+    "<linearGradient id='${id}' x1='0' y1='${rings_n(top)}' x2='0' y2='${rings_n(bottom)}' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='${ink}' stop-opacity='0'/><stop offset='.3' stop-color='${ink}' stop-opacity='${alpha}'/><stop offset='.75' stop-color='${ink}' stop-opacity='${alpha}'/><stop offset='1' stop-color='${ink}' stop-opacity='0'/></linearGradient>"
+}
+
+fn rings_back(plan: Plan, light: bool) -> svg.Surface {
+    let cw = plan.card.w
+    let out = card_back(plan, light, rings_card(light), 22.0)
+    let body = "<rect x='26' y='${plan.card.h - 64.0}' width='${cw - 52.0}' height='1' fill='${if light { "rgba(20,40,36,.13)" } else { "rgba(255,255,255,.11)" }}'/>"
+    let defs = ""
+    let lines = ""
+    // The places of one row stand at the same height.
+    let row: u64 = 0
+    let y = 0.0 - 1.0
+    for at in plan.places {
+        if at.y == y {
+            continue
+        }
+        y = at.y
+        let xs: Vec<f32> = []
+        let rs: Vec<f32> = []
+        for other in plan.places {
+            if other.y == y {
+                xs.push(other.x + other.w / 2.0 - plan.card.x)
+                rs.push(RINGS_R + 3.5)
+            }
+        }
+        let mid = y + RINGS_CY - plan.card.y
+        defs.push(rings_fade("g${row}", mid - 58.0, mid + 52.0, light))
+        lines.push("<g fill='none' stroke='url(#g${row})' stroke-linejoin='round'>${rings_grain(cw, mid, xs.view_of(), rs.view_of(), 6u64)}</g>")
+        row += 1u64
+    }
+    over(mut out, on_card(plan, "<defs>${defs}</defs>${body}${lines}"), 1.0)
+    out
+}
+
+// ---- the other pictures ----
+
+fn rings_pictures(light: bool) -> Vec<svg.Surface> {
+    let out: Vec<svg.Surface> = []
+    for i in 0u64..6u64 {
+        out.push(rings_ring(i, false, light, RINGS_R, RINGS_GROW, 104.0, 5u64))
+    }
+    for i in 0u64..6u64 {
+        out.push(rings_ring(i, true, light, RINGS_R, RINGS_GROW, 104.0, 5u64))
+    }
+    out.push(rings_gone(light))
+    out.push(rings_lock(light))
+    out
+}
+
+/// A profile that was deleted: the grain has closed over where it was.
+priv fn rings_gone(light: bool) -> svg.Surface {
+    let (ink, alpha) = rings_grain_ink(light)
+    let lines = ""
+    for k in 0u64..5u64 {
+        let y = 52.0 + 6.5 * (k.to_f32() - 2.0)
+        let d = ""
+        for j in 0u64..14u64 {
+            let x = 4.0 + 7.4 * j.to_f32()
+            d.push("${if j == 0u64 { "M" } else { "L" }}${rings_n(x)} ${rings_n(y + 1.2 * std.f32.sin(x * 0.07 + k.to_f32()))}")
+        }
+        lines.push("<path d='${d}' stroke-width='${if k % 2u64 == 0u64 { "1.2" } else { "0.8" }}'/>")
+    }
+    layer("<defs><linearGradient id='h' x1='4' y1='0' x2='100' y2='0' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='${ink}' stop-opacity='0'/><stop offset='.25' stop-color='${ink}' stop-opacity='${alpha}'/><stop offset='.75' stop-color='${ink}' stop-opacity='${alpha}'/><stop offset='1' stop-color='${ink}' stop-opacity='0'/></linearGradient></defs><g fill='none' stroke='url(#h)' stroke-linecap='round'>${lines}</g>", 0.0, 0.0, 104.0, 104.0, 104.0, 104.0)
+}
+
+/// For a browser whose folder macOS hides.
+priv fn rings_lock(light: bool) -> svg.Surface {
+    let (disc, lock, rim) = if light { ("#171614", "#F8F5EC", "#F1F0EC") } else { ("#F6F2E7", "#151413", "#1A1917") }
+    layer("<circle cx='12' cy='12' r='11.5' fill='${rim}'/><circle cx='12' cy='12' r='10.5' fill='${disc}'/><path d='M8.8 11V8.8A3.2 3.2 0 0 1 15.2 8.8V11' fill='none' stroke='${lock}' stroke-width='1.7'/><rect x='7.2' y='10.6' width='9.6' height='7' rx='1.7' fill='${lock}'/>", 0.0, 0.0, 24.0, 24.0, 24.0, 24.0)
+}
+
+// ---- the tiles ----
+
+priv fn rings_dark(p: Palette) -> bool { p.card < 0x808080u32 }
+
+/// A key's number, dimmed while the picker waits.
+priv fn rings_dim(p: Palette, on_mark: bool) -> u32 {
+    if rings_dark(p) {
+        if on_mark { 0x6B675E } else { 0x9C988C }
+    } else if on_mark {
+        0x9C988C
+    } else {
+        0x625F57
+    }
+}
+
+/// A small keycap holding the number: filled when chosen, only an edge when the place is empty.
+priv fn rings_key(mut out: Vec<Paint>, cap: ui.Rect, n: u64, t: TileView, paused: bool, p: Palette, pt: f32) {
+    let empty = t.availability is .Empty
+    let ink = if empty { p.quiet } else if t.highlighted { if paused { rings_dim(p, true) } else { p.on_mark } } else if paused { rings_dim(p, false) } else { p.text }
+    if empty {
+        out.push(.Block { at: cap, fill: .None, line: .Some(p.quiet), width: 1.0, radius: 7.0 })
+    } else if t.highlighted {
+        out.push(.Block { at: cap, fill: .Some(p.mark), line: .None, width: 0.0, radius: 7.0 })
+    } else {
+        out.push(.Block { at: cap, fill: .Some(p.soft), line: .None, width: 0.0, radius: 7.0 })
+    }
+    out.push(.Words { at: cap, text: "${n}", font: Type { pt, weight: .Semibold }, ink, align: .Center })
+}
+
+fn rings_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<Paint> {
+    let out: Vec<Paint> = [.Picture { at: ui.Rect.new(0.0, 0.0, plan.size.w, plan.size.h), picture: 0u64 }]
+    for i in 0u64..tiles.len() {
+        let t = tiles[i]
+        let at = plan.places[i]
+        let mid = at.x + at.w / 2.0
+        let cy = at.y + RINGS_CY
+        let shape = rings_shape_at(i)
+        let empty = t.availability is .Empty
+        let on = t.highlighted
+        let ring = ui.Rect.new(mid - RINGS_SLOT / 2.0, cy - RINGS_SLOT / 2.0, RINGS_SLOT, RINGS_SLOT)
+        if empty {
+            out.push(.Picture { at: ring, picture: RINGS_GONE })
+        } else {
+            out.push(.Picture { at: ring, picture: (if on { RINGS_OPEN } else { RINGS_CLOSED }) + shape })
+            if t.hovered && !on {
+                out.push(.Block { at: ui.Rect.new(mid - 40.5, cy - 40.5, 81.0, 81.0), fill: .None, line: .Some(p.text), width: 1.5, radius: 40.5 })
+            }
+            let (hx, hy) = rings_hole(shape, on, if on { RINGS_R + RINGS_GROW } else { RINGS_R })
+            let size = if on { 27.0 } else { 16.5 }
+            out.push(.Words { at: ui.Rect.new(mid + hx - 24.0, cy + hy - size * 0.75, 48.0, size * 1.5), text: t.letter.clone(), font: Type { pt: size, weight: if on { .Bold } else { .Semibold } }, ink: if on { p.on_mark } else { p.text }, align: .Center })
+            if t.availability is .Blocked {
+                let d = if on { 30.0 } else { 24.0 }
+                out.push(.Picture { at: ui.Rect.new(mid + d - 8.0, cy + d - 8.0, 24.0, 24.0), picture: RINGS_LOCK })
+            }
+        }
+        if t.number is .Some(n) {
+            rings_key(mut out, ui.Rect.new(mid - 11.0, at.y + 106.0, 22.0, 22.0), n, t, paused, p, 13.0)
+        }
+        let y = at.y + 133.0
+        if empty {
+            out.push(.Words { at: ui.Rect.new(at.x, y, at.w, 18.0), text: "Empty", font: Type { pt: 13.0, weight: .Semibold }, ink: p.quiet, align: .Center })
+            continue
+        }
+        for k in 0u64..t.lines.len() {
+            out.push(.Words { at: ui.Rect.new(at.x, y + RINGS_LINE_H * k.to_f32(), at.w, 18.0), text: t.lines[k].clone(), font: Type { pt: 13.0, weight: if on { .Bold } else { .Semibold } }, ink: p.text, align: .Center })
+        }
+        out.push(.Badge { at: ui.Rect.new(at.x, y + 3.0 + RINGS_LINE_H * t.lines.len().to_f32(), at.w, 16.0), letter: t.badge.clone(), text: t.browser.clone(), pt: 11.5, ink: p.quiet, align: .Center })
+    }
+    out
+}
+
+// ---- the panel ----
+
+priv const RINGS_SMALL: f32 = 15.0
+priv const RINGS_SMALL_GROW: f32 = 4.0
+
+/// The same rings small, on a short run of grain.
+fn rings_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
+    let out: Vec<Paint> = []
+    let y: f32 = 0.0 - 1.0
+    for at in cells {
+        if at.y != y {
+            y = at.y
+            let g = strip_size()
+            out.push(.Picture { at: ui.Rect.new(at.x - 20.0, y, g.w, g.h), picture: RINGS_S_GRAIN })
+        }
+    }
+    for i in 0u64..tiles.len() {
+        let t = tiles[i]
+        let at = cells[i]
+        let mid = at.x + at.w / 2.0
+        let cy = at.y + 22.5
+        let shape = rings_shape_at(i)
+        let on = t.highlighted
+        if !(t.availability is .Empty) {
+            out.push(.Picture { at: ui.Rect.new(mid - 24.0, cy - 24.0, 48.0, 48.0), picture: (if on { RINGS_S_OPEN } else { RINGS_S_CLOSED }) + shape })
+            let (hx, hy) = rings_hole(shape, on, if on { RINGS_SMALL + RINGS_SMALL_GROW } else { RINGS_SMALL })
+            let size = if on { 14.0 } else { 10.5 }
+            out.push(.Words { at: ui.Rect.new(mid + hx - 12.0, cy + hy - size * 0.75, 24.0, size * 1.5), text: t.letter.clone(), font: Type { pt: size, weight: .Bold }, ink: if on { p.on_mark } else { p.text }, align: .Center })
+        }
+        if t.number is .Some(n) {
+            rings_key(mut out, ui.Rect.new(mid - 9.0, at.y + 46.0, 18.0, 17.0), n, t, false, p, 11.0)
+        }
+    }
+    // Last, so a neighbour's ring does not cover the name.
+    for i in 0u64..tiles.len() {
+        for line in tiles[i].lines {
+            out.push(.Plate { at: ui.Rect.new(cells[i].x - 40.0, cells[i].y + 45.0, cells[i].w + 80.0, 20.0), text: line.clone(), font: Type { pt: 12.0, weight: .Semibold }, ink: p.on_mark, fill: p.mark, radius: 7.0 })
+        }
+    }
+    out
+}
+
+fn rings_strip_pictures(light: bool) -> Vec<svg.Surface> {
+    let size = strip_size()
+    let lines = ""
+    let n: u64 = 0
+    for si in 0u64..2u64 {
+        let side: f32 = if si == 0u64 { 0.0 - 1.0 } else { 1.0 }
+        for i in 0u64..4u64 {
+            let fi = i.to_f32()
+            let d = ""
+            // Inside the card: the strip is wider than it.
+            for j in 0u64..58u64 {
+                let x = std.f32.min(12.0 + 8.0 * j.to_f32(), size.w - 12.0)
+                let off = 3.0 + fi * 5.0 + 1.6 * std.f32.sin(x * 0.02 + fi * 0.6 + side) + 0.8 * std.f32.sin(x * 0.05 - fi * 0.3)
+                d.push("${if j == 0u64 { "M" } else { "L" }}${rings_n(x)} ${rings_n(22.5 + side * off)}")
+            }
+            lines.push("<path d='${d}' stroke-width='${match n % 4u64 { 0u64 => "1.4", 1u64 => "0.8", 2u64 => "1.0", _ => "0.7" }}'/>")
+            n += 1u64
+        }
+    }
+    let out: Vec<svg.Surface> = [layer("<defs>${rings_fade("s", 0.0, 50.0, light)}</defs><g fill='none' stroke='url(#s)'>${lines}</g>", 0.0, 0.0, size.w, size.h, size.w, size.h)]
+    for i in 0u64..6u64 {
+        out.push(rings_ring(i, false, light, RINGS_SMALL, RINGS_SMALL_GROW, 48.0, 3u64))
+    }
+    for i in 0u64..6u64 {
+        out.push(rings_ring(i, true, light, RINGS_SMALL, RINGS_SMALL_GROW, 48.0, 3u64))
+    }
+    for i in 0u64..6u64 {
+        out.push(rings_small_mark(i, light))
+    }
+    out.push(rings_mark_gone(light))
+    out
+}
+
+// ---- marks, in lists ----
+
+/// No letter: the panel puts it beside the picture instead of on it.
+priv fn rings_small_mark(i: u64, light: bool) -> svg.Surface {
+    let s = rings_shape(i)
+    let r: f32 = 16.5
+    let cx: f32 = 19.0
+    let cy: f32 = 17.3
+    let hole = rings_loop(s, 0.0, 0.0, r, cx, cy)
+    let rule = if s.gap_w > 0.0 { "nonzero" } else { "evenodd" }
+    let body = "<path d='${rings_bands(s, 0.0, r, cx, cy, 2u64, 0.5)}' fill='${rings_band_colour(i, light)}' fill-rule='${rule}'/><path d='${hole}' fill='${if light { "#FBFAF7" } else { "#0B0B0A" }}'/><path d='${hole}' fill='none' stroke='rgba(255,250,238,.2)' stroke-width='1'/>"
+    layer(body, 0.0, 0.0, 38.0, 34.6, 38.0, 34.6)
+}
+
+/// A profile that is gone: an empty ring.
+priv fn rings_mark_gone(light: bool) -> svg.Surface {
+    let ink = if light { "#6D6961" } else { "#8D897F" }
+    layer("<circle cx='19' cy='17.3' r='15.5' fill='none' stroke='${ink}' stroke-width='1.2'/><circle cx='19' cy='17.3' r='10' fill='none' stroke='${ink}' stroke-width='1.2'/>", 0.0, 0.0, 38.0, 34.6, 38.0, 34.6)
+}
+
+fn rings_mark(at: Option<u64>) -> Mark {
+    match at {
+        .Some(i) => Mark { picture: RINGS_MARKS + rings_shape_at(i) }
+        .None => Mark { picture: RINGS_MARKS + 6u64 }
+    }
+}
+
+// ---- Settings ----
+
+fn rings_preview(light: bool) -> svg.Surface {
+    let xs: [f32] = [32.0, 75.0, 118.0]
+    let rs: [f32] = [21.0, 28.0, 21.0]
+    let rings = ""
+    for k in 0u64..3u64 {
+        rings.push(rings_body(k, k == 1u64, light, if k == 1u64 { 23.0 } else { 17.0 }, xs[k], 44.0, 3u64))
+    }
+    let grain = "<defs>${rings_fade("p", 8.0, 80.0, light)}</defs><g fill='none' stroke='url(#p)'>${rings_grain(150.0, 44.0, xs, rs, 4u64)}</g>"
+    let card = rings_card(light)
+    layer("<rect width='150' height='94' rx='12' fill='#8A867B'/><rect x='1' y='1' width='148' height='92' rx='11' fill='${card}'/>${grain}${rings}", 0.0, 0.0, PREVIEW.w, PREVIEW.h, PREVIEW.w, PREVIEW.h)
 }

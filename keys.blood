@@ -1,7 +1,356 @@
 namespace hatpeg
 
-// Keys: not drawn yet. It looks like Pegs until it is.
+// Keys: matte keys in a dark bed. The chosen key sits down and is the only yellow. The shapes and
+// colours come from the approved design.
+
+priv const KEYS_MARGIN_X: f32 = 90.0
+priv const KEYS_MARGIN_TOP: f32 = 60.0
+priv const KEYS_MARGIN_BOTTOM: f32 = 120.0
+priv const KEYS_PER_ROW: u64 = 6
+
+// One key is its cap, 148 high, and the 8 it travels. The bed has 5 around it.
+priv const KEYS_W: f32 = 111.0
+priv const KEYS_GAP: f32 = 4.0
+priv const KEYS_PAD: f32 = 5.0
+priv const KEYS_CAP_H: f32 = 148.0
+priv const KEYS_TRAVEL: f32 = 8.0
+priv const KEYS_KEY_H: f32 = 156.0
+priv const KEYS_BED_H: f32 = 166.0
+priv const KEYS_ROW_GAP: f32 = 10.0
+priv const KEYS_HOVER: f32 = 3.0
+priv const KEYS_YELLOW: u32 = 0xFFC20A
+
+priv const KEYS_NAME: Type = Type { pt: 15.0, weight: .Semibold }
+priv const KEYS_VIA: Type = Type { pt: 12.0 }
 
 pub fn keys() -> Theme {
-    Theme { id: "keys", name: "Keys", ..pegs() }
+    Theme {
+        id: "keys"
+        name: "Keys"
+        name_font: KEYS_NAME
+        name_width: 87.0
+        name_lines: 2
+        dark: Palette { card: 0x1F2123, text: 0xF2F3F2, quiet: 0xB1B6B8, soft: 0x3A3F41, mark: 0xFFC20A, on_mark: 0x141516, tick: 0xFFC20A, on_tick: 0x141516, accent: 0xF2F3F2, on_accent: 0x1F2123 }
+        light: Palette { card: 0xEFF0EF, text: 0x141516, quiet: 0x54585A, soft: 0xDDE0E0, mark: 0xFFC20A, on_mark: 0x141516, tick: 0xFFC20A, on_tick: 0x141516, accent: 0x141516, on_accent: 0xFAFAF9 }
+        plan: keys_plan
+        back: keys_back
+        pictures: keys_pictures
+        paint: keys_paint
+        strip: keys_strip
+        strip_pictures: keys_strip_pictures
+        mark: keys_mark
+        preview: keys_preview
+    }
+}
+
+priv fn keys_light(p: Palette) -> bool { p.card == 0xEFF0EF }
+
+// Colours of the design, flattened where it used see-through ones.
+priv fn keys_bed(light: bool) -> u32 { if light { 0x232527 } else { 0x0B0C0D } }
+priv fn keys_bed_line(light: bool) -> u32 { if light { 0xFCFCFC } else { 0x2F3032 } }
+priv fn keys_cap(light: bool, hover: bool) -> u32 {
+    if light { if hover { 0xFFFFFF } else { 0xFAFAF9 } } else { if hover { 0x424749 } else { 0x3A3F41 } }
+}
+priv fn keys_cap_lit(light: bool, hover: bool) -> u32 {
+    if light { 0xFFFFFF } else { if hover { 0x5B5F61 } else { 0x54585A } }
+}
+priv fn keys_cap_edge(light: bool) -> u32 { if light { 0xA9ADAE } else { 0x24282A } }
+priv fn keys_ink(light: bool, down: bool) -> u32 { if down { 0x141516 } else if light { 0x141516 } else { 0xF2F3F2 } }
+priv fn keys_ink_soft(light: bool, down: bool) -> u32 { if down { 0x3A3208 } else if light { 0x54585A } else { 0xB8BDBF } }
+// Numbers when the picker waits.
+priv fn keys_ink_dim(light: bool, down: bool) -> u32 { if down { 0x7A5C00 } else if light { 0x7E8284 } else { 0xA3A8AA } }
+// An empty place: only its outline and its words.
+priv fn keys_slot(light: bool) -> u32 { if light { 0xA9AEB0 } else { 0x959B9E } }
+priv fn keys_slot_dim(light: bool) -> u32 { if light { 0x8C9193 } else { 0x7C8184 } }
+// The letter on a mark, and the mark itself.
+priv fn keys_mark_fill(light: bool, down: bool) -> u32 { if down { 0x141516 } else if light { 0x141516 } else { 0xF2F3F2 } }
+priv fn keys_mark_ink(light: bool, down: bool, shape: u64) -> u32 {
+    if shape == 5u64 { keys_mark_fill(light, down) } else if down { 0xFFC20A } else if light { 0xFAFAF9 } else { 0x232628 }
+}
+
+/// Six to a row, and the rows as even as they can be. Each row has its own bed.
+fn keys_plan(room: Room) -> Plan {
+    let count = room.count
+    let rows = std.num.max(1u64, (count + KEYS_PER_ROW - 1u64) / KEYS_PER_ROW)
+    let columns = std.num.max(1u64, (count + rows - 1u64) / rows)
+    let cols = columns.to_f32()
+    let bed_w = 2.0 * KEYS_PAD + KEYS_W * cols + KEYS_GAP * (cols - 1.0)
+    let card_w = std.num.max(520.0, bed_w + 24.0)
+    let beds_end = 72.0 + room.top + KEYS_BED_H * rows.to_f32() + KEYS_ROW_GAP * (rows - 1u64).to_f32()
+    let after = if room.bottom > 0.0 { room.bottom + 10.0 } else { 0.0 }
+    let card = ui.Rect.new(KEYS_MARGIN_X, KEYS_MARGIN_TOP, card_w, beds_end + after + 62.0)
+    let left = card.x + (card_w - bed_w) / 2.0 + KEYS_PAD
+    let places: Vec<ui.Rect> = []
+    for i in 0u64..count {
+        let x = left + (KEYS_W + KEYS_GAP) * (i % columns).to_f32()
+        let y = card.y + 72.0 + room.top + (KEYS_BED_H + KEYS_ROW_GAP) * (i / columns).to_f32() + KEYS_PAD
+        places.push(ui.Rect.new(x, y, KEYS_W, KEYS_KEY_H))
+    }
+    Plan {
+        size: ui.Size { w: card.w + 2.0 * KEYS_MARGIN_X, h: card.h + KEYS_MARGIN_TOP + KEYS_MARGIN_BOTTOM }
+        card
+        header: ui.Rect.new(card.x + 22.0, card.y + 20.0, card.w - 44.0, 36.0)
+        footer: ui.Rect.new(card.x + 22.0, card.y + card.h - 56.0, card.w - 44.0, 46.0)
+        top: ui.Rect.new(card.x + 22.0, card.y + 60.0, card.w - 44.0, room.top)
+        bottom: ui.Rect.new(card.x + 22.0, card.y + beds_end + 8.0, card.w - 44.0, room.bottom)
+        places: move places
+        columns
+    }
+}
+
+// Picture numbers. A mark comes plain and then on the chosen key.
+priv const KEYS_MARKS: u64 = 1
+priv const KEYS_MARKS_DOWN: u64 = 7
+priv const KEYS_LOCK: u64 = 13
+priv const KEYS_ROUND: u64 = 14
+priv const KEYS_ROUND_GONE: u64 = 20
+
+fn keys_pictures(light: bool) -> Vec<svg.Surface> {
+    let out: Vec<svg.Surface> = []
+    for i in 0u64..6u64 {
+        out.push(keys_mark_picture(i, light, false))
+    }
+    for i in 0u64..6u64 {
+        out.push(keys_mark_picture(i, light, true))
+    }
+    out.push(keys_lock(light))
+    out
+}
+
+/// The second six start further on, so equal marks do not stand next to or above each other, whether the
+/// rows hold four, five or six. A profile keeps its mark however many there are.
+priv fn keys_shape_at(i: u64) -> u64 { if i < 6u64 { i } else { (i + 3u64) % 6u64 } }
+
+/// A square with each corner round or nearly straight.
+priv fn keys_shape(shape: u64, x: f32, y: f32, s: f32) -> str {
+    let (a, b, c, d) = match shape {
+        0u64 => (true, false, true, false)
+        1u64 => (true, true, true, true)
+        2u64 => (true, true, false, false)
+        3u64 => (false, false, true, true)
+        4u64 => (false, false, false, false)
+        _ => (false, true, true, false)
+    }
+    let big = s / 2.0
+    let small = s * 0.12
+    let tl = if a { big } else { small }
+    let tr = if b { big } else { small }
+    let br = if c { big } else { small }
+    let bl = if d { big } else { small }
+    "M${x + tl} ${y}H${x + s - tr}A${tr} ${tr} 0 0 1 ${x + s} ${y + tr}V${y + s - br}A${br} ${br} 0 0 1 ${x + s - br} ${y + s}H${x + bl}A${bl} ${bl} 0 0 1 ${x} ${y + s - bl}V${y + tl}A${tl} ${tl} 0 0 1 ${x + tl} ${y}Z"
+}
+
+priv fn keys_hex(c: u32) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = "#"
+    for k in 0u64..6u64 {
+        let v = (c >> ((5u64 - k) * 4u64).to_u32()) & 15u32
+        let at = v.to_u64()
+        out.push(digits[at..at + 1u64])
+    }
+    out
+}
+
+/// A mark on a key, 36 square. The last shape is only an outline.
+priv fn keys_mark_picture(shape: u64, light: bool, down: bool) -> svg.Surface {
+    let c = keys_hex(keys_mark_fill(light, down))
+    let body = if shape == 5u64 {
+        "<path d='${keys_shape(shape, 1.35, 1.35, 33.3)}' fill='none' stroke='${c}' stroke-width='2.7'/>"
+    } else {
+        "<path d='${keys_shape(shape, 0.0, 0.0, 36.0)}' fill='${c}'/>"
+    }
+    layer(body, 0.0, 0.0, 36.0, 36.0, 36.0, 36.0)
+}
+
+/// For a browser whose folder macOS hides. In the dark it has a light rim, or it would melt into the key.
+priv fn keys_lock(light: bool) -> svg.Surface {
+    let rim = if light { "" } else { " stroke='#F2F3F2' stroke-width='1'" }
+    let r: f32 = if light { 10.5 } else { 10.0 }
+    layer("<circle cx='11' cy='11' r='${r}' fill='#141516'${rim}/><path d='M7.8 10V7.800A3.200 3.200 0 0 1 14.200 7.800V10' fill='none' stroke='#FAFAF9' stroke-width='1.700'/><rect x='6.200' y='9.600' width='9.600' height='7' rx='1.700' fill='#FAFAF9'/>", 0.0, 0.0, 22.0, 22.0, 22.0, 22.0)
+}
+
+priv fn keys_words(mut out: Vec<Paint>, at: ui.Rect, text: str, font: Type, ink: u32, align: Align) {
+    out.push(.Words { at: at, text: text.clone(), font: font, ink: ink, align: align })
+}
+
+priv fn keys_block(mut out: Vec<Paint>, at: ui.Rect, fill: u32, radius: f32) {
+    out.push(.Block { at: at, fill: .Some(fill), line: .None, width: 0.0, radius: radius })
+}
+
+/// A key as the design draws it: the cap with a lit top edge, and the 8 under it that show while it is up.
+/// A key that is down has no underside and a darker line along its bottom.
+priv fn keys_cap_paint(mut out: Vec<Paint>, at: ui.Rect, cap_h: f32, travel: f32, down: f32, radius: f32, light: bool, hover: bool, pressed: bool) {
+    if pressed {
+        keys_block(mut out, ui.Rect.new(at.x, at.y + down, at.w, cap_h), 0xC99300, radius)
+        keys_block(mut out, ui.Rect.new(at.x, at.y + down, at.w, cap_h - 1.0), KEYS_YELLOW, radius)
+    } else {
+        keys_block(mut out, ui.Rect.new(at.x, at.y + travel, at.w, cap_h), keys_cap_edge(light), radius)
+        keys_block(mut out, ui.Rect.new(at.x, at.y + down, at.w, cap_h), keys_cap_lit(light, hover), radius)
+        keys_block(mut out, ui.Rect.new(at.x, at.y + down + 1.0, at.w, cap_h - 1.0), keys_cap(light, hover), radius)
+    }
+}
+
+fn keys_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<Paint> {
+    let light = keys_light(p)
+    let out: Vec<Paint> = [.Picture { at: ui.Rect.new(0.0, 0.0, plan.size.w, plan.size.h), picture: 0u64 }]
+    for i in 0u64..tiles.len() {
+        let t = tiles[i]
+        let at = plan.places[i]
+        let right = ui.Rect.new(at.x + 51.0, 0.0, 48.0, 30.0)
+        if t.availability is .Empty {
+            // The key is gone: an outline in the bed, a little down, with its number and "Empty".
+            let slot = if paused { keys_slot_dim(light) } else { keys_slot(light) }
+            out.push(.Block { at: ui.Rect.new(at.x, at.y + 4.0, at.w, KEYS_CAP_H), fill: .None, line: .Some(keys_slot(light)), width: 1.5, radius: 9.0 })
+            if t.number is .Some(n) {
+                keys_words(mut out, ui.Rect.new(right.x, at.y + 4.0 + 13.0, right.w, right.h), "${n}", Type { pt: 26.0 }, slot, .End)
+            }
+            keys_words(mut out, ui.Rect.new(at.x + 12.0, at.y + 4.0 + 99.0, 87.0, 18.0), "Empty", KEYS_NAME, keys_slot(light), .Start)
+            continue
+        }
+        let down = if t.highlighted { KEYS_TRAVEL } else if t.hovered { KEYS_HOVER } else { 0.0 }
+        keys_cap_paint(mut out, at, KEYS_CAP_H, KEYS_TRAVEL, down, 9.0, light, t.hovered && !t.highlighted, t.highlighted)
+        let top = at.y + down
+        let shape = keys_shape_at(i)
+        out.push(.Picture { at: ui.Rect.new(at.x + 12.0, top + 13.0, 36.0, 36.0), picture: (if t.highlighted { KEYS_MARKS_DOWN } else { KEYS_MARKS }) + shape })
+        keys_words(mut out, ui.Rect.new(at.x + 12.0, top + 13.0, 36.0, 36.0), t.letter.clone(), Type { pt: 19.0, weight: .Bold }, keys_mark_ink(light, t.highlighted, shape), .Center)
+        if t.number is .Some(n) {
+            keys_words(mut out, ui.Rect.new(right.x, top + 13.0, right.w, right.h), "${n}", Type { pt: 26.0 }, if paused { keys_ink_dim(light, t.highlighted) } else { keys_ink(light, t.highlighted) }, .End)
+        }
+        if t.availability is .Blocked {
+            out.push(.Picture { at: ui.Rect.new(at.x + 55.0, top + 22.0, 18.0, 18.0), picture: KEYS_LOCK })
+        }
+        let lines = t.lines.len()
+        for k in 0u64..lines {
+            let back = (lines - 1u64 - k).to_f32()
+            keys_words(mut out, ui.Rect.new(at.x + 12.0, top + 99.0 - 18.0 * back, 87.0, 18.0), t.lines[k].clone(), KEYS_NAME, keys_ink(light, t.highlighted), .Start)
+        }
+        if !t.browser.is_empty() {
+            keys_words(mut out, ui.Rect.new(at.x + 12.0, top + 120.5, 87.0, 16.0), t.browser.clone(), KEYS_VIA, keys_ink_soft(light, t.highlighted), .Start)
+        }
+    }
+    out
+}
+
+fn keys_back(plan: Plan, light: bool) -> svg.Surface {
+    let out = card_back(plan, light, if light { "#EFF0EF" } else { "#1F2123" }, 26.0)
+    let line = keys_hex(keys_bed_line(light))
+    let bed = keys_hex(keys_bed(light))
+    let body = ""
+    let i = 0u64
+    while i < plan.places.len() {
+        let first = plan.places[i]
+        let j = i
+        while j + 1u64 < plan.places.len() && plan.places[j + 1u64].y == first.y {
+            j += 1u64
+        }
+        let x = first.x - plan.card.x - KEYS_PAD
+        let y = first.y - plan.card.y - KEYS_PAD
+        let w = plan.places[j].x + KEYS_W - first.x + 2.0 * KEYS_PAD
+        body.push("<rect x='${x}' y='${y + 1.0}' width='${w}' height='${KEYS_BED_H}' rx='14' fill='${line}'/><rect x='${x}' y='${y}' width='${w}' height='${KEYS_BED_H}' rx='14' fill='${bed}'/>")
+        i = j + 1u64
+    }
+    over(mut out, on_card(plan, body), 1.0)
+    out
+}
+
+// The strip: the same keys, small. Its cells are at most as wide as a key.
+priv const KEYS_SMALL_W: f32 = 68.0
+priv const KEYS_SMALL_CAP: f32 = 48.0
+priv const KEYS_SMALL_TRAVEL: f32 = 5.0
+
+priv fn keys_small(c: ui.Rect) -> ui.Rect {
+    let w = std.num.min(KEYS_SMALL_W, c.w - 6.0)
+    ui.Rect.new(c.x + (c.w - w) / 2.0, c.y + 5.0, w, KEYS_SMALL_CAP + KEYS_SMALL_TRAVEL)
+}
+
+fn keys_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
+    let light = keys_light(p)
+    let out: Vec<Paint> = []
+    let n = cells.len()
+    let i = 0u64
+    while i < n {
+        let first = keys_small(cells[i])
+        let j = i
+        while j + 1u64 < n && cells[j + 1u64].y == cells[i].y {
+            j += 1u64
+        }
+        let last = keys_small(cells[j])
+        let bed = ui.Rect.new(first.x - 4.0, cells[i].y + 1.0, last.x + last.w - first.x + 8.0, 61.0)
+        keys_block(mut out, ui.Rect.new(bed.x, bed.y + 1.0, bed.w, bed.h), keys_bed_line(light), 11.0)
+        keys_block(mut out, bed, keys_bed(light), 11.0)
+        i = j + 1u64
+    }
+    for i in 0u64..n {
+        let t = tiles[i]
+        let at = keys_small(cells[i])
+        if t.availability is .Empty {
+            out.push(.Block { at: ui.Rect.new(at.x, at.y + 2.5, at.w, KEYS_SMALL_CAP), fill: .None, line: .Some(keys_slot(light)), width: 1.5, radius: 7.0 })
+            if t.number is .Some(k) {
+                keys_words(mut out, ui.Rect.new(at.x + at.w - 31.0, at.y + 2.5 + 14.0, 24.0, 20.0), "${k}", Type { pt: 15.0 }, keys_slot(light), .End)
+            }
+            continue
+        }
+        let down = if t.highlighted { KEYS_SMALL_TRAVEL } else if t.hovered { 2.0 } else { 0.0 }
+        keys_cap_paint(mut out, at, KEYS_SMALL_CAP, KEYS_SMALL_TRAVEL, down, 7.0, light, t.hovered && !t.highlighted, t.highlighted)
+        let shape = keys_shape_at(i)
+        let mark = ui.Rect.new(at.x + 8.0, at.y + down + 13.0, 22.0, 22.0)
+        out.push(.Picture { at: mark, picture: (if t.highlighted { KEYS_MARKS_DOWN } else { KEYS_MARKS }) + shape })
+        keys_words(mut out, mark, t.letter.clone(), Type { pt: 12.0, weight: .Bold }, keys_mark_ink(light, t.highlighted, shape), .Center)
+        if t.number is .Some(k) {
+            keys_words(mut out, ui.Rect.new(at.x + at.w - 31.0, at.y + down + 14.0, 24.0, 20.0), "${k}", Type { pt: 15.0 }, keys_ink(light, t.highlighted), .End)
+        }
+    }
+    // Last, so a neighbour's key does not cover the name.
+    for i in 0u64..n {
+        for line in tiles[i].lines {
+            out.push(.Plate { at: ui.Rect.new(cells[i].x - 40.0, cells[i].y + 58.0, cells[i].w + 80.0, 20.0), text: line.clone(), font: Type { pt: 12.0, weight: .Semibold }, ink: p.on_accent, fill: p.accent, radius: 7.0 })
+        }
+    }
+    out
+}
+
+/// A mark on the card, which has no key behind it. It has no letter: the panel puts a letter at the wrong
+/// place, so the shapes carry the profile.
+fn keys_strip_pictures(light: bool) -> Vec<svg.Surface> {
+    let out: Vec<svg.Surface> = []
+    let c = if light { "#141516" } else { "#F2F3F2" }
+    for i in 0u64..6u64 {
+        let body = if i == 5u64 {
+            "<path d='${keys_shape(i, 7.0, 5.3, 24.0)}' fill='none' stroke='${c}' stroke-width='2'/>"
+        } else {
+            "<path d='${keys_shape(i, 6.0, 4.3, 26.0)}' fill='${c}'/>"
+        }
+        out.push(layer(body, 0.0, 0.0, 38.0, 34.6, 38.0, 34.6))
+    }
+    // A profile that is gone: an empty outline where it was.
+    out.push(layer("<path d='${keys_shape(1u64, 7.0, 5.3, 24.0)}' fill='none' stroke='${if light { "#6E7375" } else { "#959B9E" }}' stroke-width='1.8'/>", 0.0, 0.0, 38.0, 34.6, 38.0, 34.6))
+    out
+}
+
+fn keys_mark(at: Option<u64>) -> Mark {
+    match at {
+        .Some(i) => Mark { picture: KEYS_ROUND + keys_shape_at(i) }
+        .None => Mark { picture: KEYS_ROUND_GONE }
+    }
+}
+
+fn keys_preview(light: bool) -> svg.Surface {
+    let card = if light { "#EFF0EF" } else { "#1F2123" }
+    let bed = keys_hex(keys_bed(light))
+    let cap = keys_hex(keys_cap(light, false))
+    let lit = keys_hex(keys_cap_lit(light, false))
+    let edge = keys_hex(keys_cap_edge(light))
+    let ink = keys_hex(keys_mark_fill(light, false))
+    let soft = keys_hex(keys_ink_soft(light, false))
+    let keys = ""
+    for i in 0u64..3u64 {
+        let x = 17.0 + 40.0 * i.to_f32()
+        let m = keys_shape(i, x + 5.0, if i == 0u64 { 40.0 } else { 36.0 }, 11.0)
+        if i == 0u64 {
+            keys.push("<rect x='${x}' y='35' width='36' height='36' rx='5' fill='#C99300'/><rect x='${x}' y='35' width='36' height='35' rx='5' fill='#FFC20A'/><path d='${m}' fill='#141516'/><rect x='${x + 5.0}' y='58' width='20' height='3' rx='1.5' fill='#141516'/>")
+        } else {
+            keys.push("<rect x='${x}' y='35' width='36' height='36' rx='5' fill='${edge}'/><rect x='${x}' y='31' width='36' height='36' rx='5' fill='${lit}'/><rect x='${x}' y='32' width='36' height='35' rx='5' fill='${cap}'/><path d='${m}' fill='${ink}'/><rect x='${x + 5.0}' y='54' width='20' height='3' rx='1.5' fill='${soft}'/>")
+        }
+    }
+    layer("<rect width='150' height='94' rx='12' fill='#8A8F91'/><rect x='1' y='1' width='148' height='92' rx='11' fill='${card}'/><rect x='13' y='28' width='124' height='48' rx='8' fill='${bed}'/>${keys}", 0.0, 0.0, PREVIEW.w, PREVIEW.h, PREVIEW.w, PREVIEW.h)
 }

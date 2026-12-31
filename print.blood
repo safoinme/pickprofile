@@ -1,7 +1,411 @@
 namespace hatpeg
 
-// Print: not drawn yet. It looks like Pegs until it is.
+// Print: hats printed in two inks, pink and green. Where the inks overlap you get the dark ink.
+// The grid fills the card edge to edge. The shapes and colours come from the approved design.
+
+priv const PRINT_MX: f32 = 48.0
+priv const PRINT_MT: f32 = 28.0
+priv const PRINT_MB: f32 = 56.0
+/// A window may be 800 high.
+priv const PRINT_MAX_CARD: f32 = 716.0
+priv const PRINT_HEAD: f32 = 64.0
+priv const PRINT_FOOT: f32 = 60.0
+priv const PRINT_CELL_W: f32 = 252.0
+priv const PRINT_ROW: f32 = 176.0
+priv const PRINT_LINE: f32 = 20.0
+
+priv const PRINT_INK: u32 = 0x10221C
+priv const PRINT_PINK: u32 = 0xFF5F9A
 
 pub fn print() -> Theme {
-    Theme { id: "print", name: "Print", ..pegs() }
+    Theme {
+        id: "print"
+        name: "Print"
+        name_font: Type { pt: 17.0, weight: .Semibold }
+        name_width: 206.0
+        name_lines: 2
+        dark: Palette { card: 0x141917, text: 0xF3F5F2, quiet: 0xA7B4AD, soft: 0x252927, mark: 0xFF5F9A, on_mark: 0x10221C, tick: 0x00755A, on_tick: 0xFFFFFF, accent: 0x00755A, on_accent: 0xFFFFFF }
+        light: Palette { card: 0xF5F6F4, text: 0x10221C, quiet: 0x4C5D56, soft: 0xE9EBE9, mark: 0xFF5F9A, on_mark: 0x10221C, tick: 0x006B4F, on_tick: 0xFFFFFF, accent: 0x006B4F, on_accent: 0xFFFFFF }
+        plan: print_plan
+        back: print_back
+        pictures: print_pictures
+        paint: print_paint
+        strip: print_strip
+        strip_pictures: print_strip_pictures
+        mark: print_mark
+        preview: print_preview
+    }
+}
+
+priv fn print_light(p: Palette) -> bool { p.card == 0xF5F6F4u32 }
+
+/// Three to a row, or as many as there are profiles when fewer. Rows get lower when there are many.
+fn print_plan(room: Room) -> Plan {
+    let count = room.count
+    let columns = std.num.min(3u64, std.num.max(1u64, count))
+    let rows = std.num.max(1u64, (count + columns - 1u64) / columns)
+    let w = std.num.max(520.0, PRINT_CELL_W * columns.to_f32())
+    let want = PRINT_ROW + PRINT_LINE * (room.lines - 1u64).to_f32()
+    let cap = (PRINT_MAX_CARD - PRINT_HEAD - PRINT_FOOT - room.top - room.bottom) / rows.to_f32()
+    let row_h = std.num.max(120.0, std.num.min(want, cap))
+    let card = ui.Rect.new(PRINT_MX, PRINT_MT, w, PRINT_HEAD + room.top + row_h * rows.to_f32() + room.bottom + PRINT_FOOT)
+    let cw = w / columns.to_f32()
+    let grid = card.y + PRINT_HEAD + room.top
+    let places: Vec<ui.Rect> = []
+    for i in 0u64..count {
+        places.push(ui.Rect.new(card.x + cw * (i % columns).to_f32(), grid + row_h * (i / columns).to_f32(), cw, row_h))
+    }
+    Plan {
+        size: ui.Size { w: card.w + 2.0 * PRINT_MX, h: card.h + PRINT_MT + PRINT_MB }
+        card
+        header: ui.Rect.new(card.x + 22.0, card.y + 14.0, card.w - 44.0, 36.0)
+        footer: ui.Rect.new(card.x + 22.0, card.y + card.h - PRINT_FOOT + 7.0, card.w - 44.0, 46.0)
+        top: ui.Rect.new(card.x + 22.0, card.y + 54.0, card.w - 44.0, room.top)
+        bottom: ui.Rect.new(card.x + 22.0, grid + row_h * rows.to_f32(), card.w - 44.0, room.bottom)
+        places: move places
+        columns
+    }
+}
+
+// Picture numbers. Each hat comes plain and then chosen (tilted).
+priv const PRINT_HATS: u64 = 1
+priv const PRINT_GONE: u64 = 13
+priv const PRINT_LOCK: u64 = 19
+priv const PRINT_FLAT: u64 = 20
+priv const PRINT_MARKS: u64 = 26
+
+/// The second six start one hat further on, so equal hats do not stand next to each other.
+priv fn print_shape(i: u64) -> u64 { (i + i / 6u64) % 6u64 }
+
+fn print_pictures(light: bool) -> Vec<svg.Surface> {
+    let out: Vec<svg.Surface> = []
+    for i in 0u64..6u64 {
+        out.push(print_hat(i, false, light, "translate(0 0)"))
+        out.push(print_hat(i, true, light, "rotate(-9 36 79) translate(1.9 -2.8)"))
+    }
+    for i in 0u64..6u64 {
+        out.push(print_gone(i, light, 1.8))
+    }
+    out.push(print_lock(light))
+    out
+}
+
+fn print_strip_pictures(light: bool) -> Vec<svg.Surface> {
+    let out: Vec<svg.Surface> = []
+    for i in 0u64..6u64 {
+        out.push(print_hat(i, true, light, "translate(0 0)"))
+    }
+    for i in 0u64..6u64 {
+        out.push(print_small(i, false, light, ""))
+    }
+    out.push(print_small(0u64, false, light, "gone"))
+    out
+}
+
+// The picture canvas is a little larger than the 120 by 88 hat, so a tilted one is not cut.
+priv const PRINT_VX: f32 = 0.0 - 8.0
+priv const PRINT_VY: f32 = 0.0 - 12.0
+priv const PRINT_VW: f32 = 136.0
+priv const PRINT_VH: f32 = 108.0
+priv const PRINT_S: f32 = 128.0 / 120.0
+
+priv fn print_col(light: bool, on: bool, key: str) -> str {
+    if on {
+        match key { "P" => "#FFFFFF", "G" => "#00573F", "Pt" => "#FFE3EC", "Gt" => "#BFE5D6", _ => "#10221C" }
+    } else if light {
+        match key { "P" => "#FF5F9A", "G" => "#006B4F", "Pt" => "#FFBDD4", "Gt" => "#A6D6C4", _ => "#10221C" }
+    } else {
+        match key { "P" => "#FF5F9A", "G" => "#1FA27C", "Pt" => "#FFBDD4", "Gt" => "#A6D6C4", "K" => "#F3F5F2", _ => "#141917" }
+    }
+}
+
+priv fn print_crown_key(i: u64) -> str {
+    match i { 0u64 => "G", 1u64 => "P", 2u64 => "Pt", 3u64 => "Gt", 4u64 => "K", _ => "Pt" }
+}
+
+priv fn print_brim_key(i: u64) -> str {
+    match i { 0u64 => "P", 1u64 => "G", 2u64 => "P", 3u64 => "G", 4u64 => "P", _ => "G" }
+}
+
+/// The colour of the profile's letter on its hat.
+priv fn print_letter(i: u64, light: bool, on: bool) -> u32 {
+    let white = i == 0u64 || i == 4u64
+    if on {
+        if white { 0xFFFFFFu32 } else { PRINT_INK }
+    } else if light {
+        if white { 0xFFFFFFu32 } else { PRINT_INK }
+    } else if i == 0u64 {
+        0x0C1512u32
+    } else {
+        PRINT_INK
+    }
+}
+
+/// Where the middle of the letter sits on the hat, as a point of the 120 by 88 box.
+priv fn print_letter_y(i: u64) -> f32 {
+    match i { 0u64 => 37.0, 1u64 => 36.0, 2u64 => 38.0, 3u64 => 34.0, 4u64 => 37.0, _ => 35.0 }
+}
+
+/// A hat with its band, where the brim lies over the crown. `turn` moves it as a whole.
+priv fn print_hat_in(i: u64, on: bool, light: bool, turn: str, vx: f32, vy: f32, vw: f32, vh: f32, w: f32, h: f32) -> svg.Surface {
+    let crown = print_crown(i)
+    let brim = print_brim(i)
+    let body = layer("<g transform='${turn}'><path d='${crown}' fill='${print_col(light, on, print_crown_key(i))}'/><path d='${brim}' fill='${print_col(light, on, print_brim_key(i))}'/></g>", vx, vy, vw, vh, w, h)
+    let band = layer("<g transform='${turn}'><path d='${brim}' fill='${print_col(light, on, "KO")}' stroke='${print_col(light, on, "KO")}' stroke-width='.8'/></g>", vx, vy, vw, vh, w, h)
+    mask(mut band, layer("<g transform='${turn}'><path d='${crown}'/></g>", vx, vy, vw, vh, w, h), false)
+    over(mut body, band, 1.0)
+    body
+}
+
+fn print_hat(i: u64, on: bool, light: bool, turn: str) -> svg.Surface {
+    print_hat_in(i, on, light, turn, PRINT_VX, PRINT_VY, PRINT_VW, PRINT_VH, PRINT_VW * PRINT_S, PRINT_VH * PRINT_S)
+}
+
+/// 38 by 34.6, for lists and the panel's rules. `gone` is a dashed hat.
+priv fn print_small(i: u64, on: bool, light: bool, gone: str) -> svg.Surface {
+    let vw: f32 = 124.0
+    let vh = vw * 34.6 / 38.0
+    if gone.is_empty() {
+        print_hat_in(i, on, light, "translate(0 0)", 0.0 - 2.0, 0.0 - 12.5, vw, vh, 38.0, 34.6)
+    } else {
+        layer("<path d='${print_dashes(0u64)}' fill='none' stroke='${print_dim(light)}' stroke-width='4.2' stroke-linejoin='round'/>", 0.0 - 2.0, 0.0 - 12.5, vw, vh, 38.0, 34.6)
+    }
+}
+
+/// The outline of a profile that is gone, in dashes.
+priv fn print_gone(i: u64, light: bool, width: f32) -> svg.Surface {
+    layer("<path d='${print_dashes(i)}' fill='none' stroke='${print_dim(light)}' stroke-width='${width}' stroke-linejoin='round'/>", PRINT_VX, PRINT_VY, PRINT_VW, PRINT_VH, PRINT_VW * PRINT_S, PRINT_VH * PRINT_S)
+}
+
+/// The quiet text colour at three quarters, laid flat on the card.
+priv fn print_dim(light: bool) -> str { if light { "#76837E" } else { "#828D88" } }
+
+/// For a browser whose folder macOS hides.
+priv fn print_lock(light: bool) -> svg.Surface {
+    let (disc, key) = if light { ("#10221C", "#F5F6F4") } else { ("#F3F5F2", "#141917") }
+    layer("<circle cx='11' cy='11' r='10.5' fill='${disc}'/><path d='M7.8 10V7.800A3.200 3.200 0 0 1 14.200 7.800V10' fill='none' stroke='${key}' stroke-width='1.700'/><rect x='6.200' y='9.600' width='9.600' height='7' rx='1.700' fill='${key}'/>", 0.0, 0.0, 22.0, 22.0, 22.0, 22.0)
+}
+
+fn print_mark(at: Option<u64>) -> Mark {
+    Mark { picture: match at { .Some(i) => PRINT_MARKS + print_shape(i), .None => PRINT_MARKS + 6u64 } }
+}
+
+/// The card, with a shadow that fits the small margin of the window.
+fn print_back(plan: Plan, light: bool) -> svg.Surface {
+    let w = plan.card.w
+    let h = plan.card.h
+    let (r, g, b) = if light { (16u8, 40u8, 35u8) } else { (0u8, 0u8, 0u8) }
+    let out = shadow(on_card(plan, "<rect x='11' y='11' width='${w - 22.0}' height='${h - 22.0}' rx='12'/>"), 20.0, 20.0, r, g, b, if light { 0.40 } else { 0.60 })
+    over(mut out, shadow(on_card(plan, "<rect width='${w}' height='${h}' rx='18'/>"), 5.0, 6.0, r, g, b, if light { 0.16 } else { 0.30 }), 1.0)
+    let (edge, rim) = if light { ("rgba(255,255,255,.9)", "rgba(20,40,36,.20)") } else { ("rgba(255,255,255,.17)", "rgba(0,0,0,.55)") }
+    over(mut out, on_card(plan, "<rect x='-.5' y='-.5' width='${w + 1.0}' height='${h + 1.0}' rx='18.5' fill='${rim}'/><rect width='${w}' height='${h}' rx='18' fill='${if light { "#F5F6F4" } else { "#141917" }}'/><rect x='.5' y='.5' width='${w - 1.0}' height='${h - 1.0}' rx='17.5' fill='none' stroke='${edge}'/>"), 1.0)
+    out
+}
+
+priv fn print_rule(light: bool) -> u32 { if light { 0xD9DDDAu32 } else { 0x2E3230u32 } }
+
+/// The numbers when Hatpeg is paused, on the card and on the pink.
+priv fn print_dimmed(light: bool, chosen: bool) -> u32 {
+    if chosen { 0x5C2A3Fu32 } else if light { 0x6F7D77u32 } else { 0x8A9690u32 }
+}
+
+priv fn print_line(at: ui.Rect, colour: u32) -> Paint {
+    .Block { at, fill: .Some(colour), line: .None, width: 0.0, radius: 0.0 }
+}
+
+fn print_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<Paint> {
+    let out: Vec<Paint> = [.Picture { at: ui.Rect.new(0.0, 0.0, plan.size.w, plan.size.h), picture: 0u64 }]
+    let n = tiles.len()
+    if n == 0u64 {
+        return out
+    }
+    let light = print_light(p)
+    let rule = print_rule(light)
+    let columns = plan.columns
+    let rows = (n + columns - 1u64) / columns
+    let first = plan.places[0]
+    let card = plan.card
+    let longest: u64 = 1
+    for t in tiles {
+        longest = std.num.max(longest, t.lines.len())
+    }
+
+    out.push(print_line(ui.Rect.new(card.x, first.y - 1.0, card.w, 1.0), rule))
+    out.push(print_line(ui.Rect.new(card.x, plan.footer.y - 7.0, card.w, 1.0), rule))
+    if plan.bottom.h > 0.0 {
+        out.push(print_line(ui.Rect.new(card.x, plan.bottom.y, card.w, 1.0), rule))
+    }
+    // The lines are inside the right and lower edge of each place, empty places of the last row too.
+    for k in 0u64..(rows * columns) {
+        let at = ui.Rect.new(first.x + first.w * (k % columns).to_f32(), first.y + first.h * (k / columns).to_f32(), first.w, first.h)
+        if k % columns + 1u64 < columns {
+            out.push(print_line(ui.Rect.new(at.x + at.w - 1.0, at.y, 1.0, at.h), rule))
+        }
+        if k / columns + 1u64 < rows {
+            out.push(print_line(ui.Rect.new(at.x, at.y + at.h - 1.0, at.w, 1.0), rule))
+        }
+    }
+
+    for i in 0u64..n {
+        let t = tiles[i]
+        let c = plan.places[i]
+        let shape = print_shape(i)
+        let empty = t.availability is .Empty
+        let big = c.h >= 168.0
+        let lh = if big { 20.0 } else { 18.0 }
+        let name = Type { pt: if big { 17.0 } else { 15.0 }, weight: .Semibold }
+        let pad = if big { 16.0 } else { 11.0 }
+        let top = if big { 15.0 } else { 11.0 }
+        let ink = if t.highlighted { PRINT_INK } else { p.text }
+        let quiet = if t.highlighted { PRINT_INK } else { p.quiet }
+
+        if t.highlighted {
+            out.push(.Block { at: c, fill: .Some(PRINT_PINK), line: .Some(if light { PRINT_INK } else { 0xFFFFFFu32 }), width: 3.0, radius: 0.0 })
+        } else if t.hovered {
+            out.push(.Block { at: c, fill: .Some(p.soft), line: .Some(p.quiet), width: 1.5, radius: 0.0 })
+        }
+
+        let hat_h = std.num.max(56.0, std.num.min(94.0, c.h - pad - 22.0 - lh * longest.to_f32() - 6.0 - top))
+        let s = hat_h * 120.0 / 88.0 / 120.0
+        let hx = c.x + c.w - 18.0 - 120.0 * s
+        let hy = c.y + top
+        let flat = if empty { PRINT_GONE + shape } else { PRINT_HATS + shape * 2u64 + (if t.highlighted { 1u64 } else { 0u64 }) }
+        out.push(.Picture { at: ui.Rect.new(hx + PRINT_VX * s, hy + PRINT_VY * s, PRINT_VW * s, PRINT_VH * s), picture: flat })
+        if !empty {
+            // The tilted hat moves its letter with it, but the letter itself stays upright.
+            let x: f32 = 60.0
+            let y = print_letter_y(shape)
+            if t.highlighted {
+                let dx = x + 1.9 - 36.0
+                let dy = y - 2.8 - 79.0
+                x = 36.0 + dx * 0.98769 + dy * 0.15643
+                y = 79.0 - dx * 0.15643 + dy * 0.98769
+            }
+            out.push(.Words { at: ui.Rect.new(hx + x * s - 24.0, hy + y * s - 24.0, 48.0, 48.0), text: t.letter.clone(), font: Type { pt: 31.0 * s, weight: .Bold }, ink: print_letter(shape, light, t.highlighted), align: .Center })
+        }
+
+        let num_pt = if big { 26.0 } else { 22.0 }
+        let num_y = c.y + (if big { 16.0 } else { 11.0 })
+        if t.number is .Some(k) {
+            let colour = if paused { print_dimmed(light, t.highlighted) } else if empty { quiet } else { ink }
+            out.push(.Words { at: ui.Rect.new(c.x + 22.0, num_y, 30.0, num_pt + 2.0), text: "${k}", font: Type { pt: num_pt, weight: .Bold }, ink: colour, align: .Start })
+        }
+        if t.highlighted {
+            let x = c.x + 22.0 + (if t.number is .Some(_) { num_pt * 0.62 + 7.0 } else { 0.0 })
+            out.push(.Plate { at: ui.Rect.new(x, num_y + (num_pt + 2.0 - 22.0) / 2.0, 30.0, 22.0), text: "↵", font: Type { pt: 13.0, weight: .Semibold }, ink: 0xFFFFFFu32, fill: PRINT_INK, radius: 6.0 })
+        }
+
+        let bottom = c.y + c.h - pad
+        if empty {
+            out.push(.Words { at: ui.Rect.new(c.x + 22.0, bottom - 22.0 - lh, c.w - 36.0, lh), text: "Empty", font: name, ink: quiet, align: .Start })
+            continue
+        }
+        if t.availability is .Blocked {
+            out.push(.Picture { at: ui.Rect.new(c.x + c.w - 18.0 - 22.0, bottom - 20.0, 22.0, 22.0), picture: PRINT_LOCK })
+        }
+        let count = t.lines.len()
+        for k in 0u64..count {
+            out.push(.Words { at: ui.Rect.new(c.x + 22.0, bottom - 22.0 - lh * (count - k).to_f32(), c.w - 36.0, lh), text: t.lines[k].clone(), font: name, ink, align: .Start })
+        }
+        out.push(.Badge { at: ui.Rect.new(c.x + 22.0, bottom - 18.0, c.w - 36.0, 18.0), letter: t.badge.clone(), text: t.browser.clone(), pt: 13.0, ink: quiet, align: .Start })
+    }
+    out
+}
+
+/// Small hats in boxes, six to a row. The name shows in a pink tag when the pointer is on one.
+fn print_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
+    let out: Vec<Paint> = []
+    let light = print_light(p)
+    for i in 0u64..tiles.len() {
+        let t = tiles[i]
+        let c = cells[i]
+        let shape = print_shape(i)
+        let empty = t.availability is .Empty
+        let box = ui.Rect.new(c.x + 3.0, c.y + 2.0, c.w - 6.0, c.h - 4.0)
+        let mid = c.x + c.w / 2.0
+        let ink = if t.highlighted { PRINT_INK } else { p.text }
+        if t.highlighted {
+            out.push(.Block { at: box, fill: .Some(PRINT_PINK), line: .Some(if light { PRINT_INK } else { 0xFFFFFFu32 }), width: 2.0, radius: 10.0 })
+            out.push(.Block { at: ui.Rect.new(mid - 7.0, box.y + box.h - 9.0, 14.0, 3.0), fill: .Some(PRINT_INK), line: .None, width: 0.0, radius: 1.5 })
+        } else if t.hovered {
+            out.push(.Block { at: box, fill: .Some(p.soft), line: .Some(p.quiet), width: 1.5, radius: 10.0 })
+        } else {
+            out.push(.Block { at: box, fill: .None, line: .Some(print_rule(light)), width: 1.0, radius: 10.0 })
+        }
+        let s = 44.0 / 120.0
+        let hx = mid - 22.0
+        let hy = box.y + 7.0
+        if empty {
+            out.push(.Picture { at: ui.Rect.new(mid - 19.0, hy - 1.0, 38.0, 34.6), picture: PRINT_MARKS + 6u64 })
+        } else {
+            let flat = if t.highlighted { PRINT_FLAT + shape } else { PRINT_HATS + shape * 2u64 }
+            out.push(.Picture { at: ui.Rect.new(hx + PRINT_VX * s, hy + PRINT_VY * s, PRINT_VW * s, PRINT_VH * s), picture: flat })
+            out.push(.Words { at: ui.Rect.new(hx + 60.0 * s - 12.0, hy + print_letter_y(shape) * s - 12.0, 24.0, 24.0), text: t.letter.clone(), font: Type { pt: 35.0 * s, weight: .Bold }, ink: print_letter(shape, light, t.highlighted), align: .Center })
+        }
+        if t.availability is .Blocked {
+            out.push(.Picture { at: ui.Rect.new(box.x + box.w - 16.0, box.y + 4.0, 13.0, 13.0), picture: PRINT_LOCK })
+        }
+        if t.number is .Some(k) {
+            out.push(.Words { at: ui.Rect.new(c.x, box.y + 37.0, c.w, 16.0), text: "${k}", font: Type { pt: 12.0, weight: .Bold }, ink: if empty { p.quiet } else { ink }, align: .Center })
+        }
+    }
+    // Last, so a neighbour's box does not cover the name.
+    for i in 0u64..tiles.len() {
+        for line in tiles[i].lines {
+            out.push(.Plate { at: ui.Rect.new(cells[i].x - 40.0, cells[i].y + 36.0, cells[i].w + 80.0, 20.0), text: line.clone(), font: Type { pt: 12.0, weight: .Semibold }, ink: p.on_mark, fill: p.mark, radius: 7.0 })
+        }
+    }
+    out
+}
+
+/// Three cells of the grid: the first chosen, a hat in each.
+fn print_preview(light: bool) -> svg.Surface {
+    let (card, rule, text) = if light { ("#F5F6F4", "#D9DDDA", "#10221C") } else { ("#141917", "#2E3230", "#F3F5F2") }
+    let ring = if light { "#10221C" } else { "#FFFFFF" }
+    let out = layer("<rect width='150' height='94' fill='${card}'/><rect x='12' y='10' width='46' height='7' rx='3.5' fill='${text}'/><rect x='64' y='11.5' width='26' height='4' rx='2' fill='${rule}'/><rect y='25' width='150' height='1' fill='${rule}'/><rect x='49' y='26' width='1' height='68' fill='${rule}'/><rect x='99' y='26' width='1' height='68' fill='${rule}'/><rect x='1.5' y='26.5' width='47.5' height='66' fill='#FF5F9A' stroke='${ring}' stroke-width='3'/>", 0.0, 0.0, PREVIEW.w, PREVIEW.h, PREVIEW.w, PREVIEW.h)
+    let names = "<rect x='8' y='80' width='28' height='5' rx='2.5' fill='#10221C'/><rect x='58' y='80' width='28' height='5' rx='2.5' fill='${text}'/><rect x='108' y='80' width='28' height='5' rx='2.5' fill='${text}'/>"
+    over(mut out, layer(names, 0.0, 0.0, PREVIEW.w, PREVIEW.h, PREVIEW.w, PREVIEW.h), 1.0)
+    for i in 0u64..3u64 {
+        let x = 7.0 + 50.0 * i.to_f32()
+        let on = i == 0u64
+        let turn = if on { "translate(${x} 34) scale(.3) rotate(-9 36 79) translate(1.9 -2.8)" } else { "translate(${x} 34) scale(.3)" }
+        over(mut out, print_hat_in(i, on, light, turn, 0.0, 0.0, PREVIEW.w, PREVIEW.h, PREVIEW.w, PREVIEW.h), 1.0)
+    }
+    mask(mut out, layer("<rect width='150' height='94' rx='12'/>", 0.0, 0.0, PREVIEW.w, PREVIEW.h, PREVIEW.w, PREVIEW.h), false)
+    over(mut out, layer("<rect x='.5' y='.5' width='149' height='93' rx='11.5' fill='none' stroke='#8A9892'/>", 0.0, 0.0, PREVIEW.w, PREVIEW.h, PREVIEW.w, PREVIEW.h), 1.0)
+    out
+}
+
+priv fn print_crown(i: u64) -> str {
+    match i {
+        0u64 => r#"M28 68C29 46 32 25 38 15C43 7 52 16 60 16C68 16 77 7 82 15C88 25 91 46 92 68Z"#
+        1u64 => r#"M56 17V13Q56 9 60 9H63Q67 9 67 13V16C94 17 117 32 113 50C110 63 90 66 62 66C34 66 10 64 8 51C5 33 30 17 57 17Z"#
+        2u64 => r#"M26 68C24 38 38 20 60 20C82 20 96 38 94 68Z"#
+        3u64 => r#"M8 32C8 20 36 11 60 11C84 11 112 20 112 32C112 41 97 48 93 54V66H27V54C23 48 8 41 8 32Z"#
+        4u64 => r#"M23 68C23 40 34 25 48 21V17Q48 11 54 11H66Q72 11 72 17V21C86 25 97 40 97 68Z"#
+        _ => r#"M33 66C31 38 40 20 60 20C80 20 89 38 87 66Z"#
+    }
+}
+
+priv fn print_brim(i: u64) -> str {
+    match i {
+        0u64 => r#"M7 54C28 59 92 59 113 54C119 53 120 61 114 65C94 79 26 79 6 65C0 61 1 53 7 54Z"#
+        1u64 => r#"M33 56H91Q96 56 96 61V68Q96 76 88 76H36Q28 76 28 68V61Q28 56 33 56Z"#
+        2u64 => r#"M29 56H91Q100 56 100 65V69Q100 78 91 78H29Q20 78 20 69V65Q20 56 29 56ZM60 3A11 11 0 1 1 59.9 3Z"#
+        3u64 => r#"M24 54H96Q99 54 99 57V65C106 70 104 80 92 80C76 73 44 73 28 80C14 80 14 70 21 65V57Q21 54 24 54Z"#
+        4u64 => r#"M15 60H105Q118 60 118 68T108 76H12Q2 76 2 69T15 60Z"#
+        _ => r#"M2 68C9 57 31 54 60 54C89 54 111 57 118 68C122 76 112 79 103 74C90 67 78 78 60 78C42 78 30 67 17 74C8 79 -2 76 2 68Z"#
+    }
+}
+
+/// The outlines of crown and brim cut into dashes, because Blood's SVG has none.
+priv fn print_dashes(i: u64) -> str {
+    match i {
+        0u64 => "M28.1 66L28.2 64.1L28.3 62.1M28.6 58.2L28.7 56.2L28.9 54.3M29.3 50.3L29.5 48.4L29.7 46.4M30.3 42.5L30.5 40.6L30.9 38.6M31.5 34.8L31.9 32.8L32.3 30.9M33.3 27.1L33.8 25.2L34.4 23.3M35.7 19.6L36.5 17.8L37.4 16M39.8 13L41.5 12L43.4 11.7M47.3 12.3L49.2 13L51 13.6M54.7 15L56.6 15.5L58.5 15.9M62.5 15.7L64.4 15.3L66.2 14.7M69.9 13.3L71.8 12.6L73.7 12.1M77.6 11.8L79.4 12.4L80.9 13.6M83.1 17L83.9 18.7L84.6 20.6M85.9 24.3L86.5 26.2L87 28.1M87.9 31.9L88.3 33.8L88.6 35.8M89.3 39.6L89.6 41.6L89.9 43.5M90.4 47.4L90.6 49.4L90.8 51.4M91.2 55.3L91.3 57.2L91.5 59.2M91.7 63.1L91.9 65.1L92 67.1M89 68L87 68L85.1 68M81.1 68L79.2 68L77.2 68M73.3 68L71.3 68L69.3 68M65.4 68L63.4 68L61.5 68M57.5 68L55.6 68L53.6 68M49.6 68L47.7 68L45.7 68M41.8 68L39.8 68L37.8 68M33.9 68L31.9 68L30 68M9 54.4L10.9 54.8L12.9 55.1M16.9 55.6L18.9 55.9L20.9 56.1M24.9 56.5L26.9 56.6L28.9 56.8M32.9 57L35 57.1L37 57.2M41 57.4L43 57.5L45 57.5M49 57.6L51 57.7L53 57.7M57.1 57.7L59.1 57.7L61.1 57.7M65.1 57.7L67.1 57.7L69.1 57.7M73.2 57.6L75.2 57.5L77.2 57.5M81.2 57.3L83.2 57.2L85.2 57.1M89.2 56.9L91.2 56.8L93.2 56.6M97.2 56.3L99.3 56.1L101.3 55.9M105.2 55.4L107.2 55.1L109.2 54.8M113.2 54L115.2 54.1L116.9 55.1M118 58.8L117.5 60.7L116.6 62.5M113.6 65.2L111.9 66.2L110.2 67.2M106.5 68.8L104.6 69.5L102.7 70.2M98.8 71.2L96.9 71.8L94.9 72.2M91 73L89 73.3L87 73.6M83 74.1L81 74.4L79 74.6M75 74.9L73 75.1L71 75.2M67 75.4L64.9 75.4L62.9 75.5M58.9 75.5L56.9 75.5L54.9 75.4M50.9 75.3L48.9 75.2L46.9 75.1M42.8 74.7L40.8 74.6L38.8 74.4M34.8 73.9L32.9 73.6L30.9 73.3M26.9 72.5L24.9 72.1L23 71.7M19.1 70.7L17.2 70.1L15.3 69.4M11.5 68L9.7 67.1L7.9 66.2M4.6 63.9L3.3 62.4L2.4 60.6M2.2 56.6L3.2 54.9L5 54"
+        1u64 => "M56 15L56 13L56.3 11.1M59.5 9L61.5 9L63.5 9M66.7 11L67 13L67 15M69.9 16.2L71.9 16.4L73.9 16.6M77.8 17.2L79.8 17.6L81.7 18M85.6 19L87.5 19.7L89.4 20.3M93.1 21.8L94.9 22.7L96.6 23.6M100.1 25.6L101.7 26.7L103.3 27.9M106.3 30.5L107.7 32L108.9 33.5M111.1 36.9L111.9 38.7L112.6 40.6M113.4 44.5L113.4 46.4L113.2 48.4M112.2 52.3L111.3 54L110.1 55.6M107.2 58.3L105.5 59.4L103.8 60.4M100.1 61.9L98.2 62.5L96.3 63M92.4 63.9L90.4 64.2L88.5 64.5M84.5 65L82.5 65.2L80.5 65.4M76.6 65.6L74.6 65.7L72.6 65.8M68.6 65.9L66.6 66L64.6 66M60.6 66L58.6 66L56.6 66M52.7 65.9L50.7 65.9L48.7 65.8M44.7 65.6L42.7 65.5L40.7 65.4M36.7 65.1L34.8 64.9L32.8 64.6M28.8 64.1L26.9 63.7L24.9 63.3M21.1 62.3L19.2 61.7L17.3 60.9M13.8 59.1L12.2 57.9L10.7 56.6M8.6 53.2L8.1 51.3L7.8 49.3M8 45.3L8.4 43.4L9 41.5M10.7 37.9L11.8 36.2L13 34.7M15.7 31.7L17.2 30.4L18.7 29.1M22 26.8L23.7 25.7L25.4 24.8M29 23L30.8 22.2L32.6 21.5M36.4 20.1L38.3 19.6L40.2 19.1M44.1 18.2L46.1 17.9L48.1 17.6M52 17.2L54 17.1L56 17M35 56L37 56L38.9 56M42.9 56L44.9 56L46.8 56M50.8 56L52.8 56L54.8 56M58.7 56L60.7 56L62.7 56M66.6 56L68.6 56L70.6 56M74.5 56L76.5 56L78.5 56M82.5 56L84.4 56L86.4 56M90.4 56L92.3 56.1L94.2 56.8M96 60.2L96 62.1L96 64.1M96 68.1L95.8 70L95.3 72M92.8 74.9L91 75.6L89 75.9M85.1 76L83.1 76L81.1 76M77.2 76L75.2 76L73.2 76M69.2 76L67.3 76L65.3 76M61.3 76L59.4 76L57.4 76M53.4 76L51.4 76L49.5 76M45.5 76L43.5 76L41.5 76M37.6 76L35.6 76L33.6 75.8M30.1 74.1L29 72.5L28.3 70.7M28 66.7L28 64.8L28 62.8M28.3 58.9L29.3 57.2L31 56.3"
+        2u64 => "M25.9 66L25.8 64L25.8 61.9M26 57.9L26.1 55.9L26.3 53.9M27 49.9L27.4 47.9L27.9 46M29.1 42.1L29.8 40.2L30.7 38.4M32.6 34.9L33.7 33.2L34.9 31.6M37.6 28.6L39.2 27.2L40.7 26M44.1 23.8L45.9 22.9L47.8 22.1M51.7 21L53.6 20.5L55.6 20.3M59.7 20L61.7 20.1L63.7 20.2M67.7 20.8L69.6 21.3L71.6 21.9M75.3 23.5L77 24.5L78.7 25.6M81.9 28.1L83.3 29.6L84.6 31.1M87 34.3L88.1 36L89 37.8M90.7 41.5L91.3 43.4L91.9 45.3M92.9 49.3L93.3 51.2L93.6 53.2M94 57.2L94.1 59.3L94.2 61.3M94.1 65.3L94 67.3L92.6 68M88.6 68L86.6 68L84.6 68M80.5 68L78.5 68L76.5 68M72.4 68L70.4 68L68.4 68M64.4 68L62.4 68L60.3 68M56.3 68L54.3 68L52.3 68M48.2 68L46.2 68L44.2 68M40.1 68L38.1 68L36.1 68M32.1 68L30 68L28 68M31 56L33 56L34.9 56M38.9 56L40.9 56L42.9 56M46.8 56L48.8 56L50.8 56M54.8 56L56.8 56L58.7 56M62.7 56L64.7 56L66.7 56M70.6 56L72.6 56L74.6 56M78.6 56L80.6 56L82.5 56M86.5 56L88.5 56L90.5 56M94.4 56.4L96.2 57.2L97.8 58.3M99.6 61.8L99.9 63.8L100 65.7M100 69.7L99.7 71.7L99.2 73.6M96.7 76.6L94.9 77.4L93 77.9M89 78L87 78L85.1 78M81.1 78L79.1 78L77.1 78M73.2 78L71.2 78L69.2 78M65.2 78L63.2 78L61.3 78M57.3 78L55.3 78L53.3 78M49.4 78L47.4 78L45.4 78M41.4 78L39.4 78L37.5 78M33.5 78L31.5 78L29.5 78M25.6 77.6L23.8 76.8L22.2 75.7M20.4 72.2L20.1 70.2L20 68.3M20 64.3L20.3 62.3L20.8 60.4M23.3 57.4L25.1 56.6L27 56.1M70.8 15.9L70.3 17.8L69.5 19.5M67 22.4L65.5 23.5L63.8 24.3M60 25L58.1 24.8L56.2 24.3M53 22.4L51.6 21L50.5 19.5M49.2 15.9L49 14L49.2 12.1M50.5 8.5L51.6 7L53 5.6M56.2 3.7L58.1 3.2L60 3M63.8 3.7L65.5 4.5L67 5.6M69.5 8.5L70.3 10.2L70.8 12.1"
+        3u64 => "M8.3 30L9 28.2L10 26.5M12.7 23.7L14.3 22.5L15.9 21.4M19.4 19.4L21.2 18.6L23 17.8M26.7 16.4L28.6 15.8L30.4 15.2M34.3 14.2L36.2 13.7L38.1 13.3M42 12.6L44 12.3L45.9 12M49.8 11.5L51.8 11.3L53.8 11.2M57.7 11L59.7 11L61.7 11M65.6 11.2L67.6 11.3L69.6 11.5M73.5 11.9L75.4 12.2L77.4 12.5M81.3 13.2L83.2 13.6L85.1 14M89 15L90.9 15.6L92.7 16.2M96.4 17.6L98.3 18.3L100.1 19.2M103.5 21.1L105.2 22.1L106.8 23.3M109.6 26.1L110.7 27.7L111.5 29.5M111.9 33.4L111.3 35.3L110.5 37M108.1 40.2L106.7 41.6L105.3 43M102.3 45.5L100.8 46.8L99.2 48M96.2 50.6L94.8 51.9L93.5 53.4M93 57.2L93 59.2L93 61.1M93 65.1L91.9 66L89.9 66M86 66L84 66L82 66M78.1 66L76.1 66L74.1 66M70.2 66L68.2 66L66.2 66M62.3 66L60.3 66L58.3 66M54.4 66L52.4 66L50.4 66M46.5 66L44.5 66L42.5 66M38.6 66L36.6 66L34.6 66M30.7 66L28.7 66L27 65.7M27 61.8L27 59.8L27 57.8M26.9 53.9L25.7 52.4L24.3 51M21.2 48.4L19.7 47.2L18.2 45.9M15.1 43.4L13.7 42L12.3 40.6M9.8 37.5L8.9 35.8L8.3 34M26 54L28.1 54L30.1 54M34.2 54L36.2 54L38.2 54M42.3 54L44.3 54L46.3 54M50.4 54L52.4 54L54.5 54M58.5 54L60.6 54L62.6 54M66.6 54L68.7 54L70.7 54M74.8 54L76.8 54L78.8 54M82.9 54L84.9 54L86.9 54M91 54L93 54L95.1 54M98.6 55.3L99 57.3L99 59.3M99 63.4L99.3 65.3L100.8 66.6M102.8 70.2L103 72.2L102.7 74.2M100.4 77.5L98.7 78.6L96.8 79.3M92.8 80L90.9 79.6L89 78.8M85.1 77.7L83.1 77.2L81.2 76.7M77.2 76L75.2 75.7L73.1 75.5M69.1 75.1L67.1 75L65 74.9M61 74.8L59 74.8L56.9 74.8M52.9 75L50.8 75.1L48.8 75.3M44.8 75.7L42.8 76L40.8 76.4M36.8 77.2L34.8 77.7L32.9 78.2M29 79.6L27.1 80L25.1 79.8M21.1 78.9L19.3 77.9L17.8 76.6M16.4 72.9L16.7 70.9L17.4 69M19.9 65.8L21 64.3L21 62.3M21 58.2L21.1 56.2L22.1 54.5"
+        4u64 => "M23 66L23.1 63.9L23.2 61.9M23.5 57.9L23.8 55.8L24.1 53.8M24.9 49.8L25.3 47.9L25.9 45.9M27.2 42L27.9 40.1L28.8 38.3M30.7 34.7L31.8 33L33 31.4M35.7 28.3L37.2 26.9L38.8 25.7M42.2 23.4L44 22.5L45.9 21.7M48 19.2L48 17.2L48.2 15.1M50.4 11.9L52.3 11.2L54.3 11M58.4 11L60.4 11L62.4 11M66.5 11L68.5 11.3L70.3 12.3M71.9 15.9L72 17.9L72 20M74.9 22L76.7 22.8L78.5 23.8M81.8 26.1L83.4 27.5L84.8 28.9M87.4 32L88.6 33.7L89.7 35.4M91.5 39L92.4 40.9L93.1 42.8M94.3 46.6L94.9 48.6L95.3 50.6M96 54.6L96.3 56.6L96.5 58.6M96.8 62.7L96.9 64.7L97 66.7M94.2 68L92.2 68L90.1 68M86.1 68L84 68L82 68M77.9 68L75.9 68L73.8 68M69.8 68L67.7 68L65.7 68M61.6 68L59.6 68L57.6 68M53.5 68L51.5 68L49.4 68M45.4 68L43.3 68L41.3 68M37.2 68L35.2 68L33.2 68M29.1 68L27.1 68L25 68M17 60L19 60L21 60M25 60L27 60L29.1 60M33.1 60L35.1 60L37.1 60M41.1 60L43.1 60L45.1 60M49.1 60L51.1 60L53.1 60M57.2 60L59.2 60L61.2 60M65.2 60L67.2 60L69.2 60M73.2 60L75.2 60L77.2 60M81.3 60L83.3 60L85.3 60M89.3 60L91.3 60L93.3 60M97.3 60L99.3 60L101.3 60M105.3 60L107.4 60.1L109.3 60.3M113.2 61.3L115 62.2L116.5 63.5M117.9 67.2L117.9 69.2L117.5 71.1M115.1 74.3L113.3 75.2L111.4 75.7M107.4 76L105.4 76L103.4 76M99.3 76L97.3 76L95.3 76M91.3 76L89.3 76L87.3 76M83.3 76L81.3 76L79.3 76M75.3 76L73.2 76L71.2 76M67.2 76L65.2 76L63.2 76M59.2 76L57.2 76L55.2 76M51.2 76L49.2 76L47.1 76M43.1 76L41.1 76L39.1 76M35.1 76L33.1 76L31.1 76M27.1 76L25.1 76L23.1 76M19 76L17 76L15 76M11 76L9 75.8L7 75.4M3.6 73.5L2.5 71.8L2.1 69.8M2.8 65.9L4 64.3L5.5 63.1M9.1 61.4L11.1 60.8L13 60.4"
+        _ => "M32.9 64L32.8 62L32.8 60M32.8 56L32.8 54L33 52M33.4 48.1L33.7 46.1L34.1 44.2M35.1 40.3L35.7 38.4L36.4 36.5M38 32.9L39.1 31.2L40.2 29.5M42.8 26.5L44.3 25.2L45.9 24M49.4 22.1L51.2 21.4L53.2 20.8M57.1 20.1L59.1 20L61.1 20M65 20.4L67 20.9L68.9 21.4M72.5 23L74.2 24.1L75.8 25.3M78.7 28.1L79.9 29.6L81 31.3M82.9 34.8L83.7 36.6L84.4 38.5M85.5 42.3L85.9 44.3L86.3 46.2M86.8 50.2L87 52.2L87.2 54.2M87.3 58.2L87.2 60.2L87.2 62.2M86.9 66L84.9 66L82.9 66M78.9 66L76.9 66L74.9 66M70.9 66L68.9 66L66.9 66M62.9 66L60.9 66L58.9 66M54.9 66L52.9 66L51 66M47 66L45 66L43 66M39 66L37 66L35 66M3.2 66.4L4.6 64.9L6.1 63.6M9.4 61.5L11.2 60.6L13.1 59.8M16.8 58.4L18.8 57.9L20.7 57.4M24.6 56.5L26.6 56.2L28.6 55.8M32.5 55.3L34.5 55.1L36.5 54.9M40.5 54.6L42.5 54.5L44.5 54.4M48.5 54.2L50.5 54.1L52.5 54.1M56.5 54L58.5 54L60.5 54M64.5 54L66.5 54.1L68.5 54.1M72.5 54.2L74.5 54.3L76.5 54.4M80.5 54.7L82.5 54.8L84.5 55M88.5 55.4L90.5 55.7L92.5 56M96.4 56.7L98.4 57.1L100.3 57.6M104.2 58.7L106 59.4L107.9 60.1M111.5 62L113.1 63.1L114.7 64.3M117.4 67.2L118.4 69L118.9 70.9M117.6 74.5L115.9 75.6L114 76.2M110 76.3L108.1 76L106.1 75.4M102.5 73.8L100.7 72.9L98.8 72.3M94.8 71.7L92.8 71.7L90.8 71.8M86.9 72.5L84.9 73L83 73.5M79.1 74.6L77.2 75.1L75.3 75.7M71.4 76.6L69.4 77L67.5 77.4M63.5 77.8L61.5 78L59.5 78M55.5 77.8L53.5 77.5L51.5 77.2M47.6 76.4L45.7 75.9L43.7 75.4M39.9 74.3L37.9 73.7L36 73.2M32.1 72.3L30.1 72L28.1 71.8M24.2 71.8L22.2 72.1L20.2 72.6M16.6 74.2L14.8 75.1L12.9 75.7M8.9 76.4L6.9 76.4L5 76M1.8 73.7L1.1 71.9L1.3 69.9"
+    }
 }

@@ -1,7 +1,379 @@
 namespace hatpeg
 
-// Signs: not drawn yet. It looks like Pegs until it is.
+// Signs: the link is a yellow road sign, and its road bends into the chosen exit. The shapes and colours
+// come from the approved design.
+
+priv const SIGNS_W: f32 = 620.0
+priv const SIGNS_SIDE: f32 = 70.0
+priv const SIGNS_TOP: f32 = 36.0
+priv const SIGNS_BELOW: f32 = 80.0
+/// The sign is 74 high and starts 10 into the card.
+priv const SIGNS_SIGN_BOTTOM: f32 = 84.0
+priv const SIGNS_ROW_X: f32 = 106.0
+priv const SIGNS_TRUNK: f32 = 52.0
+priv const SIGNS_TILE: f32 = 13.0
+
+priv const SIGNS_NAME: Type = Type { pt: 18.0, weight: .Bold }
+priv const SIGNS_NUMBER: Type = Type { pt: 22.0, weight: .Bold }
 
 pub fn signs() -> Theme {
-    Theme { id: "signs", name: "Signs", ..pegs() }
+    Theme {
+        id: "signs"
+        name: "Signs"
+        name_font: SIGNS_NAME
+        name_width: 250.0
+        name_lines: 1
+        dark: Palette { card: 0x171A1D, text: 0xF7F9F8, quiet: 0xA9B2B6, soft: 0x2E3438, mark: 0xFFD21F, on_mark: 0x14171A, tick: 0xFFD21F, on_tick: 0x14171A, accent: 0xFFD21F, on_accent: 0x14171A, header: .Some(signs_sign_surface()) }
+        light: Palette { card: 0xF4F6F5, text: 0x14171A, quiet: 0x515A5E, soft: 0xDCE1E0, mark: 0xFFD21F, on_mark: 0x14171A, tick: 0xFFD21F, on_tick: 0x14171A, accent: 0x14171A, on_accent: 0xFFD21F, header: .Some(signs_sign_surface()) }
+        plan: signs_plan
+        back: signs_back
+        pictures: signs_pictures
+        paint: signs_paint
+        strip: signs_strip
+        strip_pictures: signs_strip_pictures
+        mark: signs_mark
+        preview: signs_preview
+    }
+}
+
+/// The address lies on the yellow sign. The quiet colour is the ink at 74 percent, flattened.
+priv fn signs_sign_surface() -> Surface {
+    Surface { card: 0xFFD21F, text: 0x14171A, quiet: 0x51481B, soft: 0xE5B800 }
+}
+
+/// Lower rows keep twelve profiles on one screen.
+priv fn signs_row_h(count: u64) -> f32 { if count <= 6u64 { 56.0 } else if count <= 9u64 { 46.0 } else { 38.0 } }
+
+/// One column. The width does not change, whatever there is to say.
+fn signs_plan(room: Room) -> Plan {
+    let count = room.count
+    let row_h = signs_row_h(count)
+    let card = ui.Rect.new(SIGNS_SIDE, SIGNS_TOP, SIGNS_W, 162.0 + room.top + room.bottom + row_h * count.to_f32())
+    let places: Vec<ui.Rect> = []
+    for i in 0u64..count {
+        places.push(ui.Rect.new(card.x + SIGNS_ROW_X, card.y + 94.0 + room.top + row_h * i.to_f32(), card.w - 116.0, row_h))
+    }
+    Plan {
+        size: ui.Size { w: card.w + 2.0 * SIGNS_SIDE, h: card.h + SIGNS_TOP + SIGNS_BELOW }
+        card
+        header: ui.Rect.new(card.x + 32.0, card.y + 29.0, card.w - 64.0, 36.0)
+        footer: ui.Rect.new(card.x + 26.0, card.y + card.h - 56.0, card.w - 52.0, 46.0)
+        top: ui.Rect.new(card.x + 100.0, card.y + 88.0, card.w - 124.0, room.top)
+        bottom: ui.Rect.new(card.x + 26.0, card.y + card.h - 62.0 - room.bottom, card.w - 52.0, room.bottom)
+        places: move places
+        columns: 1
+    }
+}
+
+// Picture numbers.
+priv const SIGNS_SIGN: u64 = 1
+priv const SIGNS_STEM: u64 = 2
+priv const SIGNS_ELBOW: u64 = 3
+priv const SIGNS_PLAIN: u64 = 6
+priv const SIGNS_INVERTED: u64 = 12
+priv const SIGNS_LOCK: u64 = 18
+priv const SIGNS_SLOT: u64 = 19
+priv const SIGNS_MARKS: u64 = 22
+
+fn signs_pictures(light: bool) -> Vec<svg.Surface> {
+    let out: Vec<svg.Surface> = [signs_sign_picture(), signs_stem(light), signs_elbow(light, 0u64), signs_elbow(light, 1u64), signs_elbow(light, 2u64)]
+    for i in 0u64..6u64 {
+        out.push(signs_shield(i, false, light))
+    }
+    for i in 0u64..6u64 {
+        out.push(signs_shield(i, true, light))
+    }
+    out.push(signs_lock())
+    out.push(signs_slot(40.0))
+    out.push(signs_slot(30.0))
+    out.push(signs_slot(22.0))
+    out
+}
+
+/// The second six start one shape further on, so equal ones do not stand above each other. A profile keeps
+/// its shape however many there are.
+priv fn signs_shape_at(i: u64) -> u64 { (i + i / 6u64) % 6u64 }
+
+/// A sign's colour and the colour of what is written on it.
+priv fn signs_colours(shape: u64) -> (u32, u32) {
+    match shape {
+        0u64 => (0x0B7A43u32, 0xFFFFFFu32)
+        1u64 => (0xFF8F26u32, 0x14171Au32)
+        2u64 => (0x1F5FD6u32, 0xFFFFFFu32)
+        3u64 => (0x23BFC0u32, 0x14171Au32)
+        4u64 => (0x69727Au32, 0xFFFFFFu32)
+        _ => (0xF7F9F8u32, 0x14171Au32)
+    }
+}
+
+/// The number on a chosen row when paused: the writing 30 percent of the way to the row.
+priv fn signs_paused(shape: u64) -> u32 {
+    match shape {
+        0u64 => 0xB6D7C7u32
+        1u64 => 0x5A3B1Eu32
+        2u64 => 0xBCCFF3u32
+        3u64 => 0x18494Cu32
+        4u64 => 0xD2D5D7u32
+        _ => 0x585B5Du32
+    }
+}
+
+priv fn signs_hex(c: u32) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = "#"
+    let unit: u32 = 1048576u32
+    for _k in 0u64..6u64 {
+        let n = ((c / unit) % 16u32).to_u64()
+        out.push(digits[n..n + 1u64])
+        unit = unit / 16u32
+    }
+    out
+}
+
+priv fn signs_outline(i: u64) -> str {
+    match i {
+        0u64 => r#"M4 6.5Q12 7.5 20 2.5Q28 7.5 36 6.5V20C36 29 29 35 20 38.5C11 35 4 29 4 20Z"#
+        1u64 => r#"M17.2 2.8Q20 .2 22.8 2.8L37.2 17.2Q39.8 20 37.2 22.8L22.8 37.2Q20 39.8 17.2 37.2L2.8 22.8Q.2 20 2.8 17.2Z"#
+        2u64 => r#"M20 1.8A18.2 18.2 0 1 1 20 38.2A18.2 18.2 0 1 1 20 1.8Z"#
+        3u64 => r#"M11.5 3H28.5Q30.5 3 31.5 4.7L38.6 18.2Q39.5 20 38.6 21.8L31.5 35.3Q30.5 37 28.5 37H11.5Q9.5 37 8.5 35.3L1.4 21.8Q.5 20 1.4 18.2L8.5 4.7Q9.5 3 11.5 3Z"#
+        4u64 => r#"M7 3H33Q37 3 37 7V33Q37 37 33 37H7Q3 37 3 33V7Q3 3 7 3Z"#
+        _ => r#"M6 5H34Q39 5 39 10V30Q39 35 34 35H6Q1 35 1 30V10Q1 5 6 5Z"#
+    }
+}
+
+/// A sign on a 40 grid, without its letter. Inverted is for the chosen row, which has the profile's colour.
+priv fn signs_shield_body(i: u64, inverted: bool, light: bool) -> str {
+    let (colour, on) = signs_colours(i)
+    let fill = signs_hex(if inverted { on } else { colour })
+    let line = signs_hex(if inverted { colour } else { on })
+    let p = signs_outline(i)
+    // Light Safari would melt into the card.
+    let edge = if light && i == 5u64 && !inverted { " stroke='#A6A8A8' stroke-width='1.2'" } else { "" }
+    let bar = if i == 5u64 { "<path d='M4.5 14.2H35.5' stroke='${line}' stroke-width='1.9'/>" } else { "" }
+    "<path d='${p}' fill='${fill}'${edge}/><path d='${p}' transform='translate(20 20) scale(.83) translate(-20 -20)' fill='none' stroke='${line}' stroke-width='2'/>${bar}"
+}
+
+priv fn signs_shield(i: u64, inverted: bool, light: bool) -> svg.Surface {
+    layer(signs_shield_body(i, inverted, light), 0.0, 0.0, 40.0, 40.0, 40.0, 40.0)
+}
+
+/// The yellow plate with its line set in from the edge.
+priv fn signs_sign_picture() -> svg.Surface {
+    layer("<rect width='600' height='74' rx='15' fill='#FFD21F'/><rect x='5' y='5' width='590' height='64' rx='10' fill='none' stroke='#14171A' stroke-width='2'/>", 0.0, 0.0, 600.0, 74.0, 600.0, 74.0)
+}
+
+/// A piece of the road going down: yellow with one dash. Laid end to end, so its dash and gap repeat.
+priv fn signs_stem(light: bool) -> svg.Surface {
+    let case = if light { "<rect x='3' width='18' height='13' fill='#14171A'/>" } else { "" }
+    layer("${case}<rect x='5' width='14' height='13' fill='#FFD21F'/><rect x='11' width='2' height='7' fill='#14171A'/>", 0.0, 0.0, 24.0, 13.0, 24.0, 13.0)
+}
+
+/// The road turning right into the row, with its arrow. `tier` is the row's size. The dashes are cut by
+/// hand: Blood's SVG has none.
+priv fn signs_elbow(light: bool, tier: u64) -> svg.Surface {
+    let r: f32 = if tier == 0u64 { 20.0 } else if tier == 1u64 { 16.0 } else { 13.0 }
+    let mid = 2.0 + r
+    let d = "M12 0V2Q12 ${mid} ${12.0 + r} ${mid}H44"
+    let head = "M44 ${mid - 16.5}L61 ${mid}L44 ${mid + 16.5}Z"
+    let case = if light { "<path d='${d}' fill='none' stroke='#14171A' stroke-width='18'/><path d='${head}' fill='#14171A' stroke='#14171A' stroke-width='4' stroke-linejoin='miter'/>" } else { "" }
+    let dashes = match tier {
+        0u64 => "M12.0 2.0L12.0 3.2L12.1 4.3L12.2 5.5L12.3 6.7L12.5 7.8L12.7 8.9M15.0 14.5L15.7 15.4L16.4 16.3L17.2 17.2L18.1 18.0L19.0 18.7L20.0 19.3M25.6 21.4L26.7 21.6L27.9 21.8L29.0 21.9L30.2 22.0L31.4 22.0L32.5 22.0M38.5 22.0L42.0 22.0"
+        1u64 => "M12.0 2.0L12.0 3.2L12.1 4.3L12.2 5.5L12.4 6.6L12.6 7.8L13.0 8.9M16.0 14.0L16.9 14.8L17.8 15.5L18.8 16.1L19.9 16.6L21.0 17.0L22.1 17.3M28.0 18.0L35.0 18.0M41.0 18.0L42.0 18.0"
+        _ => "M12.0 2.0L12.0 3.2L12.1 4.3L12.3 5.5L12.5 6.6L12.8 7.7L13.3 8.8M17.2 13.2L18.2 13.8L19.3 14.2L20.4 14.5L21.6 14.7L22.7 14.9L23.9 15.0M29.9 15.0L36.9 15.0"
+    }
+    layer("${case}<path d='${d}' fill='none' stroke='#FFD21F' stroke-width='14'/><path d='${head}' fill='#FFD21F'/><path d='${dashes}' fill='none' stroke='#14171A' stroke-width='2'/>", 0.0, 0.0, 70.0, mid + 19.0, 70.0, mid + 19.0)
+}
+
+/// For a browser whose folder macOS hides.
+priv fn signs_lock() -> svg.Surface {
+    layer("<circle cx='11' cy='11' r='10.5' fill='#FFD21F'/><circle cx='11' cy='11' r='10' fill='none' stroke='#14171A' stroke-width='1'/><path d='M7.8 10V7.800A3.200 3.200 0 0 1 14.200 7.800V10' fill='none' stroke='#14171A' stroke-width='1.700'/><rect x='6.200' y='9.600' width='9.600' height='7' rx='1.700' fill='#14171A'/>", 0.0, 0.0, 22.0, 22.0, 22.0, 22.0)
+}
+
+/// A dashed frame, cut by hand. Its corners are solid.
+priv fn signs_frame(w: f32, h: f32, r: f32) -> str {
+    let d = "M0 ${r}A${r} ${r} 0 0 1 ${r} 0M${w - r} 0A${r} ${r} 0 0 1 ${w} ${r}M${w} ${h - r}A${r} ${r} 0 0 1 ${w - r} ${h}M${r} ${h}A${r} ${r} 0 0 1 0 ${h - r}"
+    let x = r + 4.0
+    while x + 6.0 <= w - r - 2.0 {
+        d.push("M${x} 0h6M${x} ${h}h6")
+        x += 12.0
+    }
+    let y = r + 4.0
+    while y + 6.0 <= h - r - 2.0 {
+        d.push("M0 ${y}v6M${w} ${y}v6")
+        y += 12.0
+    }
+    d
+}
+
+/// The place of a profile that is gone: an empty frame where its row would be.
+priv fn signs_slot(h: f32) -> svg.Surface {
+    let w = 440.0
+    layer("<g transform='translate(1 1)'><path d='${signs_frame(w - 2.0, h - 2.0, h / 4.0)}' fill='none' stroke='#77838A' stroke-width='2'/></g>", 0.0, 0.0, w, h, w, h)
+}
+
+/// Lower rows turn tighter, or the grey turns would crowd each other.
+priv fn signs_bend(h: f32) -> f32 { if h >= 56.0 { 20.0 } else if h >= 46.0 { 16.0 } else { 13.0 } }
+
+priv fn signs_tier(h: f32) -> u64 { if h >= 56.0 { 0u64 } else if h >= 46.0 { 1u64 } else { 2u64 } }
+
+fn signs_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<Paint> {
+    let out: Vec<Paint> = [.Picture { at: ui.Rect.new(0.0, 0.0, plan.size.w, plan.size.h), picture: 0u64 }]
+    let chosen: Option<u64> = .None
+    for i in 0u64..tiles.len() {
+        if tiles[i].highlighted && !(tiles[i].availability is .Empty) {
+            chosen = .Some(i)
+        }
+    }
+    // The road leaves the sign and turns into the chosen row. The sign goes over its top end.
+    let top = plan.card.y + SIGNS_SIGN_BOTTOM
+    let rx = plan.card.x + 40.0
+    let end = match chosen { .Some(i) => plan.places[i].y + plan.places[i].h / 2.0 - signs_bend(plan.places[i].h), .None => top + 36.0 }
+    let y = end
+    while y > top {
+        y -= SIGNS_TILE
+        out.push(.Picture { at: ui.Rect.new(rx, y, 24.0, SIGNS_TILE), picture: SIGNS_STEM })
+    }
+    if chosen is .Some(i) {
+        let tier = signs_tier(plan.places[i].h)
+        out.push(.Picture { at: ui.Rect.new(rx, end - 2.0, 70.0, signs_bend(plan.places[i].h) + 21.0), picture: SIGNS_ELBOW + tier })
+    }
+    out.push(.Picture { at: ui.Rect.new(plan.card.x + 10.0, plan.card.y + 10.0, 600.0, 74.0), picture: SIGNS_SIGN })
+    for i in 0u64..tiles.len() {
+        let t = tiles[i]
+        let at = plan.places[i]
+        let shape = signs_shape_at(i)
+        let (colour, on) = signs_colours(shape)
+        let empty = t.availability is .Empty
+        let lit = t.highlighted && !empty
+        let cy = at.y + at.h / 2.0
+        if lit {
+            out.push(.Block { at: ui.Rect.new(at.x, at.y + 1.0, at.w, at.h - 2.0), fill: .Some(colour), line: .None, width: 0.0, radius: 13.0 })
+            out.push(.Block { at: ui.Rect.new(at.x + 4.0, at.y + 5.0, at.w - 8.0, at.h - 10.0), fill: .None, line: .Some(on), width: 2.0, radius: 9.0 })
+        } else if t.hovered && !empty {
+            out.push(.Block { at: ui.Rect.new(at.x, at.y + 1.0, at.w, at.h - 2.0), fill: .Some(p.soft), line: .None, width: 0.0, radius: 13.0 })
+        }
+        if t.number is .Some(n) {
+            let ink = if lit { if paused { signs_paused(shape) } else { on } } else if paused || empty { p.quiet } else { p.text }
+            out.push(.Words { at: ui.Rect.new(at.x, at.y, 56.0, at.h), text: "${n}", font: SIGNS_NUMBER, ink, align: .Center })
+        }
+        if empty {
+            let slot = ui.Rect.new(at.x + 56.0, at.y + 8.0, at.w - 64.0, at.h - 16.0)
+            out.push(.Picture { at: slot, picture: SIGNS_SLOT + signs_tier(at.h) })
+            out.push(.Words { at: slot, text: "Empty", font: Type { pt: 15.0, weight: .Semibold }, ink: p.quiet, align: .Center })
+            // The road stops short, with a bar across it.
+            out.push(.Block { at: ui.Rect.new(plan.card.x + 78.0, cy - 6.0, 22.0, 12.0), fill: .Some(p.card), line: .None, width: 0.0, radius: 0.0 })
+            out.push(.Block { at: ui.Rect.new(plan.card.x + 72.0, cy - 13.0, 6.0, 26.0), fill: .Some(p.text), line: .None, width: 0.0, radius: 0.0 })
+            continue
+        }
+        let s = if at.h >= 56.0 { 40.0 } else if at.h >= 46.0 { 34.0 } else { 30.0 }
+        let sx = at.x + 56.0 + (40.0 - s) / 2.0
+        let shield = ui.Rect.new(sx, cy - s / 2.0, s, s)
+        out.push(.Picture { at: shield, picture: if lit { SIGNS_INVERTED + shape } else { SIGNS_PLAIN + shape } })
+        out.push(.Words { at: shield, text: t.letter.clone(), font: Type { pt: s / 2.0, weight: .Bold }, ink: if lit { colour } else { on }, align: .Center })
+        if t.availability is .Blocked {
+            out.push(.Picture { at: ui.Rect.new(sx + s - 9.0, cy + s / 2.0 - 13.0, 15.0, 15.0), picture: SIGNS_LOCK })
+        }
+        for k in 0u64..t.lines.len() {
+            out.push(.Words { at: ui.Rect.new(at.x + 110.0, at.y + 20.0 * k.to_f32(), 252.0, at.h), text: t.lines[k].clone(), font: SIGNS_NAME, ink: if lit { on } else { p.text }, align: .Start })
+        }
+        out.push(.Badge { at: ui.Rect.new(at.x + at.w - 150.0, at.y, 130.0, at.h), letter: t.badge.clone(), text: t.browser.clone(), pt: 13.0, ink: if lit { on } else { p.quiet }, align: .End })
+    }
+    out
+}
+
+/// The card, and the grey road: one lane down the side and a turn into every row.
+fn signs_back(plan: Plan, light: bool) -> svg.Surface {
+    let out = card_back(plan, light, if light { "#F4F6F5" } else { "#171A1D" }, 24.0)
+    let lane = if light { "#C3CBCB" } else { "#3D454A" }
+    let road = ""
+    let last: f32 = 60.0
+    for at in plan.places {
+        let y = at.y + at.h / 2.0 - plan.card.y
+        let r = signs_bend(at.h)
+        road.push("<path d='M${SIGNS_TRUNK} ${y - r - 1.0}V${y - r}Q${SIGNS_TRUNK} ${y} ${SIGNS_TRUNK + r} ${y}H97'/>")
+        last = y - r
+    }
+    over(mut out, on_card(plan, "<g fill='none' stroke='${lane}' stroke-width='8'><path d='M${SIGNS_TRUNK} 60V${last}'/>${road}</g>"), 1.0)
+    out
+}
+
+/// The profiles as small cells under the link: a sign, and its number.
+fn signs_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
+    let out: Vec<Paint> = []
+    for i in 0u64..tiles.len() {
+        let t = tiles[i]
+        let at = cells[i]
+        let mid = at.x + at.w / 2.0
+        let shape = signs_shape_at(i)
+        let (colour, on) = signs_colours(shape)
+        let empty = t.availability is .Empty
+        let lit = t.highlighted && !empty
+        let box = ui.Rect.new(mid - 22.0, at.y + 1.0, 44.0, 62.0)
+        if lit {
+            out.push(.Block { at: box, fill: .Some(colour), line: .None, width: 0.0, radius: 11.0 })
+            out.push(.Block { at: ui.Rect.new(box.x + 2.5, box.y + 2.5, 39.0, 57.0), fill: .None, line: .Some(on), width: 1.5, radius: 9.0 })
+        } else if t.hovered && !empty {
+            out.push(.Block { at: box, fill: .Some(p.soft), line: .None, width: 0.0, radius: 11.0 })
+        }
+        let shield = ui.Rect.new(mid - 16.0, at.y + 8.0, 32.0, 32.0)
+        if empty {
+            out.push(.Picture { at: ui.Rect.new(mid - 16.0, at.y + 9.5, 32.0, 29.1), picture: SIGNS_MARKS + 6u64 })
+        } else {
+            out.push(.Picture { at: shield, picture: if lit { SIGNS_INVERTED + shape } else { SIGNS_PLAIN + shape } })
+            out.push(.Words { at: shield, text: t.letter.clone(), font: Type { pt: 15.0, weight: .Bold }, ink: if lit { colour } else { on }, align: .Center })
+        }
+        if t.availability is .Blocked {
+            out.push(.Picture { at: ui.Rect.new(mid + 3.0, at.y + 27.0, 14.0, 14.0), picture: SIGNS_LOCK })
+        }
+        if t.number is .Some(n) {
+            out.push(.Words { at: ui.Rect.new(mid - 16.0, at.y + 43.0, 32.0, 16.0), text: "${n}", font: Type { pt: 13.0, weight: .Bold }, ink: if lit { on } else { p.quiet }, align: .Center })
+        }
+    }
+    // Last, so a neighbour does not cover the name.
+    for i in 0u64..tiles.len() {
+        for line in tiles[i].lines {
+            out.push(.Plate { at: ui.Rect.new(cells[i].x - 40.0, cells[i].y + 42.0, cells[i].w + 80.0, 20.0), text: line.clone(), font: Type { pt: 12.0, weight: .Semibold }, ink: p.on_mark, fill: p.mark, radius: 7.0 })
+        }
+    }
+    out
+}
+
+/// The six signs for lists in the panel, and a frame for one that is gone. Picture 38 by 34.6.
+fn signs_strip_pictures(light: bool) -> Vec<svg.Surface> {
+    let out: Vec<svg.Surface> = []
+    for i in 0u64..6u64 {
+        out.push(signs_small(signs_shield_body(i, false, light)))
+    }
+    out.push(signs_small("<g transform='translate(4 4)'><path d='${signs_frame(32.0, 32.0, 8.0)}' fill='none' stroke='#77838A' stroke-width='2.4'/></g>"))
+    out
+}
+
+priv fn signs_small(body: str) -> svg.Surface { layer(body, 0.0 - 1.95, 0.0, 43.9, 40.0, 38.0, 34.6) }
+
+/// Without the letter: the panel places a letter over a small picture in the wrong spot.
+fn signs_mark(at: Option<u64>) -> Mark {
+    Mark { picture: SIGNS_MARKS + match at { .Some(i) => signs_shape_at(i), .None => 6u64 } }
+}
+
+priv fn signs_icon(i: u64, x: f32, y: f32, fill: str, line: str) -> str {
+    "<g transform='translate(${x} ${y}) scale(.25)'><path d='${signs_outline(i)}' fill='${fill}'/><path d='${signs_outline(i)}' transform='translate(20 20) scale(.83) translate(-20 -20)' fill='none' stroke='${line}' stroke-width='2.4'/></g>"
+}
+
+/// A yellow sign over three exits, the road turning into the first.
+fn signs_preview(light: bool) -> svg.Surface {
+    let (card, lane, bar) = if light { ("#F4F6F5", "#C3CBCB", "#515A5E") } else { ("#171A1D", "#3D454A", "#A9B2B6") }
+    let body = "<rect width='150' height='94' rx='12' fill='${card}'/>"
+    body.push("<g fill='none' stroke='${lane}' stroke-width='3'><path d='M21 30V72'/><path d='M21 54V54Q21 60 27 60H32M21 72Q21 78 27 78H32'/></g>")
+    body.push("<rect x='9' y='9' width='132' height='21' rx='6' fill='#FFD21F'/><rect x='11.500' y='11.500' width='127' height='16' rx='4' fill='none' stroke='#14171A' stroke-width='1'/><rect x='18' y='17' width='46' height='5' rx='2.500' fill='#14171A'/>")
+    body.push("<path d='M21 28V36Q21 42 27 42H30' fill='none' stroke='#FFD21F' stroke-width='4'/><path d='M29 38.500L35 42L29 45.500Z' fill='#FFD21F'/>")
+    body.push("<rect x='35' y='34' width='107' height='16' rx='5' fill='#0B7A43'/><rect x='37' y='36' width='103' height='12' rx='3.500' fill='none' stroke='#FFFFFF' stroke-width='.8'/>")
+    body.push(signs_icon(0u64, 41.0, 37.0, "#FFFFFF", "#0B7A43"))
+    body.push("<rect x='56' y='40' width='46' height='4' rx='2' fill='#FFFFFF'/>")
+    body.push(signs_icon(1u64, 41.0, 55.0, "#FF8F26", "#14171A"))
+    body.push("<rect x='56' y='58' width='38' height='4' rx='2' fill='${bar}'/>")
+    body.push(signs_icon(2u64, 41.0, 73.0, "#1F5FD6", "#FFFFFF"))
+    body.push("<rect x='56' y='76' width='52' height='4' rx='2' fill='${bar}'/>")
+    // A thin edge that shows on a light and on a dark window.
+    body.push("<rect x='.5' y='.5' width='149' height='93' rx='11.500' fill='none' stroke='#8A9396'/>")
+    layer(body, 0.0, 0.0, PREVIEW.w, PREVIEW.h, PREVIEW.w, PREVIEW.h)
 }

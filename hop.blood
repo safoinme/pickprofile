@@ -1,7 +1,343 @@
 namespace hatpeg
 
-// Hop: not drawn yet. It looks like Pegs until it is.
+// Hop: doors on one street, and a small red character that stands at the chosen one while its door opens a crack.
+// The shapes and colours come from the approved design.
+
+priv const HOP_MARGIN_X: f32 = 90.0
+priv const HOP_MARGIN_TOP: f32 = 44.0
+priv const HOP_MARGIN_BOTTOM: f32 = 96.0
+priv const HOP_CARD_W: f32 = 520.0
+priv const HOP_GAP: f32 = 4.0
+priv const HOP_LIGHT_CARD: u32 = 0xF8FBFE
+
+priv const HOP_NAME: Type = Type { pt: 13.5, weight: .Semibold }
 
 pub fn hop() -> Theme {
-    Theme { id: "hop", name: "Hop", ..pegs() }
+    Theme {
+        id: "hop"
+        name: "Hop"
+        name_font: HOP_NAME
+        name_width: 140.0
+        name_lines: 2
+        dark: Palette { card: 0x1F2329, text: 0xFFFFFF, quiet: 0xCECFD0, soft: 0x414449, mark: 0xFFFFFF, on_mark: 0x16191F, tick: 0xFFFFFF, on_tick: 0x16191F, accent: 0xFFFFFF, on_accent: 0x16191F }
+        light: Palette { card: HOP_LIGHT_CARD, text: 0x16191F, quiet: 0x515459, soft: 0xE4E7EA, mark: 0x16191F, on_mark: 0xFFFFFF, tick: 0x16191F, on_tick: 0xFFFFFF, accent: 0x16191F, on_accent: 0xFFFFFF }
+        plan: hop_plan
+        back: hop_back
+        pictures: hop_pictures
+        paint: hop_paint
+        strip: hop_strip
+        strip_pictures: hop_strip_pictures
+        mark: hop_mark
+        preview: hop_preview
+    }
+}
+
+// Seven profiles or more would not fit 800 points high at the design's size, so they get smaller tiles.
+priv fn hop_tile_h(compact: bool, lines: u64) -> f32 {
+    if compact { 84.0 + 16.0 * lines.to_f32() } else { 129.0 + 17.0 * lines.to_f32() }
+}
+
+/// Three to a row. A single row of fewer than three sits in the middle.
+fn hop_plan(room: Room) -> Plan {
+    let count = room.count
+    let rows = std.num.max(1u64, (count + 2u64) / 3u64)
+    let columns = std.num.min(3u64, std.num.max(1u64, count))
+    let tile = hop_tile_h(rows >= 3u64, room.lines)
+    let grid = tile * rows.to_f32() + HOP_GAP * (rows - 1u64).to_f32()
+    let card = ui.Rect.new(HOP_MARGIN_X, HOP_MARGIN_TOP, HOP_CARD_W, 146.0 + grid + room.top + room.bottom)
+    let w = (HOP_CARD_W - 24.0 - 2.0 * HOP_GAP) / 3.0
+    let left = if count < 3u64 { (HOP_CARD_W - w * columns.to_f32() - HOP_GAP * (columns - 1u64).to_f32()) / 2.0 } else { 12.0 }
+    let places: Vec<ui.Rect> = []
+    for i in 0u64..count {
+        places.push(ui.Rect.new(card.x + left + (w + HOP_GAP) * (i % 3u64).to_f32(), card.y + 70.0 + room.top + (tile + HOP_GAP) * (i / 3u64).to_f32(), w, tile))
+    }
+    Plan {
+        size: ui.Size { w: card.w + 2.0 * HOP_MARGIN_X, h: card.h + HOP_MARGIN_TOP + HOP_MARGIN_BOTTOM }
+        card
+        header: ui.Rect.new(card.x + 26.0, card.y + 20.0, card.w - 52.0, 36.0)
+        footer: ui.Rect.new(card.x + 26.0, card.y + card.h - 56.0, card.w - 52.0, 46.0)
+        top: ui.Rect.new(card.x + 26.0, card.y + 60.0, card.w - 52.0, room.top)
+        bottom: ui.Rect.new(card.x + 26.0, card.y + card.h - 68.0 - room.bottom, card.w - 52.0, room.bottom)
+        places: move places
+        columns
+    }
+}
+
+// Picture numbers. 0 is the card. Doors: plain, then swung open a crack.
+priv const HOP_PLAIN: u64 = 1
+priv const HOP_SWUNG: u64 = 7
+priv const HOP_GONE: u64 = 13
+priv const HOP_LOCK: u64 = 14
+priv const HOP_HOP: u64 = 15
+priv const HOP_SDOOR: u64 = 16
+priv const HOP_SGONE: u64 = 22
+priv const HOP_SHOP: u64 = 23
+priv const HOP_MARKS: u64 = 24
+
+/// The second six start one door further on, so equal doors do not stand above each other.
+priv fn hop_shape_at(i: u64) -> u64 { (i + i / 6u64) % 6u64 }
+
+/// Door colour, letter colour, and the letter colour for Words.
+priv fn hop_colours(s: u64) -> (str, str, u32) {
+    match s {
+        0u64 => ("#1C8455", "#FFFFFF", 0xFFFFFFu32)
+        1u64 => ("#FFBE3D", "#16191F", 0x16191Fu32)
+        2u64 => ("#2F69F5", "#FFFFFF", 0xFFFFFFu32)
+        3u64 => ("#0C7C89", "#FFFFFF", 0xFFFFFFu32)
+        4u64 => ("#69717F", "#FFFFFF", 0xFFFFFFu32)
+        _ => ("#E9EDF2", "#16191F", 0x16191Fu32)
+    }
+}
+
+/// Doors from one browser share a top: round, square, pointed. The last has no letter, a diamond instead.
+priv fn hop_kind(s: u64) -> u64 { if s < 3u64 { 0u64 } else if s < 5u64 { 1u64 } else { 2u64 } }
+
+priv fn hop_top(s: u64) -> str {
+    match hop_kind(s) {
+        0u64 => r#"M0 24a24 24 0 0 1 48 0V58a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z"#
+        1u64 => r#"M0 7a7 7 0 0 1 7-7H41a7 7 0 0 1 7 7V58a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z"#
+        _ => r#"M0 27C0 14 10 5 21.500 .900a7.500 7.500 0 0 1 5 0C38 5 48 14 48 27V58a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z"#
+    }
+}
+
+/// The door seen from a little to the side, turned about its left edge by 32 degrees, drawn as a plain shape.
+priv fn hop_leaf(s: u64) -> str {
+    match hop_kind(s) {
+        0u64 => r#"M0 24L0.03 22.77L0.11 21.53L0.24 20.31L0.43 19.1L0.67 17.91L0.96 16.73L1.3 15.58L1.7 14.46L2.14 13.36L2.62 12.3L3.15 11.27L3.73 10.29L4.34 9.34L5 8.44L5.69 7.59L6.42 6.78L7.18 6.03L7.97 5.33L8.79 4.68L9.63 4.09L10.49 3.56L11.38 3.08L12.28 2.67L13.2 2.32L14.13 2.02L15.06 1.79L16.01 1.62L16.96 1.51L17.91 1.47L18.86 1.48L19.8 1.55L20.74 1.69L21.67 1.88L22.59 2.13L23.5 2.44L24.39 2.8L25.26 3.22L26.12 3.69L26.95 4.21L27.76 4.78L28.54 5.4L29.3 6.06L30.02 6.77L30.72 7.52L31.39 8.32L32.02 9.15L32.61 10.01L33.18 10.91L33.7 11.84L34.19 12.8L34.63 13.79L35.04 14.8L35.41 15.83L35.73 16.88L36.02 17.95L36.26 19.03L36.45 20.13L36.61 21.23L36.72 22.34L36.78 23.46L36.81 24.57L36.81 55.32L36.8 55.44L36.79 55.56L36.78 55.69L36.75 55.81L36.73 55.93L36.69 56.05L36.65 56.16L36.6 56.27L36.55 56.38L36.49 56.48L36.43 56.58L36.36 56.67L36.29 56.76L36.22 56.84L36.14 56.91L36.06 56.98L35.97 57.04L35.88 57.09L35.79 57.14L35.7 57.17L35.6 57.2L35.51 57.22L35.41 57.23L1.69 59.87L1.57 59.87L1.46 59.87L1.35 59.85L1.23 59.83L1.12 59.8L1.02 59.76L0.91 59.7L0.81 59.65L0.72 59.58L0.62 59.5L0.54 59.42L0.46 59.33L0.38 59.23L0.31 59.13L0.25 59.02L0.19 58.91L0.14 58.79L0.1 58.66L0.06 58.53L0.04 58.4L0.02 58.27L0 58.14L0 58Z"#
+        1u64 => r#"M0 7L0.01 6.52L0.06 6.05L0.12 5.58L0.22 5.13L0.34 4.68L0.49 4.24L0.66 3.82L0.86 3.42L1.08 3.04L1.33 2.68L1.59 2.34L1.88 2.02L2.18 1.73L2.5 1.47L2.83 1.23L3.18 1.03L3.54 0.85L3.91 0.71L4.29 0.59L4.67 0.51L5.06 0.46L5.45 0.44L5.85 0.46L31.88 2.49L32.22 2.53L32.56 2.6L32.9 2.7L33.23 2.83L33.55 2.99L33.86 3.17L34.17 3.38L34.46 3.62L34.74 3.88L35.01 4.16L35.26 4.47L35.49 4.79L35.71 5.13L35.91 5.49L36.1 5.87L36.26 6.25L36.4 6.66L36.53 7.07L36.63 7.48L36.7 7.91L36.76 8.34L36.79 8.77L36.81 9.2L36.81 55.32L36.8 55.44L36.79 55.56L36.78 55.69L36.75 55.81L36.73 55.93L36.69 56.05L36.65 56.16L36.6 56.27L36.55 56.38L36.49 56.48L36.43 56.58L36.36 56.67L36.29 56.76L36.22 56.84L36.14 56.91L36.06 56.98L35.97 57.04L35.88 57.09L35.79 57.14L35.7 57.17L35.6 57.2L35.51 57.22L35.41 57.23L1.69 59.87L1.57 59.87L1.46 59.87L1.35 59.85L1.23 59.83L1.12 59.8L1.02 59.76L0.91 59.7L0.81 59.65L0.72 59.58L0.62 59.5L0.54 59.42L0.46 59.33L0.38 59.23L0.31 59.13L0.25 59.02L0.19 58.91L0.14 58.79L0.1 58.66L0.06 58.53L0.04 58.4L0.02 58.27L0 58.14L0 58Z"#
+        _ => r#"M0 27L0.06 25.08L0.25 23.23L0.55 21.44L0.96 19.71L1.47 18.06L2.08 16.48L2.79 14.97L3.58 13.53L4.44 12.17L5.38 10.88L6.39 9.67L7.45 8.54L8.57 7.48L9.74 6.5L10.95 5.6L12.19 4.77L13.47 4.02L14.76 3.34L16.08 2.74L17.41 2.22L17.41 2.22L17.59 2.16L17.78 2.1L17.97 2.05L18.16 2.02L18.36 1.99L18.55 1.96L18.74 1.95L18.94 1.94L19.13 1.95L19.33 1.96L19.52 1.98L19.72 2L19.91 2.04L20.1 2.08L20.3 2.13L20.49 2.19L20.68 2.26L20.86 2.34L21.05 2.42L21.23 2.51L21.23 2.51L22.52 3.22L23.78 3.99L25.01 4.83L26.2 5.72L27.34 6.67L28.44 7.67L29.49 8.74L30.48 9.85L31.41 11.02L32.28 12.24L33.09 13.52L33.83 14.84L34.5 16.22L35.08 17.65L35.59 19.12L36.02 20.65L36.36 22.23L36.6 23.87L36.75 25.55L36.81 27.29L36.81 55.32L36.8 55.44L36.79 55.56L36.78 55.69L36.75 55.81L36.73 55.93L36.69 56.05L36.65 56.16L36.6 56.27L36.55 56.38L36.49 56.48L36.43 56.58L36.36 56.67L36.29 56.76L36.22 56.84L36.14 56.91L36.06 56.98L35.97 57.04L35.88 57.09L35.79 57.14L35.7 57.17L35.6 57.2L35.51 57.22L35.41 57.23L1.69 59.87L1.57 59.87L1.46 59.87L1.35 59.85L1.23 59.83L1.12 59.8L1.02 59.76L0.91 59.7L0.81 59.65L0.72 59.58L0.62 59.5L0.54 59.42L0.46 59.33L0.38 59.23L0.31 59.13L0.25 59.02L0.19 58.91L0.14 58.79L0.1 58.66L0.06 58.53L0.04 58.4L0.02 58.27L0 58.14L0 58Z"#
+    }
+}
+
+priv fn hop_leaf_in(s: u64) -> str {
+    match hop_kind(s) {
+        0u64 => r#"M0.63 24.16L0.66 22.96L0.74 21.76L0.87 20.57L1.05 19.39L1.28 18.23L1.56 17.09L1.89 15.97L2.27 14.87L2.7 13.8L3.17 12.77L3.68 11.77L4.24 10.81L4.83 9.88L5.47 9.01L6.13 8.17L6.84 7.39L7.57 6.65L8.34 5.97L9.13 5.34L9.94 4.76L10.78 4.24L11.63 3.78L12.51 3.37L13.39 3.02L14.29 2.74L15.2 2.51L16.12 2.34L17.04 2.23L17.96 2.18L18.87 2.19L19.79 2.26L20.7 2.39L21.6 2.58L22.49 2.82L23.37 3.12L24.24 3.47L25.08 3.87L25.91 4.33L26.72 4.84L27.51 5.39L28.27 6L29 6.64L29.71 7.33L30.38 8.07L31.03 8.84L31.64 9.65L32.22 10.49L32.77 11.37L33.28 12.27L33.75 13.21L34.18 14.17L34.58 15.16L34.93 16.16L35.25 17.19L35.53 18.23L35.76 19.29L35.95 20.36L36.1 21.44L36.21 22.52L36.27 23.61L36.29 24.7L36.29 54.72L36.29 54.84L36.28 54.96L36.26 55.08L36.24 55.2L36.22 55.32L36.18 55.43L36.14 55.54L36.1 55.65L36.05 55.76L35.99 55.86L35.93 55.95L35.86 56.04L35.8 56.13L35.72 56.21L35.64 56.28L35.56 56.34L35.48 56.4L35.39 56.45L35.31 56.5L35.22 56.53L35.13 56.56L35.03 56.58L34.94 56.59L2.27 59.08L2.16 59.08L2.04 59.08L1.94 59.06L1.83 59.04L1.72 59.01L1.62 58.97L1.52 58.92L1.42 58.86L1.33 58.79L1.24 58.72L1.15 58.64L1.08 58.55L1 58.46L0.93 58.36L0.87 58.25L0.82 58.14L0.77 58.02L0.73 57.9L0.7 57.78L0.67 57.65L0.65 57.52L0.64 57.39L0.63 57.25Z"#
+        1u64 => r#"M0.63 7.61L0.65 7.15L0.69 6.69L0.75 6.23L0.85 5.79L0.97 5.35L1.11 4.93L1.28 4.52L1.47 4.13L1.68 3.75L1.92 3.4L2.17 3.07L2.45 2.76L2.74 2.48L3.05 2.22L3.37 1.99L3.71 1.79L4.05 1.62L4.41 1.48L4.78 1.36L5.15 1.28L5.52 1.23L5.9 1.22L6.28 1.23L31.51 3.15L31.84 3.19L32.17 3.26L32.5 3.36L32.81 3.48L33.13 3.63L33.43 3.81L33.73 4.02L34.01 4.25L34.28 4.5L34.54 4.77L34.79 5.07L35.02 5.39L35.23 5.72L35.43 6.07L35.61 6.44L35.76 6.82L35.9 7.21L36.02 7.61L36.12 8.02L36.19 8.43L36.25 8.85L36.28 9.27L36.29 9.69L36.29 54.72L36.29 54.84L36.28 54.96L36.26 55.08L36.24 55.2L36.22 55.32L36.18 55.43L36.14 55.54L36.1 55.65L36.05 55.76L35.99 55.86L35.93 55.95L35.86 56.04L35.8 56.13L35.72 56.21L35.64 56.28L35.56 56.34L35.48 56.4L35.39 56.45L35.31 56.5L35.22 56.53L35.13 56.56L35.03 56.58L34.94 56.59L2.27 59.08L2.16 59.08L2.04 59.08L1.94 59.06L1.83 59.04L1.72 59.01L1.62 58.97L1.52 58.92L1.42 58.86L1.33 58.79L1.24 58.72L1.15 58.64L1.08 58.55L1 58.46L0.93 58.36L0.87 58.25L0.82 58.14L0.77 58.02L0.73 57.9L0.7 57.78L0.67 57.65L0.65 57.52L0.64 57.39L0.63 57.25Z"#
+        _ => r#"M0.63 27.08L0.7 25.21L0.87 23.41L1.16 21.66L1.56 19.99L2.06 18.38L2.65 16.84L3.33 15.37L4.09 13.97L4.93 12.64L5.84 11.38L6.81 10.2L7.84 9.1L8.92 8.06L10.05 7.11L11.22 6.22L12.42 5.41L13.65 4.68L14.91 4.02L16.18 3.43L17.47 2.92L17.47 2.92L17.65 2.86L17.83 2.8L18.02 2.76L18.2 2.72L18.39 2.69L18.58 2.67L18.77 2.65L18.96 2.65L19.14 2.65L19.33 2.66L19.52 2.68L19.71 2.7L19.9 2.74L20.09 2.78L20.27 2.83L20.46 2.89L20.64 2.95L20.82 3.02L21 3.1L21.18 3.19L21.18 3.19L22.43 3.88L23.65 4.63L24.84 5.44L25.99 6.31L27.1 7.24L28.17 8.22L29.18 9.25L30.15 10.34L31.05 11.48L31.9 12.67L32.68 13.91L33.4 15.2L34.05 16.55L34.62 17.94L35.12 19.38L35.53 20.88L35.86 22.42L36.1 24.01L36.24 25.66L36.29 27.35L36.29 54.72L36.29 54.84L36.28 54.96L36.26 55.08L36.24 55.2L36.22 55.32L36.18 55.43L36.14 55.54L36.1 55.65L36.05 55.76L35.99 55.86L35.93 55.95L35.86 56.04L35.8 56.13L35.72 56.21L35.64 56.28L35.56 56.34L35.48 56.4L35.39 56.45L35.31 56.5L35.22 56.53L35.13 56.56L35.03 56.58L34.94 56.59L2.27 59.08L2.16 59.08L2.04 59.08L1.94 59.06L1.83 59.04L1.72 59.01L1.62 58.97L1.52 58.92L1.42 58.86L1.33 58.79L1.24 58.72L1.15 58.64L1.08 58.55L1 58.46L0.93 58.36L0.87 58.25L0.82 58.14L0.77 58.02L0.73 57.9L0.7 57.78L0.67 57.65L0.65 57.52L0.64 57.39L0.63 57.25Z"#
+    }
+}
+
+/// An edge of the door's shape in dashes, because Blood's SVG has none. Use it with translate(1 1) scale(.958 .98).
+priv fn hop_dashes() -> str {
+    r#"M0 7L0.02 6.52L0.07 6.05L0.15 5.58L0.26 5.11L0.4 4.66L0.58 4.21L0.78 3.78L1.02 3.36L1.12 3.22M4.1 0.63L4.21 0.58L4.66 0.4L5.11 0.26L5.58 0.15L6.05 0.07L6.52 0.02L7 0L8.01 0M12.01 0L16.01 0M20.01 0L24.01 0M28.01 0L32.01 0M36.01 0L40.01 0M43.91 0.64L44.22 0.78L44.64 1.02L45.04 1.28L45.42 1.57L45.78 1.88L46.12 2.22L46.43 2.58L46.72 2.96L46.89 3.23M48 7.01L48 11.01M48 15.01L48 19.01M48 23.01L48 27.01M48 31.01L48 35.01M48 39.01L48 43.01M48 47.01L48 51.01M48 55.01L48 58L48 58.14L47.98 58.27L47.96 58.41L47.93 58.54L47.88 58.67L47.83 58.8L47.78 58.92L47.75 58.97M44.13 60L40.13 60M36.13 60L32.13 60M28.13 60L24.13 60M20.13 60L16.13 60M12.13 60L8.13 60M4.13 60L2 60L1.86 60L1.73 59.98L1.59 59.96L1.46 59.93L1.33 59.88L1.2 59.83L1.08 59.78L0.96 59.71L0.85 59.63L0.74 59.55L0.63 59.46L0.54 59.37L0.45 59.26L0.39 59.19M0 55.27L0 51.27M0 47.27L0 43.27M0 39.27L0 35.27M0 31.27L0 27.27M0 23.27L0 19.27M0 15.27L0 11.27M0 7.27L0 7"#
+}
+
+priv fn hop_ring(s: u64) -> str {
+    if s == 5u64 { "stroke='#16191F' stroke-opacity='.34'" } else { "stroke='#FFFFFF' stroke-opacity='.22'" }
+}
+
+/// A door on its own: the shape, an inner line and the knob. Without `big` (small pictures) a lettered door has neither.
+priv fn hop_door_body(s: u64, big: bool) -> str {
+    let (face, ink, _letter) = hop_colours(s)
+    let d = hop_top(s)
+    let inner = if big || s == 5u64 { "<path d='${d}' fill='none' ${hop_ring(s)} stroke-width='1.5' transform='translate(.75 .75) scale(.969 .975)'/>" } else { "" }
+    let diamond = if s == 5u64 { "<path d='M24 17l5.500 12-5.500 12-5.500-12z' fill='${ink}'/>" } else { "" }
+    let knob = if big { "<circle cx='40.5' cy='46.5' r='2.3' fill='${ink}' opacity='.9'/>" } else { "" }
+    "<path d='${d}' fill='${face}'/>${inner}${diamond}${knob}"
+}
+
+priv fn hop_plain(s: u64) -> svg.Surface {
+    layer(hop_door_body(s, true), 0.0, 0.0, 48.0, 60.0, 52.0, 65.0)
+}
+
+/// The leaf turned open a crack, with the dark (or, in the dark, light) opening behind it.
+priv fn hop_swung(s: u64, light: bool) -> svg.Surface {
+    let (face, ink, _letter) = hop_colours(s)
+    let way = if light { "#16191F" } else { "#FFFFFF" }
+    let diamond = if s == 5u64 { "<path d='M19.33 17.65L23.49 29.06L19.33 40.45L15.07 29.04Z' fill='${ink}'/>" } else { "" }
+    layer("<path d='${hop_top(s)}' fill='${way}'/><path d='${hop_leaf(s)}' fill='${face}'/><path d='${hop_leaf_in(s)}' fill='none' ${hop_ring(s)} stroke-width='1.5'/>${diamond}<ellipse cx='31.5' cy='45.1' rx='1.9' ry='2.1' fill='${ink}' opacity='.9'/>", 0.0, 0.0, 48.0, 60.0, 52.0, 65.0)
+}
+
+priv fn hop_dashed(light: bool, w: f32, h: f32) -> svg.Surface {
+    layer("<path d='${hop_dashes()}' transform='translate(1 1) scale(.958 .98)' fill='none' stroke='${if light { "#5E6166" } else { "#BCBDBE" }}' stroke-width='1.7'/>", 0.0, 0.0, 48.0, 60.0, w, h)
+}
+
+/// For a browser whose folder macOS hides.
+priv fn hop_lock(light: bool) -> svg.Surface {
+    let (back, front) = if light { ("#16191F", "#F8FBFE") } else { ("#FFFFFF", "#16191F") }
+    layer("<circle cx='11' cy='11' r='10.5' fill='${back}'/><path d='M7.8 10V7.800A3.200 3.200 0 0 1 14.200 7.800V10' fill='none' stroke='${front}' stroke-width='1.700'/><rect x='6.200' y='9.600' width='9.600' height='7' rx='1.700' fill='${front}'/>", 0.0, 0.0, 22.0, 22.0, 18.0, 18.0)
+}
+
+/// Hop, the only red thing. Facing right, standing.
+priv fn hop_figure(w: f32, h: f32) -> svg.Surface {
+    layer("<path d='M10 17a14 14 0 0 1 28 0v26a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2z' fill='#FF4B2B'/><path d='M18 44v12.500h4.500M29.500 44v12.500H34' fill='none' stroke='#FF4B2B' stroke-width='3.800' stroke-linecap='round' stroke-linejoin='round'/><circle cx='31.700' cy='26' r='3.100' fill='#FFFFFF'/>", 0.0, 0.0, 48.0, 60.0, w, h)
+}
+
+fn hop_pictures(light: bool) -> Vec<svg.Surface> {
+    let out: Vec<svg.Surface> = []
+    for s in 0u64..6u64 {
+        out.push(hop_plain(s))
+    }
+    for s in 0u64..6u64 {
+        out.push(hop_swung(s, light))
+    }
+    out.push(hop_dashed(light, 52.0, 65.0))
+    out.push(hop_lock(light))
+    out.push(hop_figure(36.8, 46.0))
+    out
+}
+
+priv fn hop_weak(p: Palette) -> u32 { if p.card == HOP_LIGHT_CARD { 0xECEFF2u32 } else { 0x313539u32 } }
+
+priv fn hop_line(p: Palette) -> u32 { if p.card == HOP_LIGHT_CARD { 0xE1E4E8u32 } else { 0x383B40u32 } }
+
+fn hop_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<Paint> {
+    let out: Vec<Paint> = [.Picture { at: ui.Rect.new(0.0, 0.0, plan.size.w, plan.size.h), picture: 0u64 }]
+    for i in 0u64..tiles.len() {
+        hop_tile(mut out, plan.places[i], tiles[i], i, paused, p)
+    }
+    out
+}
+
+priv fn hop_tile(mut out: Vec<Paint>, at: ui.Rect, t: TileView, i: u64, paused: bool, p: Palette) {
+    let compact = at.h < 130.0
+    let k = if compact { 0.8 } else { 1.0 }
+    let door_y = if compact { 6.0 } else { 18.0 }
+    let name_y = if compact { 63.0 } else { 92.0 }
+    let line_h = if compact { 16.0 } else { 17.0 }
+    let chip = if compact { 20.0 } else { 22.0 }
+    let mid = at.x + at.w / 2.0
+    let gone = t.availability is .Empty
+    let on = t.highlighted && !gone
+    let shape = hop_shape_at(i)
+    let (_face, _ink, letter) = hop_colours(shape)
+
+    if on {
+        out.push(.Block { at, fill: .Some(p.soft), line: .Some(p.text), width: 2.0, radius: 16.0 })
+    } else {
+        if t.hovered && !gone {
+            out.push(.Block { at, fill: .Some(hop_weak(p)), line: .Some(p.soft), width: 1.0, radius: 16.0 })
+        }
+        out.push(.Block { at: ui.Rect.new(at.x + 14.0, at.y + door_y + 65.0 * k, at.w - 28.0, 1.0), fill: .Some(hop_line(p)), line: .None, width: 0.0, radius: 0.0 })
+    }
+
+    let door = ui.Rect.new(mid - 26.0 * k, at.y + door_y, 52.0 * k, 65.0 * k)
+    let picture = if gone { HOP_GONE } else if on { HOP_SWUNG + shape } else { HOP_PLAIN + shape }
+    out.push(.Picture { at: door, picture })
+    if on {
+        out.push(.Picture { at: ui.Rect.new(door.x - 38.0 * k, at.y + door_y + 20.0 * k, 36.8 * k, 46.0 * k), picture: HOP_HOP })
+    }
+    if !gone && shape != 5u64 {
+        let cx = if on { door.x + 20.9 * k } else { mid }
+        let cy = at.y + door_y + 29.5 * k
+        out.push(.Words { at: ui.Rect.new(cx - 20.0, cy - 16.0, 40.0, 32.0), text: t.letter.clone(), font: Type { pt: (if on { 27.0 } else { 29.0 }) * k, weight: .Bold }, ink: letter, align: .Center })
+    }
+
+    if t.number is .Some(n) {
+        let key = ui.Rect.new(mid + 34.0 * k, at.y + door_y, chip, chip)
+        let dim = paused || gone
+        let fill: Option<u32> = if on { .Some(p.mark) } else if dim { .None } else { .Some(p.soft) }
+        let edge: Option<u32> = if dim && !on { .Some(hop_line(p)) } else { .None }
+        out.push(.Block { at: key, fill, line: edge, width: 1.0, radius: 7.0 })
+        let ink = if on { p.on_mark } else if dim { p.quiet } else { p.text }
+        out.push(.Words { at: key, text: "${n}", font: Type { pt: 13.0 * k, weight: .Bold }, ink, align: .Center })
+    }
+
+    let y = at.y + name_y
+    if gone {
+        out.push(.Words { at: ui.Rect.new(at.x, y, at.w, line_h), text: "Empty", font: HOP_NAME, ink: p.quiet, align: .Center })
+        return
+    }
+    if t.availability is .Blocked {
+        out.push(.Picture { at: ui.Rect.new(mid + 34.0 * k + (chip - 18.0 * k) / 2.0, at.y + door_y + chip + 4.0 * k, 18.0 * k, 18.0 * k), picture: HOP_LOCK })
+    }
+    for n in 0u64..t.lines.len() {
+        out.push(.Words { at: ui.Rect.new(at.x + 4.0, y + line_h * n.to_f32(), at.w - 8.0, line_h), text: t.lines[n].clone(), font: HOP_NAME, ink: p.text, align: .Center })
+    }
+    out.push(.Badge { at: ui.Rect.new(at.x, y + line_h * t.lines.len().to_f32() + 1.0, at.w, 16.0), letter: t.badge.clone(), text: t.browser.clone(), pt: if compact { 11.0 } else { 11.5 }, ink: p.quiet, align: .Center })
+}
+
+fn hop_back(plan: Plan, light: bool) -> svg.Surface {
+    let out = card_back(plan, light, if light { "#F8FBFE" } else { "#1F2329" }, 24.0)
+    over(mut out, on_card(plan, "<rect x='26' y='${plan.card.h - 64.0}' width='${plan.card.w - 52.0}' height='1' fill='${if light { "rgba(22,25,31,.10)" } else { "rgba(255,255,255,.11)" }}'/>"), 1.0)
+    out
+}
+
+/// The same doors on a small street under the panel's address. A line runs under each row.
+fn hop_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
+    let out: Vec<Paint> = []
+    let from = 0u64
+    for i in 0u64..cells.len() {
+        if i + 1u64 == cells.len() || cells[i + 1u64].y != cells[i].y {
+            out.push(.Block { at: ui.Rect.new(cells[from].x + 12.0, cells[i].y + 41.0, cells[i].x + cells[i].w - cells[from].x - 24.0, 1.0), fill: .Some(hop_line(p)), line: .None, width: 0.0, radius: 0.0 })
+            from = i + 1u64
+        }
+    }
+    for i in 0u64..tiles.len() {
+        hop_small(mut out, cells[i], tiles[i], i, p)
+    }
+    // Last, so a neighbour's number does not cover the name.
+    for i in 0u64..tiles.len() {
+        for line in tiles[i].lines {
+            out.push(.Plate { at: ui.Rect.new(cells[i].x - 30.0, cells[i].y + 44.0, cells[i].w + 60.0, 20.0), text: line.clone(), font: Type { pt: 12.0, weight: .Semibold }, ink: p.on_mark, fill: p.mark, radius: 7.0 })
+        }
+    }
+    out
+}
+
+priv fn hop_small(mut out: Vec<Paint>, at: ui.Rect, t: TileView, i: u64, p: Palette) {
+    let gone = t.availability is .Empty
+    let cx = at.x + at.w / 2.0 + 5.0
+    let door = ui.Rect.new(cx - 13.45, at.y + 7.0, 26.9, 33.6)
+    out.push(.Picture { at: door, picture: if gone { HOP_SGONE } else { HOP_SDOOR + hop_shape_at(i) } })
+    let key = ui.Rect.new(cx - 13.0, at.y + 45.5, 26.0, 18.0)
+    let on = t.highlighted && !gone
+    if on {
+        out.push(.Picture { at: ui.Rect.new(door.x - 17.0, at.y + 16.5, 20.0, 25.0), picture: HOP_SHOP })
+        out.push(.Block { at: key, fill: .Some(p.mark), line: .None, width: 0.0, radius: 6.0 })
+    }
+    if t.number is .Some(n) {
+        out.push(.Words { at: key, text: "${n}", font: Type { pt: 12.0, weight: .Bold }, ink: if on { p.on_mark } else { p.quiet }, align: .Center })
+    }
+}
+
+fn hop_strip_pictures(light: bool) -> Vec<svg.Surface> {
+    let out: Vec<svg.Surface> = []
+    for s in 0u64..6u64 {
+        out.push(layer(hop_door_body(s, true), 0.0, 0.0, 48.0, 60.0, 26.9, 33.6))
+    }
+    out.push(hop_dashed(light, 26.9, 33.6))
+    out.push(hop_figure(20.0, 25.0))
+    for s in 0u64..6u64 {
+        out.push(hop_small_door(s))
+    }
+    out.push(layer("<path d='${hop_dashes()}' transform='translate(1 1) scale(.958 .98)' fill='none' stroke='${if light { "#5E6166" } else { "#BCBDBE" }}' stroke-width='3'/>", -36.0, -24.63, 120.0, 109.26, 38.0, 34.6))
+    out
+}
+
+/// A door 19 high in the 38 by 34.6 box of a mark. The letter is the host's.
+priv fn hop_small_door(s: u64) -> svg.Surface {
+    layer(hop_door_body(s, false), -36.0, -24.63, 120.0, 109.26, 38.0, 34.6)
+}
+
+fn hop_mark(at: Option<u64>) -> Mark {
+    match at {
+        .Some(i) => hop_mark_of(hop_shape_at(i))
+        .None => Mark { picture: HOP_MARKS + 6u64 }
+    }
+}
+
+priv fn hop_mark_of(s: u64) -> Mark {
+    // The host draws a mark's letter in the wrong place (see the report), so the doors have none.
+    Mark { picture: HOP_MARKS + s }
+}
+
+/// Three doors, the first with Hop beside it and open a crack. No letters: a picture holds none.
+fn hop_preview(light: bool) -> svg.Surface {
+    let (card, ring, ink, quiet, soft) = if light { ("#F8FBFE", "#16191F", "#16191F", "#515459", "#E4E7EA") } else { ("#1F2329", "#FFFFFF", "#FFFFFF", "#CECFD0", "#414449") }
+    let tiles = ""
+    for n in 0u64..3u64 {
+        let x = 11.0 + 44.0 * n.to_f32()
+        let (face, _ink, _letter) = hop_colours(n)
+        let back = if n == 0u64 { "<rect x='${x + 1.0}' y='13' width='38' height='68' rx='9' fill='${soft}' stroke='${ring}' stroke-width='2'/>" } else { "" }
+        let door = if n == 0u64 {
+            "<g transform='translate(${x + 16.0} 22) scale(.4167)'><path d='${hop_top(0u64)}' fill='${ink}'/><path d='${hop_leaf(0u64)}' fill='${face}'/></g><g transform='translate(${x + 1.0} 32) scale(.3)'><path d='M10 17a14 14 0 0 1 28 0v26a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2z' fill='#FF4B2B'/><path d='M18 44v12.500h4.500M29.500 44v12.500H34' fill='none' stroke='#FF4B2B' stroke-width='3.800' stroke-linecap='round' stroke-linejoin='round'/><circle cx='31.700' cy='26' r='3.100' fill='#FFFFFF'/></g>"
+        } else {
+            "<g transform='translate(${x + 10.0} 22) scale(.4167)'><path d='${hop_top(n)}' fill='${face}'/></g>"
+        }
+        let line = if n == 0u64 { "" } else { "<rect x='${x + 2.0}' y='48' width='36' height='1' fill='${soft}'/>" }
+        let bars = "<rect x='${x + 8.0}' y='54' width='24' height='3.5' rx='1.7' fill='${quiet}'/><rect x='${x + 12.0}' y='61' width='16' height='2.5' rx='1.2' fill='${quiet}' opacity='.6'/>"
+        tiles.push("${back}${line}${door}${bars}")
+    }
+    layer("<rect width='150' height='94' rx='12' fill='${card}'/><rect x='.5' y='.5' width='149' height='93' rx='11.5' fill='none' stroke='#8A94A0' stroke-width='1'/>${tiles}", 0.0, 0.0, PREVIEW.w, PREVIEW.h, PREVIEW.w, PREVIEW.h)
 }
