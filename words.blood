@@ -73,8 +73,6 @@ pub struct Trouble {
     /// Instead of "Always": a ticked box that repairs what is broken.
     pub repair: str = ""
     pub last_good: bool = false
-    /// A blocked browser whose profiles can be shown again.
-    pub folder: str = ""
     /// Links go elsewhere, and can come back.
     pub role: bool = false
     /// A file to show in the Finder.

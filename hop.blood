@@ -217,7 +217,7 @@ priv fn hop_tile(mut out: Vec<Paint>, at: ui.Rect, t: TileView, i: u64, paused: 
     if on {
         out.push(.Picture { at: ui.Rect.new(door.x - 38.0 * k, at.y + door_y + 20.0 * k, 36.8 * k, 46.0 * k), picture: HOP_HOP })
     }
-    if !gone && shape == 5u64 && t.badge.is_empty() {
+    if !gone && shape == 5u64 && t.browser == WHOLE {
         out.push(.Picture { at: door, picture: HOP_GEM + (if on { 1u64 } else { 0u64 }) })
     } else if !gone {
         let cx = if on { door.x + 20.9 * k } else { mid }

@@ -1,7 +1,10 @@
 namespace pickprofile
 
 pub const NOTICE_TITLE: str = "PickProfile notice"
-pub const NOTICE_SIZE: ui.Size = ui.Size { w: 460.0, h: 60.0 }
+priv const NOTICE_SIZE: ui.Size = ui.Size { w: 460.0, h: 60.0 }
+priv const NAME_SIZE: ui.Size = ui.Size { w: 460.0, h: 108.0 }
+/// Long enough to look at the browser first.
+pub const NAME_MS: u64 = 30_000
 priv const NOTICE_MS: u64 = 6000
 
 /// One line that says what just happened, with one way back. It never takes the keyboard.
@@ -21,6 +24,43 @@ pub enum NoticeAct {
     Undo
     SaveRule { key: RuleKey, target: str }
     Repair { why: AskWhy, target: str }
+    /// What the person calls this profile.
+    Name { id: str }
+}
+
+pub fn App.notice_size(a: App) -> ui.Size { if a.notice.act is .Name { .. } { NAME_SIZE } else { NOTICE_SIZE } }
+
+/// Two likely names that no profile has yet.
+priv fn App.likely_names(a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in ["Work", "Personal", "School", "Client", "Side project"] {
+        if out.len() < 2u64 && (a.desk.catalog.slots.filter { s => s.profile.name == name }).is_empty() {
+            out.push(name.clone())
+        }
+    }
+    out
+}
+
+priv fn draw_name_notice(a: App, mut v: ui.View<Msg>) {
+    let n = pen(mut v, a.palette())
+    let card = v.style(ui.Style { bg: .Some(rgb(n.p.card)), border: .Some(rgb(n.p.soft)), border_w: 1.0, corners: .Squircle, radius: 18.0, pad: ui.Insets { left: 18.0, right: 10.0, top: 8.0, bottom: 0.0 } })
+    v.stack("notice", ui.Box.fixed(NAME_SIZE.w, NAME_SIZE.h)) { mut v =>
+        place(mut v, "line", ui.Rect.new(4.0, 4.0, NAME_SIZE.w - 8.0, NAME_SIZE.h - 8.0), .Center) { mut v =>
+            v.col("card", ui.Box { w: .Fixed { pt: NAME_SIZE.w - 40.0 }, h: .Fixed { pt: NAME_SIZE.h - 10.0 }, gap: 8.0, style: card }) { mut v =>
+                v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center }) { mut v =>
+                    v.text("text", fit(mut v, a.notice.text, font(Type { pt: 14.0, weight: .Semibold }), NAME_SIZE.w - 118.0, false), n.bold)
+                    v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+                    press(mut v, "close", "Close", n, .Text, ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, justify: .Center }, .NoticeClose) { mut v => quiet_text(mut v, "t", "✕", n.quiet) }
+                }
+                v.row("names", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center }) { mut v =>
+                    for name in a.likely_names() {
+                        text_button(mut v, name, name, n, .Main, .Named { name: name.clone() })
+                    }
+                    text_button(mut v, "type", "Type a name…", n, .Soft, .NoticeAct)
+                }
+            }
+        }
+    }
 }
 
 pub fn App.notify(mut a: App, text: str, button: str, move act: NoticeAct, mut cmds: ui.Cmds<Msg>) needs { MacSys } {
@@ -50,6 +90,20 @@ pub fn draw_notice(a: App, mut v: ui.View<Msg>) {
     if a.notice.text.is_empty() {
         return
     }
+    if a.notice.act is .Name { .. } {
+        draw_name_notice(a, mut v)
+    } else {
+        draw_line_notice(a, mut v)
+    }
+    let held = a.notice.held
+    v.on_input { move e => match e.kind {
+        .Move => if held { .Pass } else { .Send(.NoticeHold { over: true }) }
+        .Leave => .Send(.NoticeHold { over: false })
+        _ => .Pass
+    } }
+}
+
+priv fn draw_line_notice(a: App, mut v: ui.View<Msg>) {
     let p = a.palette()
     let body = Type { pt: 14.0 }
     let words = ink(mut v, body, p.text)
@@ -72,10 +126,4 @@ pub fn draw_notice(a: App, mut v: ui.View<Msg>) {
             }
         }
     }
-    let held = a.notice.held
-    v.on_input { move e => match e.kind {
-        .Move => if held { .Pass } else { .Send(.NoticeHold { over: true }) }
-        .Leave => .Send(.NoticeHold { over: false })
-        _ => .Pass
-    } }
 }

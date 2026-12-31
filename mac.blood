@@ -34,7 +34,6 @@ extern service MacSys {
     fn starts_at_login() -> i32 = "pickprofile_starts_at_login"
     fn set_login(on: i32) -> i32 = "pickprofile_set_login"
     fn set_shortcut(letter: [u8]) -> i32 = "pickprofile_set_shortcut"
-    fn choose_folder(path: [u8], message: [u8], mut buf: [u8]) -> i64 = "pickprofile_choose_folder"
     fn confirm_quit() -> i32 = "pickprofile_confirm_quit"
     fn confirm_loss(count: i32) -> i32 = "pickprofile_confirm_loss"
     fn opens_links(id: [u8]) -> i32 = "pickprofile_opens_links"
@@ -228,13 +227,6 @@ pub fn give_role(id: str) needs { MacSys } {
 pub fn set_shortcut(letter: str) -> bool needs { MacSys } {
     let bytes = std.bytes.of_str(letter)
     MacSys.set_shortcut(bytes.view_of()) == 1i32
-}
-
-/// Shows a folder in the usual macOS window, ready to allow. Gives what the person chose, or nothing.
-pub fn choose_folder(path: str, message: str) -> str needs { MacSys } {
-    let at = std.bytes.of_str(path)
-    let words = std.bytes.of_str(message)
-    native_text({ mut buf => MacSys.choose_folder(at.view_of(), words.view_of(), mut buf) })
 }
 
 pub fn bring_forward(title: str) needs { MacSys } {

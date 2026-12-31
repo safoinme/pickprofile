@@ -49,6 +49,7 @@ pub fn Browser.known_in(support_dir: str) -> Vec<Browser> {
 pub struct BrowserProfile {
     pub browser: Browser
     pub directory: str
+    /// Empty from `scan` when the browser's own name for it cannot be read.
     pub name: str
 }
 
@@ -172,7 +173,7 @@ priv fn scan_browser(browser: Browser) -> Vec<BrowserProfile> needs { std.sys.Fs
         }
         let display = match names.get_view(entry.name) {
             .Some(n) => n.to_owned()
-            .None => entry.name.clone()
+            .None => ""
         }
         found.push(BrowserProfile {
             browser: browser.clone()
@@ -182,6 +183,31 @@ priv fn scan_browser(browser: Browser) -> Vec<BrowserProfile> needs { std.sys.Fs
     }
     found.sort_by { a, b => profile_dir_order(a.directory, b.directory) }
     found
+}
+
+/// macOS 27 lets no other app list or read a browser's folder, but still says whether something is there.
+priv fn look_for(browser: Browser) -> Vec<BrowserProfile> needs { std.sys.Fs } {
+    let found: Vec<BrowserProfile> = []
+    let misses: u64 = 0
+    let n: u64 = 0
+    // Numbers are never used again, so deleted profiles leave gaps.
+    while misses < 50u64 {
+        let directory = if n == 0u64 { "Default" } else { "Profile ${n}" }
+        if (try std.sys.Fs.exists(std.path.join(std.path.join(browser.root, directory), "Preferences"))) == .Ok(true) {
+            found.push(BrowserProfile { browser: browser.clone(), directory: move directory, name: "" })
+            misses = 0u64
+        } else {
+            misses += 1u64
+        }
+        n += 1u64
+    }
+    found
+}
+
+/// When a profile was last browsed in, in seconds since 1970, or 0.
+fn last_browsed(p: BrowserProfile) -> i64 needs { std.sys.Fs } {
+    let history: Option<std.sys.Stat> = try std.sys.Fs.stat(std.path.join(std.path.join(p.browser.root, p.directory), "History"))
+    match history { .Some(st) => st.modified.ns / 1_000_000_000i64, .None => 0i64 }
 }
 
 pub fn ProfileDiscovery.scan(browsers: [Browser]) -> ProfileDiscovery needs { std.sys.Fs } {
@@ -199,7 +225,10 @@ pub fn ProfileDiscovery.scan(browsers: [Browser]) -> ProfileDiscovery needs { st
                 // A missing folder means the browser was never opened. Anything else hides profiles.
                 match err.kind {
                     .NotFound | .NotDir => {}
-                    _ => denied.push(browser.clone())
+                    _ => {
+                        let seen = look_for(browser)
+                        if seen.is_empty() { denied.push(browser.clone()) } else { profiles.append_move(move seen) }
+                    }
                 }
             }
         }

@@ -31,6 +31,17 @@ opened() {
 says() { if ! grep -qF -- "$1" <<< "$OUT"; then echo "FAIL $NAME: no \"$1\""; BAD=1; touch "$LOGS/failed"; fi; }
 end() { [ -z "$BAD$SHOW" ] || sed 's/^/  | /' <<< "$OUT"; rm -r "$BASE"; }
 
+# What macOS 27 does to a browser's folder: nothing in it can be listed or read, only looked for.
+nameless() {
+  local root="$BASE/$1" days folder=Default n=0; shift
+  for days in "$@"; do
+    mkdir -p "$root/$folder"; echo '{}' > "$root/$folder/Preferences"; touch -t "$(date -v-"$days"d +%Y%m%d%H%M)" "$root/$folder/History"
+    n=$((n + 1)); folder="Profile $n"
+  done
+  echo '{}' > "$root/Local State"
+  chmod 000 "$root/Local State" "$root"/*/*; chmod 311 "$root"
+}
+named() { chmod 700 "$BASE/$1"; }
 six() { profiles Google/Chrome Fernhill Personal Studio; profiles "Microsoft Edge" Tidewater Accounts; }
 
 # The only scene that goes through macOS; the others hand the app the same event themselves.
@@ -648,24 +659,15 @@ end
 }
 
 scene_31() {
-begin "setup with a browser that macOS hides, and with one profile only"; six; newcomer
-chmod 000 "$BASE/Google/Chrome"
+begin "setup where macOS hides the names, and with one profile only"; nameless Google/Chrome 0 1 45; newcomer
 again <<S
 look light
 use setup
-shot $SHOTS/setup-blocked-light.png
+shot $SHOTS/setup-nameless-light.png
 ax
-answer wrong
-click Show my Chrome profiles
-ax
-answer yes
-click Show my Chrome profiles
-wait 0.4
-ax
-shot $SHOTS/setup-shown-light.png
 S
-says "macOS asks before an app can read another app's folder."; says "That is not the Chrome folder."; says "Studio, Chrome"
-rm -r "$BASE/Google" "$BASE/Microsoft Edge" "$BASE/PickProfile"
+says "Chrome 1, Used today, key 1"; says "Chrome 3, 45 days ago, key 3"; says "macOS keeps the names of your profiles private."
+named Google/Chrome; rm -r "$BASE/Google" "$BASE/PickProfile"
 again <<S
 look light
 use setup
@@ -812,7 +814,7 @@ end
 # clicks do the same as in the others. "THEME=signs e2e/run.sh" runs all scenes in that theme.
 theme() {
   theme_one one & theme_one two 1 & theme_one six 1 2 3 4 5 & theme_one nine 1 2 3 4 5 6 7 8 & theme_one twelve 1 2 3 4 5 6 7 8 9 10 11 &
-  theme_odd & theme_panel & theme_tall & wait
+  theme_odd & theme_panel & theme_tall & theme_nameless & wait
   [ ! -e "$LOGS/failed" ]
 }
 NAMES=("Fernhill Studio" Quillmark "Personal and family matters" "Tidewater Labs" Testing Wwwwwwwwwwwwwwwwwwwwww Research Élodie "Client portal" Archive Teaching)
@@ -909,6 +911,23 @@ shot $SHOTS/$THEME-odd-panel-dark.png
 S
 chmod 700 "$BASE/Microsoft Edge"
 opened "com.microsoft.edgemac/Default https://github.com/fernhill/app/pull/418"
+end
+}
+theme_nameless() {
+begin "$THEME with profiles that have no names yet"; nameless Google/Chrome 0 1 45 200
+again <<S
+look light
+link https://www.figma.com/design/Qm4tR8
+wait 0.3
+shot $SHOTS/$THEME-nameless-light.png
+look dark
+key 3
+wait 0.5
+use notice
+shot $SHOTS/$THEME-name-dark.png
+S
+opened "com.google.Chrome/Profile 2 https://www.figma.com/design/Qm4tR8"
+named Google/Chrome
 end
 }
 theme_panel() {
@@ -1166,6 +1185,86 @@ use Settings
 info settings
 S
 says "panel: visible=1"; says "on-screen=1"; says "settings: visible=1"; [ -n "$BAD" ] || echo "ok   $NAME"
+end
+}
+
+scene_45() {
+begin "a profile without a name is asked about once, after its link is open"; nameless Google/Chrome 0 1 45
+again <<S
+look light
+link https://one.example.com/
+ax
+key 2
+wait 0.4
+use notice
+ax
+shot $SHOTS/name-light.png
+look dark
+wait 0.3
+shot $SHOTS/name-dark.png
+click Work
+wait 0.3
+info answered
+use picker
+link https://two.example.com/
+ax
+key 2
+wait 0.4
+use notice
+info second-time
+use picker
+link https://three.example.com/
+key 3
+wait 0.4
+link https://four.example.com/
+use notice
+info next-link
+use picker
+key 3
+wait 0.4
+use notice
+click Type a name
+use Settings
+wait 0.5
+shot $SHOTS/name-settings-dark.png
+type Lab
+key enter
+wait 0.3
+ax
+click Rename Work
+wait 0.4
+key delete
+key enter
+wait 0.3
+click Rename Chrome 1
+wait 0.4
+type x
+key esc
+wait 0.3
+info settings
+ax
+use picker
+link https://five.example.com/
+cmd 1
+wait 0.3
+link https://six.example.com/
+key 1
+wait 0.3
+use notice
+info with-undo
+ax
+S
+opened "com.google.Chrome/Profile 1 https://one.example.com/
+com.google.Chrome/Profile 1 https://two.example.com/
+com.google.Chrome/Profile 2 https://three.example.com/
+com.google.Chrome/Profile 2 https://four.example.com/
+com.google.Chrome/Default https://five.example.com/
+com.google.Chrome/Default https://six.example.com/"
+says "next-link: visible=0"; says "with-undo: visible=1"; says 'AXButton "Undo"'
+says "Chrome 2, Yesterday"; says "Chrome 3, 45 days ago"; says "Opened in Chrome 2. What do you call it?"
+says "answered: visible=0"; says "second-time: visible=0"; says "Rename Lab"; says "Rename Wor"; says "Rename Chrome 1"; says "settings: visible=1"
+grep -q '"Lab"' "$BASE"/PickProfile/*.json || { echo "FAIL $NAME: Lab was not kept"; BAD=1; touch "$LOGS/failed"; }
+named Google/Chrome
 end
 }
 

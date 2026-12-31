@@ -161,8 +161,7 @@ pub fn Desk.refresh_profiles(mut d: Desk, now: i64) needs { std.sys.Fs, BrowserH
             d.report(.OrderNotSaved)
             // Keep the numbers already on screen; the file is left alone.
             if d.catalog.slots.is_empty() {
-                let installed = BrowserHost.installed(Browser.known_in(d.support_dir()).view_of())
-                d.catalog = Catalog.merge([], installed.view_of(), ProfileDiscovery.scan(installed.view_of()))
+                d.catalog = d.look([])
             }
             return
         }
@@ -173,11 +172,56 @@ pub fn Desk.refresh_profiles(mut d: Desk, now: i64) needs { std.sys.Fs, BrowserH
         d.report(.MovedAside { name: "profiles" })
     }
     let before = file.value ?? SavedCatalog { profiles: [] }
-    let installed = BrowserHost.installed(Browser.known_in(d.support_dir()).view_of())
-    d.catalog = Catalog.merge(before.profiles.view_of(), installed.view_of(), ProfileDiscovery.scan(installed.view_of()))
+    d.catalog = d.look(before.profiles.view_of())
     if d.catalog.saved() != before {
         d.save_catalog()
     }
+}
+
+priv fn Desk.look(d: Desk, saved: [SavedProfile]) -> Catalog needs { std.sys.Fs, BrowserHost } {
+    let installed = BrowserHost.installed(Browser.known_in(d.support_dir()).view_of())
+    let c = Catalog.merge(saved, installed.view_of(), ProfileDiscovery.scan(installed.view_of()))
+    for i in 0u64..c.slots.len() {
+        if c.slots[i].unnamed && c.slots[i].state is .Here {
+            c.slots[i].used = last_browsed(c.slots[i].profile)
+        }
+    }
+    c
+}
+
+/// Gives a profile the person's own name. An empty one goes back to the browser's, once that can be read.
+pub fn Desk.rename(mut d: Desk, id: str, name: str) needs { std.sys.Fs } {
+    let name = name.trim()
+    for i in 0u64..d.catalog.slots.len() {
+        if d.catalog.slots[i].profile.id() == id {
+            d.catalog.slots[i].given = !name.is_empty()
+            if !name.is_empty() {
+                d.catalog.slots[i].profile.name = name.clone()
+                d.catalog.slots[i].unnamed = false
+            }
+        }
+    }
+    d.save_catalog()
+}
+
+/// Whether to ask what the person calls this profile. True once, and only when there is another to mix it up with.
+pub fn Desk.ask_name(mut d: Desk, id: str) -> bool needs { std.sys.Fs } {
+    let .Some(slot) = d.catalog.find(id) else { return false }
+    let same = d.catalog.slots.filter { s => s.profile.browser.id == slot.profile.browser.id && s.opens() }
+    if !slot.unnamed || slot.asked || same.len() < 2u64 {
+        return false
+    }
+    d.set_asked(id, true)
+    true
+}
+
+pub fn Desk.set_asked(mut d: Desk, id: str, asked: bool) needs { std.sys.Fs } {
+    for i in 0u64..d.catalog.slots.len() {
+        if d.catalog.slots[i].profile.id() == id {
+            d.catalog.slots[i].asked = asked
+        }
+    }
+    d.save_catalog()
 }
 
 /// Tries again to keep the waiting links. False when they would be lost by quitting.
@@ -186,19 +230,6 @@ pub fn Desk.kept(mut d: Desk) -> bool needs { std.sys.Fs } {
         d.save_waiting()
     }
     d.waiting.is_empty() || !d.problems.contains(.WaitingNotSaved)
-}
-
-/// Nobody sorted, hid or lost a profile yet.
-pub fn Desk.untouched(d: Desk) -> bool needs { std.sys.Fs, BrowserHost } {
-    let installed = BrowserHost.installed(Browser.known_in(d.support_dir()).view_of())
-    d.catalog.saved() == Catalog.merge([], installed.view_of(), ProfileDiscovery.scan(installed.view_of())).saved()
-}
-
-/// Puts the profiles in the order of their browsers again. Only for a list that is `untouched`.
-pub fn Desk.order_afresh(mut d: Desk) needs { std.sys.Fs, BrowserHost } {
-    let installed = BrowserHost.installed(Browser.known_in(d.support_dir()).view_of())
-    d.catalog = Catalog.merge([], installed.view_of(), ProfileDiscovery.scan(installed.view_of()))
-    d.save_catalog()
 }
 
 /// The folder that holds every app's data, including the browsers' and PickProfile's own.
@@ -311,16 +342,6 @@ pub fn Desk.seen(mut d: Desk) needs { std.sys.Fs } {
         d.catalog.slots[i].fresh = false
     }
     d.save_catalog()
-}
-
-/// A browser with its folder, by ID.
-pub fn Desk.known_browser(d: Desk, id: str) -> Option<Browser> {
-    for b in Browser.known_in(d.support_dir()) {
-        if b.id == id {
-            return .Some(b.clone())
-        }
-    }
-    .None
 }
 
 pub fn Desk.set_default(mut d: Desk, target: str) needs { std.sys.Fs } fails { std.sys.IoError } {

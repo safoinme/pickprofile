@@ -94,23 +94,11 @@ static bool hp_set_key(uint32_t code) {
     if (code == UINT32_MAX) return true;
     return RegisterEventHotKey(code, cmdKey | controlKey, (EventHotKeyID){ 'PkPr', 1 }, GetApplicationEventTarget(), 0, &hp_key) == noErr;
 }
-static NSURL *hp_folder(NSURL *at, NSString *message) {
-    NSOpenPanel *open = [NSOpenPanel openPanel];
-    open.canChooseDirectories = YES;
-    open.canChooseFiles = NO;
-    open.directoryURL = at;
-    open.message = message;
-    open.prompt = @"Allow Access";
-    open.level = NSPopUpMenuWindowLevel;
-    [NSApp activateIgnoringOtherApps:YES];
-    return [open runModal] == NSModalResponseOK ? open.URL : nil;
-}
 NSURL *(*pickprofile_handler)(NSString *) = hp_handler;
 void (*pickprofile_set_handler)(NSURL *, void (^)(void)) = hp_set_handler;
 bool (*pickprofile_login)(void) = hp_login;
 bool (*pickprofile_change_login)(bool) = hp_set_login;
 bool (*pickprofile_set_key)(uint32_t) = hp_set_key;
-NSURL *(*pickprofile_folder)(NSURL *, NSString *) = hp_folder;
 static void hp_reveal(NSURL *file) { [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[file]]; }
 void (*pickprofile_reveal)(NSURL *) = hp_reveal;
 static double hp_panel_lost = -1;
@@ -391,22 +379,6 @@ int32_t pickprofile_starts_at_login(void) { @autoreleasepool { return pickprofil
 int32_t pickprofile_set_login(int32_t on) { @autoreleasepool { return pickprofile_change_login(on != 0) ? 1 : 0; } }
 
 int64_t pickprofile_own_path(uint8_t *buf, size_t cap) { @autoreleasepool { return hp_copy(NSBundle.mainBundle.bundlePath, buf, cap); } }
-
-int64_t pickprofile_choose_folder(const uint8_t *path, size_t path_len, const uint8_t *message, size_t message_len, uint8_t *buf, size_t cap) {
-    @autoreleasepool {
-        static NSString *chosen;
-        if (chosen.length == 0) {
-            NSWindow *asking = NSApp.keyWindow;
-            hp_choosing = true;
-            chosen = pickprofile_folder([NSURL fileURLWithPath:hp_text(path, path_len) isDirectory:YES], hp_text(message, message_len)).path ?: @"";
-            [asking makeKeyAndOrderFront:nil];
-            hp_choosing = false;
-        }
-        int64_t n = hp_copy(chosen, buf, cap);
-        if (n >= 0) chosen = nil;
-        return n;
-    }
-}
 
 // 1 quit, 2 stop using, 0 cancel; plus 10 when it should not ask again.
 int32_t pickprofile_confirm_quit(void) {

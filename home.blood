@@ -4,7 +4,7 @@ namespace pickprofile
 
 pub const SETUP_TITLE: str = "Welcome to PickProfile"
 pub const SETTINGS_TITLE: str = "PickProfile Settings"
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 pub const SETTINGS_SIZE: ui.Size = ui.Size { w: 560.0, h: 620.0 }
 priv const SETUP_W: f32 = 784.0
 priv const SETUP_EDGE: f32 = 47.0
@@ -37,6 +37,9 @@ pub struct Prefs {
     pub visible: bool = false
     pub page: PrefsPage = .Main
     pub drag: Option<Drag> = .None
+    /// The profile whose name is being typed, by ID, and what was typed.
+    pub naming: str = ""
+    pub draft: str = ""
     pub privacy: bool = false
     /// The browser that gets the links back.
     pub heir: str = ""
@@ -52,7 +55,6 @@ pub struct Prefs {
 @derive(Eq, Show)
 pub enum Errand {
     Quit
-    Folder { browser: str }
 }
 
 @derive(Eq, Show)
@@ -67,7 +69,11 @@ pub enum HomeMsg {
     /// Stops waiting for that. An answer that comes later still counts.
     StopWaiting
     Login
-    AskFolder { browser: str }
+    /// Opens the name for typing.
+    Rename { id: str }
+    Draft { text: str }
+    SaveName
+    KeepName
     Drag { id: str, by: i64, done: bool }
     Place { id: str }
     Show { id: str }
@@ -130,6 +136,7 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
         .CloseSettings => {
             a.prefs.visible = false
             a.prefs.drag = .None
+            a.prefs.naming = ""
             a.desk.seen()
         }
         .ShowSettings => {
@@ -138,6 +145,7 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
             a.prefs.visible = true
             a.prefs.page = .Main
             a.prefs.note = ""
+            a.prefs.naming = ""
             a.raise = SETTINGS_TITLE
             a.close_panel()
         }
@@ -189,7 +197,25 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
             }
             a.check_role()
         }
-        .AskFolder { browser } => { a.errand = .Some(.Folder { browser: browser.clone() }) }
+        .Rename { id } => if a.desk.catalog.find(id) is .Some(slot) {
+            a.prefs.naming = id.clone()
+            // A stand-in is not worth correcting.
+            a.prefs.draft = if slot.unnamed { "" } else { slot.profile.name.clone() }
+            cmds.focus(name_field(id))
+        }
+        .Draft { text } => { a.prefs.draft = text.clone() }
+        .SaveName => {
+            let id = a.prefs.naming.clone()
+            if !id.is_empty() {
+                a.desk.rename(id, a.prefs.draft)
+                a.desk.refresh_profiles(now_seconds())
+                a.home_update(.KeepName, mut cmds)
+            }
+        }
+        .KeepName => {
+            a.prefs.naming = ""
+            cmds.focus(ui.Id.none())
+        }
         .Drag { id, by, done } => {
             if !done {
                 a.prefs.drag = .Some(Drag { id: id.clone(), by })
@@ -215,6 +241,7 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
         .Privacy => { a.prefs.privacy = !a.prefs.privacy }
         .Leave => {
             a.prefs.page = .Leave
+            a.prefs.naming = ""
             a.prefs.erase = false
             a.prefs.note = ""
             let before = match load_settings(a.desk.dir) { .Some(s) => s.before.clone(), .None => "" }
@@ -282,34 +309,10 @@ priv fn App.run_errand(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
                 _ => {}
             }
         }
-        .Folder { browser } => {
-            let .Some(b) = a.desk.known_browser(browser) else { return }
-            // Asked before the folder opens, because then the list changes.
-            let sort = !a.setup_done && a.desk.untouched()
-            let short = browser_line(BrowserProfile { browser: b.clone(), directory: "", name: "" })
-            let chosen = choose_folder(b.root, "The ${short} folder is already selected. Press Allow Access, and PickProfile can show your ${short} profiles.")
-            let note = ""
-            if chosen.is_empty() {
-                note = "No problem. ${short} works as one choice. You can show its profiles later."
-            } else if chosen != b.root {
-                note = "That is not the ${short} folder. Try again and press Allow Access without choosing another one."
-            } else {
-                a.desk.refresh_profiles(now_seconds())
-                if sort {
-                    a.desk.order_afresh()
-                }
-                if a.blocked().contains(browser) {
-                    note = "macOS still hides them. In System Settings > Privacy & Security > Files & Folders, turn on PickProfile, then open PickProfile again."
-                }
-            }
-            a.setup.note = note.clone()
-            a.panel.folder_note = note.clone()
-            a.prefs.note = move note
-        }
     }
 }
 
-/// Browsers whose folder macOS hides, by ID.
+/// Browsers whose profiles macOS hides altogether, by ID.
 pub fn App.blocked(a: App) -> Vec<str> {
     let out: Vec<str> = []
     for s in a.desk.catalog.slots {
@@ -459,7 +462,6 @@ pub fn draw_setup(a: App, mut v: ui.View<Msg>) {
     let body = Type { pt: 15.0 }
     let quiet = ink(mut v, body, p.quiet)
     let ready = a.setup.page is .Ready
-    let blocked = a.blocked()
     v.key(.Char { ch: 113u32 }, ui.Mods { cmd: true }, .Mac { action: .Quit })
     v.key(.Char { ch: 119u32 }, ui.Mods { cmd: true }, .Home { msg: .CloseSetup })
     v.stack("setup", ui.Box { w: .Fixed { pt: plan.size.w }, h: .Fixed { pt: plan.size.h }, style: back }) { mut v =>
@@ -480,17 +482,17 @@ pub fn draw_setup(a: App, mut v: ui.View<Msg>) {
         let y = plan.size.h - 172.0
         let promise = if !a.setup.note.is_empty() {
             a.setup.note.clone()
-        } else if !blocked.is_empty() && !ready {
-            "macOS asks before an app can read another app's folder. The right folder is already selected; press Allow Access."
+        } else if !ready && !(a.setup_places().filter { s => s.unnamed && s.profile.name != browser_line(s.profile) }).is_empty() {
+            "macOS keeps the names of your profiles private. The first time you use one, tell PickProfile what you call it."
         } else {
-            "PickProfile reads profile names only. It cannot see your history, passwords or pages, and it sends nothing."
+            "PickProfile sees your profiles and when you last used them, not your history, passwords or pages. It sends nothing."
         }
         let said = paragraph(mut v, promise, font(Type { pt: 14.0 }), plan.size.w - 2.0 * SETUP_EDGE)
         for i in 0u64..said.len() {
             place(mut v, "said-${i}", ui.Rect.new(SETUP_EDGE, y + 20.0 * i.to_f32(), plan.size.w - 2.0 * SETUP_EDGE, 20.0), .Start) { mut v => v.text("t", said[i], if a.setup.note.is_empty() { n.quiet } else { n.plain }) }
         }
         place(mut v, "buttons", ui.Rect.new(SETUP_EDGE, y + 48.0, plan.size.w - 2.0 * SETUP_EDGE, 46.0), .Start) { mut v =>
-            setup_buttons(a, mut v, n, blocked.view_of())
+            setup_buttons(a, mut v, n)
         }
         if a.lonely() {
             return
@@ -506,7 +508,7 @@ pub fn draw_setup(a: App, mut v: ui.View<Msg>) {
 priv fn setup_profiles(a: App, mut v: ui.View<Msg>, plan: Plan) {
     let t = ThemeId.Pegs.theme()
     let slots = a.setup_places()
-    let tiles = plain_tiles(mut v, slots.view_of(), t)
+    let tiles = plain_tiles(mut v, slots.view_of(), t, a.now)
     draw_paint(mut v, a.setup.pictures.view_of(), (t.paint)(plan, tiles.view_of(), false, a.palette_of(.Pegs)).view_of())
     for i in 0u64..slots.len() {
         let key = if i < 9u64 { ", key ${i + 1u64}" } else { "" }
@@ -515,7 +517,7 @@ priv fn setup_profiles(a: App, mut v: ui.View<Msg>, plan: Plan) {
     }
 }
 
-priv fn setup_buttons(a: App, mut v: ui.View<Msg>, n: Pen, blocked: [str]) {
+priv fn setup_buttons(a: App, mut v: ui.View<Msg>, n: Pen) {
     if a.setup.page is .Ready {
         big_button(mut v, "done", "Done", n, true, .Home { msg: .CloseSetup })
         return
@@ -534,10 +536,6 @@ priv fn setup_buttons(a: App, mut v: ui.View<Msg>, n: Pen, blocked: [str]) {
         return
     }
     big_button(mut v, "take", "Open my links here", n, true, .Home { msg: .TakeLinks })
-    if !blocked.is_empty() {
-        space(mut v, "s", 10.0)
-        big_button(mut v, "folder", "Show my ${a.short_name(blocked[0])} profiles", n, false, .Home { msg: .AskFolder { browser: blocked[0].clone() } })
-    }
     v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
     switch_row(mut v, "login", "Start PickProfile when I log in", a.login, n, .Home { msg: .Login })
 }
@@ -546,22 +544,21 @@ priv fn space(mut v: ui.View<Msg>, key: str, w: f32) {
     v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Hug }) { mut v => v.decorative() }
 }
 
-priv fn plain_tiles(mut v: ui.View<Msg>, slots: [Slot], t: Theme) -> Vec<TileView> {
+priv fn plain_tiles(mut v: ui.View<Msg>, slots: [Slot], t: Theme, now: i64) -> Vec<TileView> {
     let out: Vec<TileView> = []
     for i in 0u64..slots.len() {
-        out.push(plain_tile(mut v, slots[i], i, t))
+        out.push(plain_tile(mut v, slots[i], i, t, now))
     }
     out
 }
 
-priv fn plain_tile(mut v: ui.View<Msg>, s: Slot, i: u64, t: Theme) -> TileView {
-    let line = browser_line(s.profile)
+priv fn plain_tile(mut v: ui.View<Msg>, s: Slot, i: u64, t: Theme, now: i64) -> TileView {
     TileView {
         number: if i < 9u64 && !s.hidden { .Some(i + 1u64) } else { .None }
         lines: name_lines(mut v, s.profile.name, t)
         letter: first_letter(s.profile.name)
-        badge: if s.profile.browser.kind is .App || line.is_empty() { "" } else { line[0u64..std.text.next_grapheme(line, 0u64)].clone() }
-        browser: move line
+        badge: slot_badge(s)
+        browser: slot_line(s, now)
         availability: match s.state { .Here => .Open, .Blocked => .Blocked, _ => .Empty }
         highlighted: false
         hovered: false
@@ -628,6 +625,10 @@ pub fn draw_settings(a: App, mut v: ui.View<Msg>) {
     let back = v.style(ui.Style { bg: .Some(rgb(p.card)) })
     v.key(.Char { ch: 113u32 }, ui.Mods { cmd: true }, .Mac { action: .Quit })
     v.key(.Char { ch: 119u32 }, ui.Mods { cmd: true }, .Home { msg: .CloseSettings })
+    if !a.prefs.naming.is_empty() {
+        v.key(.Enter, ui.Mods {}, .Home { msg: .SaveName })
+        v.key(.Escape, ui.Mods {}, .Home { msg: .KeepName })
+    }
     v.col("settings", ui.Box { w: .Fixed { pt: SETTINGS_SIZE.w }, h: .Fixed { pt: SETTINGS_SIZE.h }, style: back }) { mut v =>
         // The page scrolls below the window's three buttons, not behind them.
         low_gap(mut v, "bar", TITLE_BAR)
@@ -644,7 +645,7 @@ priv fn settings_page(a: App, mut v: ui.View<Msg>, n: Pen) {
         .None => a.desk.catalog.clone()
     }
     heading(mut v, "profiles", "Profiles", big)
-    said(mut v, "how", "Drag to change the order. The number is the key you press.", n.quiet)
+    said(mut v, "how", "Drag to change the order, or click a name to change it. The number is the key you press.", n.quiet)
     low_gap(mut v, "g1", 8.0)
     let number: u64 = 0
     for s in shown.slots {
@@ -658,9 +659,7 @@ priv fn settings_page(a: App, mut v: ui.View<Msg>, n: Pen) {
     }
     for id in a.blocked() {
         v.row("blocked-${id}", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: LINE_ROW }, align: .Center }) { mut v =>
-            v.text("t", "${a.short_name(id)} profiles are not visible", n.plain)
-            v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
-            text_button(mut v, "show", "Show profiles", n, .Soft, .Home { msg: .AskFolder { browser: id.clone() } })
+            v.text("t", "macOS hides new ${a.short_name(id)} profiles from other apps.", n.quiet)
         }
     }
     if !(shown.slots.filter { s => s.hidden }).is_empty() {
@@ -771,6 +770,9 @@ priv fn menu_button(mut v: ui.View<Msg>, label: str, text: str, n: Pen, move msg
     }
 }
 
+/// Where `profile_row` puts the field, so that the keyboard can go there.
+priv fn name_field(id: str) -> ui.Id { ui.Id.root().child("settings").child("page").child("row-${id}").child("name-field") }
+
 priv fn profile_row(a: App, mut v: ui.View<Msg>, s: Slot, number: u64, n: Pen) {
     let id = s.profile.id()
     let held = a.prefs.drag is .Some(d) && d.id == id
@@ -797,12 +799,27 @@ priv fn profile_row(a: App, mut v: ui.View<Msg>, s: Slot, number: u64, n: Pen) {
         }
         v.row("number", ui.Box { w: .Fixed { pt: 30.0 }, h: .Hug, justify: .Center }) { mut v => quiet_text(mut v, "t", if number > 0u64 && number < 10u64 { "${number}" } else { "" }, n.bold) }
         draw_mark(a, mut v, a.prefs.pictures.view_of(), if number > 0u64 && s.opens() { .Some(number - 1u64) } else { .None })
-        space(mut v, "s", 10.0)
+        space(mut v, "s", 2.0)
+        if a.prefs.naming == id {
+            let st = v.style(ui.Style { bg: .Some(rgb(n.p.soft)), color: .Some(rgb(if a.prefs.draft.is_empty() { n.p.quiet } else { n.p.text })), corners: .Squircle, radius: 8.0, font: font(Type { pt: 14.0 }), pad: ui.Insets.xy(8.0, 0.0) })
+            v.field("name-field", "What do you call ${s.profile.name}?", a.prefs.draft, ui.FieldSpec { w: .Fixed { pt: 226.0 }, h: .Fixed { pt: 32.0 }, style: st }) { move t => .Home { msg: .Draft { text: t } } }
+            v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+            text_button(mut v, "save", "Save", n, .Main, .Home { msg: .SaveName })
+            space(mut v, "s4", 6.0)
+            text_button(mut v, "keep", "Cancel", n, .Text, .Home { msg: .KeepName })
+            return
+        }
         let gone = !s.opens()
         let name = fit(mut v, s.profile.name, font(Type { pt: 14.0 }), 170.0, false)
-        v.text("name", name, if gone { n.quiet } else { n.plain })
-        space(mut v, "s2", 10.0)
-        let about = if gone { "Deleted, its number stays free" } else if s.profile.browser.kind is .App { "opens its last used profile" } else { browser_line(s.profile) }
+        if gone || s.profile.browser.kind is .App {
+            space(mut v, "s1", 8.0)
+            v.text("name", name, if gone { n.quiet } else { n.plain })
+            space(mut v, "s2", 10.0)
+        } else {
+            press(mut v, "name", "Rename ${s.profile.name}", n, .Text, ui.Box { w: .Hug, h: .Fixed { pt: 32.0 } }, .Home { msg: .Rename { id: id.clone() } }) { mut v => quiet_text(mut v, "t", name, n.plain) }
+            space(mut v, "s2", 2.0)
+        }
+        let about = if gone { "Deleted, its number stays free" } else if s.profile.browser.kind is .App { "opens its last used profile" } else { slot_line(s, a.now) }
         // What the grip, number, picture, name, "New" and switch leave.
         let room = ROOM - 180.0 - v.measure_text(name, font(Type { pt: 14.0 })) - (if s.fresh { 50.0 } else { 0.0 })
         let what = fit(mut v, about, font(Type { pt: 12.0 }), room, false)

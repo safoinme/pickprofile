@@ -3,7 +3,7 @@ namespace pickprofile
 @derive(Copy, Eq, Show)
 pub enum SlotState {
     Here
-    /// macOS hides the browser's folder. This is the last known profile, or the whole browser when
+    /// macOS hides even which profiles the browser has. This is the last known profile, or the whole browser when
     /// none was ever seen, and it still opens.
     Blocked
     /// Deleted. The place stays empty so no other number changes.
@@ -20,6 +20,12 @@ pub struct Slot {
     /// Stays set while the browser is blocked or away, when `state` cannot show it.
     deleted: bool = false
     pub fresh: bool = false
+    /// Its name is only a stand-in, such as "Chrome 2".
+    pub unnamed: bool = false
+    asked: bool = false
+    given: bool = false
+    /// When someone last browsed in it, in seconds since 1970. Only looked up while it has no name.
+    pub used: i64 = 0i64
 }
 
 pub fn Slot.opens(slot: Slot) -> bool {
@@ -64,6 +70,38 @@ priv fn whole(browser: Browser) -> BrowserProfile {
     BrowserProfile { browser: Browser.app(browser.id, browser.name), directory: "", name: browser.name.clone() }
 }
 
+/// A new profile's slot. Without a name it gets the next free number of its browser, which it keeps.
+priv fn newcomer(slots: [Slot], saved: [SavedProfile], p: BrowserProfile, alone: bool) -> Slot {
+    let slot = Slot { profile: p.clone() }
+    if !p.name.is_empty() {
+        return slot
+    }
+    slot.unnamed = true
+    let short = short_browser(p.browser.name)
+    let taken: Vec<str> = []
+    let n: u64 = 1
+    for s in slots {
+        taken.push(s.profile.name.clone())
+        n += if s.profile.browser.id == p.browser.id { 1u64 } else { 0u64 }
+    }
+    for s in saved {
+        taken.push(s.name.clone())
+    }
+    while taken.contains("${short} ${n}") {
+        n += 1u64
+    }
+    slot.profile.name = if alone && n == 1u64 { short } else { "${short} ${n}" }
+    slot
+}
+
+priv fn count_of(profiles: [BrowserProfile], browser_id: str) -> u64 {
+    let n: u64 = 0
+    for p in profiles {
+        n += if p.browser.id == browser_id { 1u64 } else { 0u64 }
+    }
+    n
+}
+
 /// Fits what is on the Mac now into the saved order. Known profiles keep their place, new ones go
 /// last.
 pub fn Catalog.merge(saved: [SavedProfile], installed: [Browser], found: ProfileDiscovery) -> Catalog {
@@ -95,9 +133,16 @@ pub fn Catalog.merge(saved: [SavedProfile], installed: [Browser], found: Profile
             }
         }
         if move now is .Some(p) {
-            // Without the browser's own list of names, a profile is only known by its folder.
-            let name = if p.name == p.directory && !s.directory.is_empty() { s.name.clone() } else { p.name.clone() }
-            slots.push(Slot { profile: BrowserProfile { browser: p.browser.clone(), directory: p.directory.clone(), name: move name }, hidden: s.hidden, fresh: s.fresh })
+            let slot = newcomer(slots.view_of(), saved, p, count_of(found.profiles.view_of(), p.browser.id) == 1u64)
+            if !s.directory.is_empty() && (s.given || p.name.is_empty()) {
+                slot.profile.name = s.name.clone()
+                slot.unnamed = s.unnamed
+                slot.asked = s.asked
+                slot.given = s.given
+            }
+            slot.hidden = s.hidden
+            slot.fresh = s.fresh
+            slots.push(move slot)
             continue
         }
         let kind: BrowserKind = if s.directory.is_empty() { .App } else { .Chromium }
@@ -111,12 +156,14 @@ pub fn Catalog.merge(saved: [SavedProfile], installed: [Browser], found: Profile
         } else {
             .Blocked
         }
-        slots.push(Slot { profile: BrowserProfile { browser: move browser, directory: s.directory.clone(), name: s.name.clone() }, state, hidden: s.hidden, deleted, fresh: s.fresh })
+        slots.push(Slot { profile: BrowserProfile { browser: move browser, directory: s.directory.clone(), name: s.name.clone() }, state, hidden: s.hidden, deleted, fresh: s.fresh, unnamed: s.unnamed, asked: s.asked, given: s.given })
     }
     for b in installed {
         for p in found.profiles {
             if p.browser.id == b.id && !holds(slots.view_of(), p.id()) {
-                slots.push(Slot { profile: p.clone(), fresh: !saved.is_empty() })
+                let slot = newcomer(slots.view_of(), saved, p, count_of(found.profiles.view_of(), b.id) == 1u64)
+                slot.fresh = !saved.is_empty()
+                slots.push(move slot)
             }
         }
         if listed(found.denied.view_of(), b.id) && !holds_browser(slots.view_of(), b.id) {
@@ -179,8 +226,8 @@ priv fn only_choice(c: Catalog) -> Option<BrowserProfile> {
     one
 }
 
-/// Moves a profile to place `to` among those with a number. Hidden ones go last, and the empty places
-/// are cleared.
+/// Moves a profile to place `to` among those with a number. Hidden ones go last, with those of a browser
+/// that is away; the places of deleted profiles are cleared.
 pub fn Catalog.reorder(c: Catalog, id: str, to: u64) -> Catalog {
     let .Some(moved) = c.find(id) else { return c.clone() }
     if moved.hidden || !moved.opens() {
@@ -189,10 +236,10 @@ pub fn Catalog.reorder(c: Catalog, id: str, to: u64) -> Catalog {
     let next: Vec<Slot> = []
     let hidden: Vec<Slot> = []
     for slot in c.slots {
-        if !slot.opens() || slot.profile.id() == id {
+        if slot.state is .Gone || slot.profile.id() == id {
             continue
         }
-        if slot.hidden {
+        if slot.hidden || slot.state is .BrowserGone {
             hidden.push(slot.clone())
             continue
         }
@@ -212,7 +259,7 @@ fn Catalog.saved(c: Catalog) -> SavedCatalog {
     let out: Vec<SavedProfile> = []
     for slot in c.slots {
         let p = slot.profile
-        out.push(SavedProfile { browser_id: p.browser.id.clone(), browser: p.browser.name.clone(), directory: p.directory.clone(), name: p.name.clone(), hidden: slot.hidden, deleted: slot.deleted, fresh: slot.fresh })
+        out.push(SavedProfile { browser_id: p.browser.id.clone(), browser: p.browser.name.clone(), directory: p.directory.clone(), name: p.name.clone(), hidden: slot.hidden, deleted: slot.deleted, fresh: slot.fresh, unnamed: slot.unnamed, asked: slot.asked, given: slot.given })
     }
     SavedCatalog { profiles: move out }
 }

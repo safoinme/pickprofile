@@ -58,10 +58,11 @@ priv fn clear(dark: bool) -> ui.GlassKnobs {
 }
 
 priv fn notice_spec(a: App) -> ui.app.WindowSpec {
+    let size = a.notice_size()
     ui.app.WindowSpec {
         kind: ui.app.WindowKind.FloatingPanel {
-            size: NOTICE_SIZE
-            origin: .Some(ui.app.Point { x: a.notice.place.x - NOTICE_SIZE.w / 2.0, y: a.notice.place.y + 10.0 })
+            size
+            origin: .Some(ui.app.Point { x: a.notice.place.x - size.w / 2.0, y: a.notice.place.y + 10.0 })
             focus: .NoKey
             close: .Hide
             visible: !a.notice.text.is_empty()
@@ -266,7 +267,13 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
         }
         if !a.raise.is_empty() {
             bring_forward(a.raise)
+            let settings = a.raise == SETTINGS_TITLE
             a.raise = ""
+            // Asked from the notice, the name field gets the keyboard only once its own window is open.
+            let naming = a.prefs.naming.clone()
+            if settings && !naming.is_empty() {
+                let _ = r.send(mut a, 4u64, .Home { msg: .Rename { id: naming.clone() } }, { mut a, move m, mut c => a.update(move m, mut c) })
+            }
         }
     }
     if a.erase {

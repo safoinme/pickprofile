@@ -30,7 +30,6 @@ static CGEventFlags flags(CGEventSourceStateID s) { (void)s; return fn_held ? kC
 extern NSURL *(*pickprofile_handler)(NSString *);
 extern void (*pickprofile_set_handler)(NSURL *, void (^)(void));
 extern bool (*pickprofile_login)(void), (*pickprofile_change_login)(bool), (*pickprofile_set_key)(uint32_t);
-extern NSURL *(*pickprofile_folder)(NSURL *, NSString *);
 extern void (*pickprofile_reveal)(NSURL *);
 static void reveal(NSURL *file) { say([@"Finder shows " stringByAppendingString:file.lastPathComponent]); }
 static NSURL *holder;
@@ -49,13 +48,6 @@ static void set_handler(NSURL *app, void (^done)(void)) {
 static bool get_login(void) { return login; }
 static bool set_login(bool on) { login = on; return true; }
 static bool set_key(uint32_t code) { say([NSString stringWithFormat:@"shortcut key %d", (int)code]); return code != 40; }
-static NSURL *folder(NSURL *at, NSString *message) {
-    say([NSString stringWithFormat:@"folder %@: %@", at.lastPathComponent, message]);
-    if ([answer isEqual:@"no"]) return nil;
-    if ([answer isEqual:@"wrong"]) return at.URLByDeletingLastPathComponent;
-    [NSFileManager.defaultManager setAttributes:@{ NSFilePosixPermissions: @0755 } ofItemAtPath:at.path error:nil];
-    return at;
-}
 
 static NSButton *button(NSView *v, NSString *title) {
     if ([v isKindOfClass:NSButton.class] && [((NSButton *)v).title isEqual:title]) return (NSButton *)v;
@@ -314,7 +306,7 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
 void drive_start(void) {
     holder = NSProcessInfo.processInfo.environment[@"PICKPROFILE_AWAY"] ? [NSURL fileURLWithPath:@"/Applications/Safari.app"] : NSBundle.mainBundle.bundleURL;
     pickprofile_handler = handler; pickprofile_set_handler = set_handler;
-    pickprofile_login = get_login; pickprofile_change_login = set_login; pickprofile_set_key = set_key; pickprofile_folder = folder; pickprofile_reveal = reveal;
+    pickprofile_login = get_login; pickprofile_change_login = set_login; pickprofile_set_key = set_key; pickprofile_reveal = reveal;
     NSString *script = NSProcessInfo.processInfo.environment[@"PICKPROFILE_SCRIPT"];
     if (!script) return;
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { menu = n.object; }];

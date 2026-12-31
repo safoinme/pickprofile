@@ -103,7 +103,7 @@ pub struct TileView {
     /// The first letter of the name.
     pub letter: str
     pub browser: str
-    /// The browser's letter, or empty for a browser without profiles.
+    /// The browser's letter, or empty where the name says it.
     pub badge: str
     pub availability: Availability
     pub highlighted: bool

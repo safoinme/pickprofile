@@ -48,6 +48,9 @@ pub enum Msg {
     /// The person chose this line of the open menu.
     Chose { line: u64 }
     NoticeAct
+    /// The name chosen for the profile the notice asks about.
+    Named { name: str }
+    NoticeClose
     NoticeHold { over: bool }
     NoticeAge { round: u64 }
     /// Checks whether the person stopped typing.
@@ -247,6 +250,11 @@ pub fn App.ask(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } 
         return
     }
     a.learn_app(link.app)
+    // The question about the last profile makes way for the new link, and comes back next time.
+    if a.notice.act is .Name { id } && !a.notice.text.is_empty() {
+        a.notice.text = ""
+        a.desk.set_asked(id, false)
+    }
     let new = !a.picker.visible
     if new {
         a.place_picker()
@@ -304,7 +312,7 @@ priv fn App.spoken_highlight(a: App, first: bool) -> str {
         let s = slots[i]
         if s.profile.id() == a.picker.highlighted {
             let key = if i < 9u64 && !s.hidden { ", key ${i + 1u64}" } else { "" }
-            return if first { "${s.profile.name} selected, ${i + 1u64} of ${slots.len()}." } else { "${s.profile.name}, ${browser_line(s.profile)}, ${i + 1u64} of ${slots.len()}${key}." }
+            return if first { "${s.profile.name} selected, ${i + 1u64} of ${slots.len()}." } else { "${s.profile.name}, ${slot_line(s, a.now)}, ${i + 1u64} of ${slots.len()}${key}." }
         }
     }
     "Nothing selected."
@@ -345,6 +353,26 @@ pub fn App.second_click(mut a: App) -> bool needs { std.sys.Clock } {
 
 /// The person chose a profile. `always` comes from ⌘; the box counts too.
 priv fn App.pick(mut a: App, id: str, always: bool, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, BrowserHost, MacSys } {
+    let round = a.notice.round
+    let last = a.newest()
+    a.open_front(id, always, mut cmds)
+    if a.newest() != last {
+        a.ask_name(id, round, mut cmds)
+    }
+}
+
+/// Asks what the person calls the profile that just opened, now that they can see which one it is. Anything
+/// said since notice `round` or still on screen, or another link, comes first; then it asks next time.
+pub fn App.ask_name(mut a: App, id: str, round: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } {
+    let taken = !a.notice.text.is_empty() && !(a.notice.act is .Name { .. })
+    if taken || a.notice.round != round || a.picker.visible || !a.desk.ask_name(id) {
+        return
+    }
+    a.notify("Opened in ${a.profile_name(id)}. What do you call it?", "", .Name { id: id.clone() }, mut cmds)
+    a.notice.left_ms = NAME_MS
+}
+
+priv fn App.open_front(mut a: App, id: str, always: bool, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, BrowserHost, MacSys } {
     let .Some(link) = a.front() else { return }
     if !opens(a, id) {
         return
@@ -665,7 +693,8 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
             }
             a.desk.refresh_profiles(now_seconds())
             // Nothing may take the keyboard from someone typing in PickProfile itself.
-            let busy = a.panel.visible && (!a.panel.typed.is_empty() || !a.panel.filter.is_empty() || a.panel.page is .Edit)
+            let naming = !a.prefs.naming.is_empty() && has_keys(SETTINGS_TITLE)
+            let busy = naming || (a.panel.visible && (!a.panel.typed.is_empty() || !a.panel.filter.is_empty() || a.panel.page is .Edit))
             a.desk.receive(move arrived, now_seconds(), busy)
             // A link already on screen stays, with its highlight; new ones wait behind it.
             if a.front() != front || !a.picker.visible {
@@ -746,6 +775,11 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
             a.notice.text = ""
             match act {
                 .Undo => a.undo(mut cmds)
+                // The person types it in settings, where there is room and a keyboard.
+                .Name { id } => {
+                    a.home_update(.ShowSettings, mut cmds)
+                    a.home_update(.Rename { id: id.clone() }, mut cmds)
+                }
                 .Repair { why, target } => a.repair(why, target, a.profile_name(target), mut cmds)
                 .SaveRule { key, target } => {
                     let saved: Option<()> = try a.desk.save_rule(key, target)
@@ -759,6 +793,14 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
             // A saved rule may have opened the link on screen.
             a.keep_front(front, mut cmds)
         }
+        .Named { name } => {
+            if a.notice.act is .Name { id } {
+                let id = id.clone()
+                a.desk.rename(id, name)
+            }
+            a.notice.text = ""
+        }
+        .NoticeClose => { a.notice.text = "" }
         .NoticeHold { over } => { a.notice.held = over }
         .NoticeAge { round } => a.age_notice(round, mut cmds)
         .Settle { round } => a.settle(round, mut cmds)

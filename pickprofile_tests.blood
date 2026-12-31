@@ -544,6 +544,96 @@ test "a browser blocked from the start is one choice until its profiles can be r
     }
 }
 
+/// What macOS 27 does to a browser's folder: nothing in it can be listed or read, only looked for.
+priv fn only_look(root: str, folders: [str]) needs { std.sys.Process } {
+    chmod("000", std.path.join(root, "Local State"))
+    for f in folders {
+        chmod("000", std.path.join(std.path.join(root, f), "Preferences"))
+    }
+    chmod("311", root)
+}
+
+test "profiles without names are found, keep their stand-ins, and take the person's names" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        let chrome = std.path.join(base, "Google/Chrome")
+        let far = "${CHROME_ID}/Profile 40"
+        provide { BrowserHost.Stand(dir) } {
+            add_profile(chrome, "Profile 40")?
+            add_profile(chrome, "Guest Profile")?
+            only_look(chrome, ["Default", "Profile 1", "Profile 40"])
+            defer chmod("700", chrome)
+            let d = Desk.start(dir, NOW)
+            let names: Vec<str> = []
+            for s in d.catalog.slots { names.push(s.profile.name.clone()) }
+            assert names == ["Chrome 1", "Chrome 2", "Chrome 3", "Tidewater", "Safari"]
+            assert d.catalog.slots[0].state is .Here && d.catalog.number(far) == .Some(3u64)
+
+            // Asked once, and never about a profile that has a name.
+            assert d.ask_name(far) && !d.ask_name(far) && !d.ask_name(LAB)
+            let again = Desk.start(dir, NOW)
+            assert !again.ask_name(far)
+            d.rename(far, "  Work ")
+            d.reorder(far, 0u64)
+
+            // One goes and one comes: stand-ins stay with their profile, and rules never slip to another.
+            std.sys.Fs.remove_tree(std.path.join(chrome, "Profile 1"))?
+            add_profile(chrome, "Profile 41")?
+            let later = Desk.start(dir, NOW)
+            let .Some(work) = later.catalog.find(far) else { assert false; return }
+            assert work.profile.name == "Work" && !work.unnamed && later.catalog.number(far) == .Some(1u64)
+            let .Some(gone) = later.catalog.find(HOME) else { assert false; return }
+            assert gone.state is .Gone && gone.profile.name == "Chrome 2"
+            let .Some(new) = later.catalog.find("${CHROME_ID}/Profile 41") else { assert false; return }
+            assert new.profile.name == "Chrome 4" && new.unnamed
+
+            // Names that can be read replace stand-ins, not what the person said.
+            chmod("700", chrome)
+            chmod("600", std.path.join(chrome, "Local State"))
+            std.sys.write_text(std.path.join(chrome, "Local State"), "{\"profile\":{\"info_cache\":{\"Default\":{\"name\":\"Fernhill\"},\"Profile 40\":{\"name\":\"Person 3\"}}}}")?
+            later.refresh_profiles(NOW)
+            let .Some(first) = later.catalog.find(WORK) else { assert false; return }
+            assert first.profile.name == "Fernhill" && !first.unnamed
+            let .Some(still) = later.catalog.find(far) else { assert false; return }
+            assert still.profile.name == "Work"
+            later.rename(far, " ")
+            later.refresh_profiles(NOW)
+            let .Some(own) = later.catalog.find(far) else { assert false; return }
+            assert own.profile.name == "Person 3"
+        }
+    }
+}
+
+test "a browser with one nameless profile is called by its own name and never asked about" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        let chrome = std.path.join(base, "Google/Chrome")
+        provide { BrowserHost.Stand(dir) } {
+            // 0.1.0 kept a hidden browser as one choice.
+            chmod("000", chrome)
+            assert Desk.start(dir, NOW).catalog.number(CHROME_ID) == .Some(1u64)
+            chmod("700", chrome)
+            std.sys.Fs.remove_tree(std.path.join(chrome, "Profile 1"))?
+            only_look(chrome, ["Default"])
+            defer chmod("700", chrome)
+            let d = Desk.start(dir, NOW)
+            assert d.catalog.number(WORK) == .Some(1u64) && d.catalog.slots[0].profile.name == "Chrome" && !d.ask_name(WORK)
+            chmod("700", chrome)
+            add_profile(chrome, "Profile 2")?
+            only_look(chrome, ["Default", "Profile 2"])
+            d.refresh_profiles(NOW)
+            let .Some(second) = d.catalog.find("${CHROME_ID}/Profile 2") else { assert false; return }
+            assert second.profile.name == "Chrome 2" && d.ask_name(WORK)
+        }
+    }
+}
+
 test "each reason to ask is told apart, and nothing wider takes over" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("pickprofile")?

@@ -22,6 +22,7 @@ A free browser profile picker for the Mac menu bar, written in [Blood](https://g
 
 - A Mac with Apple silicon and macOS 15 or later. It has only been run on macOS 27.
 - Profiles work in Chrome, Edge, Brave, Vivaldi, Comet, Helium and Chromium. So far this was checked with made-up profiles, not with each real browser.
+- macOS 27 keeps profile names from other apps. PickProfile then calls them "Chrome 1", "Chrome 2", and asks what you call a profile the first time you use it. It needs no extra permission.
 - Safari, Firefox and other browsers open as a whole: PickProfile cannot choose a profile inside them. Arc is not offered.
 - Two Slack workspaces look the same to it.
 
@@ -31,10 +32,10 @@ While this repository is private, with the [GitHub command line tool](https://cl
 
 ```sh
 cd "$(mktemp -d)"
-gh release download v0.1.0 --repo safoinme/pickprofile
-shasum -a 256 -c PickProfile-0.1.0.zip.sha256
+gh release download v0.1.1 --repo safoinme/pickprofile
+shasum -a 256 -c PickProfile-0.1.1.zip.sha256
 rm -rf /Applications/PickProfile.app
-ditto -x -k PickProfile-0.1.0.zip /Applications
+ditto -x -k PickProfile-0.1.1.zip /Applications
 open /Applications/PickProfile.app
 ```
 
@@ -51,7 +52,7 @@ If you already deleted it: System Settings > Desktop & Dock > Default web browse
 
 ## Privacy
 
-It reads the names of your browser profiles, not your history, passwords or pages. It has no code that uses the network. Rules, settings and links you have not opened yet are files in `~/Library/Application Support/PickProfile`, which other accounts on the Mac cannot open. The last ten opened links are only kept in memory.
+It looks for which browser profiles exist and when each was last used, and reads their names where macOS allows it. It does not read your history, passwords or pages. It has no code that uses the network. Rules, settings and links you have not opened yet are files in `~/Library/Application Support/PickProfile`, which other accounts on the Mac cannot open. The last ten opened links are only kept in memory.
 
 ## Build it
 

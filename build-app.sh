@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 BLOOD="${BLOOD:-$HOME/.blood/bin/blood}"
 if [ "${1:-}" = e2e ]; then NAME="PickProfile E2E"; MAIN=pickprofile_e2e.main; ID=local.PickProfile.e2e; else NAME=PickProfile; MAIN=pickprofile.main; ID=local.PickProfile; fi
 APP="build/$NAME.app"
-# A steady signature lets macOS remember folder access between builds. "-" signs without a certificate.
+# A steady signature keeps PickProfile the same app for macOS between builds. "-" signs without a certificate.
 SIGN="${SIGN:-$(security find-identity -v -p codesigning | awk '/^ *1\)/ {print $2}')}"
 V="$(plutil -extract CFBundleShortVersionString raw Info.plist)"
 grep -qF "version: \"$V\"" package.blood && grep -qF "VERSION: str = \"$V\"" home.blood || { echo "Info.plist, package.blood and home.blood give different versions" >&2; exit 1; }

@@ -56,8 +56,6 @@ pub struct Panel {
     pub filter: str = ""
     pub form: Form = Form {}
     pub problem: Trouble = Trouble {}
-    /// What came of the last try to restore access to a folder.
-    pub folder_note: str = ""
     /// Read again after every change, newest first.
     pub rules: Vec<Rule> = []
     pub unreadable: bool = false
@@ -70,7 +68,7 @@ pub struct Panel {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Fix { LastGood, File, Folder, Role }
+pub enum Fix { LastGood, File, Role }
 
 @derive(Eq, Show)
 pub enum PanelMsg {
@@ -215,9 +213,6 @@ priv fn App.lasting_problem(a: App) -> Trouble needs { std.sys.Fs } {
         let to = a.holder_name
         return Trouble { text: if a.some_role { "Only some of your links come to PickProfile. The others open in ${to}." } else if a.setup_done { "Your links now open in ${to}." } else { "Your links do not come to PickProfile yet. They open in ${to}." }, role: true }
     }
-    for id in a.blocked() {
-        return Trouble { text: if a.panel.folder_note.is_empty() { "macOS is blocking ${a.short_name(id)} profile names. Your rules still work with the last known list." } else { a.panel.folder_note.clone() }, folder: id.clone() }
-    }
     for p in a.desk.problems {
         return match p {
             .WaitingNotSaved => Trouble { text: "Links you have not opened cannot be saved right now. They are kept until PickProfile quits." }
@@ -315,11 +310,21 @@ priv fn App.card_key(a: App, card: Card) -> Option<RuleKey> {
 }
 
 priv fn App.panel_pick(mut a: App, id: str, always: bool, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    let round = a.notice.round
+    let opened = a.open_card(id, always, mut cmds)
+    // `note` may offer something about the rule.
+    if opened && a.panel.note.text.is_empty() {
+        a.ask_name(id, round, mut cmds)
+    }
+}
+
+/// Whether the link opened.
+priv fn App.open_card(mut a: App, id: str, always: bool, mut cmds: ui.Cmds<Msg>) -> bool needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
     let card = a.card()
-    let .Some(link) = a.card_link(card) else { return }
-    let .Some(slot) = a.desk.catalog.find(id) else { return }
+    let .Some(link) = a.card_link(card) else { return false }
+    let .Some(slot) = a.desk.catalog.find(id) else { return false }
     if !slot.opens() {
-        return
+        return false
     }
     let into = slot.profile.name.clone()
     let key: Option<RuleKey> = if always { a.card_key(card) } else { .None }
@@ -336,7 +341,7 @@ priv fn App.panel_pick(mut a: App, id: str, always: bool, mut cmds: ui.Cmds<Msg>
     }
     if result is .DidNotOpen {
         a.panel.note = Note { text: "${slot.profile.browser.name} did not open." }
-        return
+        return false
     }
     if !(card is .Recent) {
         a.panel.typed = ""
@@ -352,20 +357,20 @@ priv fn App.panel_pick(mut a: App, id: str, always: bool, mut cmds: ui.Cmds<Msg>
         } else {
             a.say_rule(k, into, "", mut cmds)
         }
-        return
+        return true
     }
-    let .Some(before) = old else { return }
+    let .Some(before) = old else { return true }
     if before.target == id {
-        return
+        return true
     }
     let was = a.profile_name(before.target)
     if before.made is .Some(k) && a.panel_target(k) == .Some(id.clone()) {
         a.say_rule(k, into, was, mut cmds)
-        return
+        return true
     }
     if before.why is .Rule { rule } && rule.key() is .Some(k) {
         a.panel.note = Note { text: "Change the rule for ${a.rule_words(k)} to ${into}?", button: "Change rule", key: k.clone(), target: id.clone() }
-        return
+        return true
     }
     a.panel.note = Note { text: "Also opened in ${into}. The first tab is still open in ${was}." }
     if a.card_key(card) is .Some(k) {
@@ -374,6 +379,7 @@ priv fn App.panel_pick(mut a: App, id: str, always: bool, mut cmds: ui.Cmds<Msg>
         a.panel.note.key = k.clone()
         a.panel.note.target = id.clone()
     }
+    true
 }
 
 priv fn App.panel_target(a: App, key: RuleKey) -> Option<str> needs { std.sys.Fs } {
@@ -480,7 +486,6 @@ pub fn App.panel_update(mut a: App, msg: PanelMsg, mut cmds: ui.Cmds<Msg>) needs
         .Fix { how } => match how {
             .File => show_file(std.path.join(a.desk.dir, a.panel.problem.file))
             .LastGood => a.last_good(mut cmds)
-            .Folder => a.home_update(.AskFolder { browser: a.panel.problem.folder.clone() }, mut cmds)
             .Role => a.home_update(.TakeLinks, mut cmds)
         }
         .AddRule => {
@@ -521,7 +526,6 @@ priv fn App.show_panel(mut a: App) needs { std.sys.Fs, std.sys.Clock, BrowserHos
     a.panel.chosen = .None
     a.panel.note = Note {}
     a.panel.filter = ""
-    a.panel.folder_note = ""
     a.keys = number_keys()
 }
 
@@ -799,7 +803,7 @@ priv fn App.parts(a: App, mut v: ui.View<Msg>) -> Vec<Part> {
         .Main => {}
     }
     if !a.panel.problem.text.is_empty() {
-        out.push(.Problem { lines: paragraph(mut v, a.panel.problem.text, f, TEXT_W - 50.0), buttons: a.panel.problem.last_good || !a.panel.problem.file.is_empty() || !a.panel.problem.folder.is_empty() || a.panel.problem.role })
+        out.push(.Problem { lines: paragraph(mut v, a.panel.problem.text, f, TEXT_W - 50.0), buttons: a.panel.problem.last_good || !a.panel.problem.file.is_empty() || a.panel.problem.role })
     }
     out.push(.Field)
     if a.panel.typed.contains("://") && typed_link(a.panel.typed).is_none() {
@@ -1084,9 +1088,6 @@ priv fn draw_part(a: App, mut v: ui.View<Msg>, key: str, part: Part, r: ui.Rect,
                     if !a.panel.problem.file.is_empty() {
                         text_button(mut v, "file", "Show file", n, .Raised, .Panel { msg: .Fix { how: .File } })
                     }
-                    if !a.panel.problem.folder.is_empty() {
-                        text_button(mut v, "folder", "Restore access", n, .Raised, .Panel { msg: .Fix { how: .Folder } })
-                    }
                     if a.panel.problem.role {
                         text_button(mut v, "role", if a.setup_done { "Use PickProfile again" } else { "Open my links here" }, n, .Raised, .Panel { msg: .Fix { how: .Role } })
                     }
@@ -1318,7 +1319,7 @@ priv fn draw_strip(a: App, mut v: ui.View<Msg>, r: ui.Rect, p: Palette) {
         let id = s.profile.id()
         place(mut v, "pick-${i}", cells[i], .Start) { mut v =>
             v.on_click(.Panel { msg: .Pick { id: id.clone() } })
-            v.describe_label("Open in ${s.profile.name}, ${browser_line(s.profile)}${match tiles[i].number { .Some(k) => ", key ${k}", .None => "" }}")
+            v.describe_label("Open in ${s.profile.name}, ${slot_line(s, a.now)}${match tiles[i].number { .Some(k) => ", key ${k}", .None => "" }}")
             v.describe(if tiles[i].highlighted { ui.SELECTED } else { 0u8 }, "")
         }
     }

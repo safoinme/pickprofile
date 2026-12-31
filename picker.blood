@@ -152,11 +152,23 @@ priv fn cap_width(mut v: ui.View<Msg>, text: str) -> f32 { v.measure_text(text, 
 /// As VoiceOver and the eye expect it: a capital.
 fn first_letter(name: str) -> str { if name.is_empty() { "" } else { name[0u64..std.text.next_grapheme(name, 0u64)].upper() } }
 
+/// Stands under a browser that opens as a whole.
+pub const WHOLE: str = "Last used one"
+
 pub fn browser_line(p: BrowserProfile) -> str {
     match p.browser.kind {
-        .App => "Last used one"
+        .App => WHOLE
         .Chromium => short_browser(p.browser.name)
     }
+}
+
+/// What stands under a profile's name. While it has none of its own, when it was used says more than its browser.
+pub fn slot_line(s: Slot, now: i64) -> str {
+    if !s.unnamed || s.used == 0i64 {
+        return browser_line(s.profile)
+    }
+    let days = (now - s.used) / 86_400i64
+    if days < 1i64 { "Used today" } else if days == 1i64 { "Yesterday" } else if days < 60i64 { "${days} days ago" } else { "Long ago" }
 }
 
 pub fn short_browser(name: str) -> str {
@@ -166,6 +178,9 @@ pub fn short_browser(name: str) -> str {
         other => other.clone()
     }
 }
+
+/// The first letter of the browser, or nothing where the name says it: a whole browser, or "Chrome 2".
+pub fn slot_badge(s: Slot) -> str { if s.unnamed || s.profile.browser.kind is .App { "" } else { first_letter(browser_line(s.profile)) } }
 
 /// Call it where the tiles are drawn, or `hovered` is wrong.
 priv fn App.tiles(a: App, mut v: ui.View<Msg>, plan: Plan) -> Vec<TileView> {
@@ -180,8 +195,8 @@ priv fn App.tiles(a: App, mut v: ui.View<Msg>, plan: Plan) -> Vec<TileView> {
     for i in 0u64..slots.len() {
         let s = slots[i]
         let id = s.profile.id()
-        let line = browser_line(s.profile)
-        let badge = if s.profile.browser.kind is .App || line.is_empty() { "" } else { line[0u64..std.text.next_grapheme(line, 0u64)].clone() }
+        let line = slot_line(s, a.now)
+        let badge = slot_badge(s)
         out.push(TileView {
             number: if i < 9u64 && !s.hidden { .Some(i + 1u64) } else { .None }
             lines: name_lines(mut v, s.profile.name, t)

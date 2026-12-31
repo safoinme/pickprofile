@@ -93,6 +93,12 @@ pub struct SavedProfile {
     pub deleted: bool
     /// Appeared after the first day and was not seen in settings yet.
     pub fresh: bool = false
+    /// `name` is only a stand-in, such as "Chrome 2".
+    pub unnamed: bool = false
+    /// The person was asked what they call it.
+    pub asked: bool = false
+    /// The person gave this name, so the browser's own does not replace it.
+    pub given: bool = false
 }
 
 /// The same text as `BrowserProfile.id`.
