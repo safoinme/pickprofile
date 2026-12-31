@@ -123,6 +123,7 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
     a.contrast = MacSys.more_contrast() == 1i32
     let title = std.bytes.of_str(PICKER_TITLE)
     MacSys.no_shadow(title.view_of())
+    MacSys.on_top(title.view_of())
     let small = std.bytes.of_str(PANEL_TITLE)
     MacSys.no_shadow(small.view_of())
 

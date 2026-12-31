@@ -464,6 +464,11 @@ void hatpeg_no_shadow(const uint8_t *title, size_t len) {
     }
 }
 
+// Above the menu bar, the Dock and windows that other apps keep on top. Menus and alerts still go over it.
+void hatpeg_on_top(const uint8_t *title, size_t len) {
+    @autoreleasepool { hp_window(title, len).level = NSStatusWindowLevel; }
+}
+
 // Whether ⌘ was down at the last click, even if it was let go since.
 int32_t hatpeg_click_command(void) { return hp_click_command; }
 

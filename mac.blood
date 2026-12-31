@@ -19,6 +19,7 @@ extern service MacSys {
     fn show_file(path: [u8]) = "hatpeg_show_file"
     fn open_menu(title: [u8], lines: [u8]) -> i64 = "hatpeg_open_menu"
     fn no_shadow(title: [u8]) = "hatpeg_no_shadow"
+    fn on_top(title: [u8]) = "hatpeg_on_top"
     fn more_contrast() -> i32 = "hatpeg_more_contrast"
     fn click_command() -> i32 = "hatpeg_click_command"
     fn has_keys(title: [u8]) -> i32 = "hatpeg_has_keys"

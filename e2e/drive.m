@@ -284,7 +284,12 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
     else if ([op isEqual:@"ax"]) tree(window().contentView, 0);
     else if ([op isEqual:@"wait"]) wait = arg.doubleValue;
     else if ([op isEqual:@"look"]) NSApp.appearance = [NSAppearance appearanceNamed:[arg isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-    else if ([op isEqual:@"info"]) say([NSString stringWithFormat:@"%@: visible=%d key=%d size=%.0fx%.0f", arg, window() != nil, window().isKeyWindow, window().frame.size.width, window().frame.size.height]);
+    else if ([op isEqual:@"info"]) {
+        // Over other apps' full screens and always-on-top windows, on whichever desktop is showing.
+        const NSWindowCollectionBehavior all = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+        BOOL over_all = window().level > NSMainMenuWindowLevel && (window().collectionBehavior & all) == all;
+        say([NSString stringWithFormat:@"%@: visible=%d key=%d over-everything=%d size=%.0fx%.0f", arg, window() != nil, window().isKeyWindow, over_all, window().frame.size.width, window().frame.size.height]);
+    }
     else say([@"unknown step " stringByAppendingString:line]);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * 1e9)), dispatch_get_main_queue(), ^{ step(todo, i + 1); });
 }

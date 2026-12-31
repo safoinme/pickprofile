@@ -49,7 +49,7 @@ key 2
 info after
 S
 opened "com.google.Chrome/Profile 1 https://github.com/fernhill/app/pull/418"
-says "picker: visible=1"; says "after: visible=0"
+says "picker: visible=1 key=1 over-everything=1"; says "after: visible=0"
 end
 }
 
