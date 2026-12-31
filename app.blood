@@ -745,6 +745,8 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
                 if a.front() != front || !a.picker.visible {
                     a.ask(mut cmds)
                 } else {
+                    // The picker may have been left on another screen than the one just clicked on.
+                    a.place_picker()
                     a.keep_front(front, mut cmds)
                 }
             }

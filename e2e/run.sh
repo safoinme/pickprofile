@@ -499,7 +499,7 @@ end
 }
 
 scene_25() {
-begin "links not opened stand in the panel, one opens from there, Clear forgets the rest"; six
+begin "links not opened wait behind one row, one opens from there, Clear forgets the rest"; six
 again <<S
 look dark
 link https://one.example.com/a https://two.example.com/b https://three.example.com/c
@@ -507,15 +507,25 @@ key esc
 icon
 use panel
 shot $SHOTS/panel-waiting-dark.png
+key 1
 ax
+click Links not opened
+wait 0.3
+shot $SHOTS/panel-waiting-list-dark.png
 click two.example.com
+wait 0.3
+shot $SHOTS/panel-waiting-link-dark.png
 key 4
+wait 0.3
+click ‹ Back
+click Links not opened
+wait 0.3
 click Clear
 wait 0.4
 ax
 S
 opened "com.microsoft.edgemac/Default https://two.example.com/b"
-says "3 links not opened"; file_lacks waiting.json example.com
+says "Links not opened, 3"; file_lacks waiting.json example.com
 end
 }
 
@@ -810,6 +820,8 @@ rules '{"pattern":"one.example.com","target":"com.google.Chrome/Default"}'
 again <<S
 icon
 use panel
+click Links not opened
+wait 0.3
 ax
 use picker
 info picker
@@ -987,9 +999,12 @@ key 1
 ax
 key esc
 wait 0.3
-hover one.example.com
-scroll 300
-wait 0.4
+click Links not opened
+wait 0.3
+click two.example.com
+wait 0.3
+click ‹ Back
+wait 0.3
 shot $SHOTS/panel-six-waiting-dark.png
 click six.example.com
 wait 0.2

@@ -10,10 +10,10 @@ priv const IN: f32 = 20.0
 priv const TEXT_W: f32 = 420.0
 priv const ROW_H2: f32 = 44.0
 priv const MOST_RULES: u64 = 7
-priv const MOST_WAITING: u64 = 4
+priv const MOST_WAITING: u64 = 8
 
 @derive(Copy, Eq, Show)
-pub enum Page { Main, Recent, Edit }
+pub enum Page { Main, Waiting, Recent, Edit }
 
 /// Which link the row of profiles acts on.
 @derive(Copy, Eq, Show)
@@ -118,7 +118,7 @@ pub fn typed_link(text: str) -> Option<WebLink> {
     if host.contains(".") || host.starts_with("localhost") { WebLink.parse("https://${t}") } else { .None }
 }
 
-/// The link the profiles act on: a pasted one, else the one clicked, else the oldest not opened.
+/// The link the profiles act on: a pasted one, else the one clicked. Never one the person did not choose here.
 pub fn App.card(a: App) -> Card {
     if !a.panel.typed.trim().is_empty() {
         // Half an address is about no link, so a number must not open another one.
@@ -128,11 +128,6 @@ pub fn App.card(a: App) -> Card {
         .Waiting { id } => for w in a.desk.waiting { if w.id == id { return .Waiting { id } } }
         .Recent { id } => for o in a.desk.recent { if o.link.id == id { return .Recent { id } } }
         _ => {}
-    }
-    for w in a.desk.waiting {
-        if w.later {
-            return .Waiting { id: w.id }
-        }
     }
     .None
 }
@@ -224,7 +219,7 @@ priv fn App.why_words(a: App, card: Card, link: WaitingLink) -> Vec<(str, bool)>
             out.push((a.profile_name(o.target), true))
             out.push((match o.why { .Default => ", like everything else.", .OnlyChoice => ", your only choice.", _ => "." }, false))
         }
-        .Waiting { .. } => out.push((if link.failed.is_empty() { "Not opened yet." } else { "${link.failed} did not open. Your link is still here." }, false))
+        .Waiting { .. } => if !link.failed.is_empty() { out.push(("${link.failed} did not open. Your link is still here.", false)) }
         .Pasted => {
             for w in a.panel.would {
                 out.push(w.clone())
@@ -450,7 +445,10 @@ pub fn App.panel_update(mut a: App, msg: PanelMsg, mut cmds: ui.Cmds<Msg>) needs
             copy_text(link.url)
             speak("Link copied.")
         }
-        .ClearWaiting => a.desk.clear_put_off()
+        .ClearWaiting => {
+            a.desk.clear_put_off()
+            a.panel.page = .Main
+        }
         .ClearRecent => {
             a.desk.recent = []
             a.panel.page = .Main
@@ -659,7 +657,6 @@ enum Part {
     Problem { lines: Vec<str>, buttons: bool }
     Field
     NotWeb
-    WaitingHead
     Waiting { shown: u64 }
     WaitingNote
     CardLabel
@@ -686,14 +683,13 @@ enum Part {
 
 /// The lines at the bottom, as in a Mac menu.
 @derive(Copy, Eq)
-enum Item { OpenLink, Recent, Settings, Quit }
+enum Item { Waiting, OpenLink, Recent, Settings, Quit }
 
 priv fn Part.height(p: Part) -> f32 {
     match p {
         .Problem { lines, buttons } => 32.0 + 20.0 * lines.len().to_f32() + (if buttons { 36.0 } else { 0.0 })
         .Field => 50.0
         .NotWeb => 26.0
-        .WaitingHead => 34.0
         .Waiting { shown } => 34.0 * shown.to_f32()
         .WaitingNote => 36.0
         .CardLabel => 24.0
@@ -794,9 +790,17 @@ priv fn push_card(a: App, mut out: Vec<Part>, mut v: ui.View<Msg>, card: Card, l
 priv fn App.parts(a: App, mut v: ui.View<Msg>) -> Vec<Part> {
     let out: Vec<Part> = []
     let f = font(Type { pt: 14.0 })
+    let waiting = a.desk.waiting.count { w => w.later }
     match a.panel.page {
+        .Waiting => {
+            out.push(.Title { text: "Links not opened", clear: waiting > 0u64 })
+            out.push(.Waiting { shown: std.num.clamp(waiting, 1u64, MOST_WAITING) })
+            out.push(.WaitingNote)
+            fit_lists(mut out, a.panel.room)
+            return out
+        }
         .Recent => {
-            out.push(.Title { text: "Recent links", clear: true })
+            out.push(.Title { text: "Recent links", clear: !a.desk.recent.is_empty() })
             for o in a.desk.recent {
                 out.push(.RecentRow { id: o.link.id })
             }
@@ -820,10 +824,10 @@ priv fn App.parts(a: App, mut v: ui.View<Msg>) -> Vec<Part> {
         }
         .Main => {}
     }
-    // A link from the list stands alone, with the way back, unless others still wait.
+    // A link from a list stands alone, with the way back.
     let card = a.card()
-    if card is .Recent && !a.desk.waiting.any({ w => w.later }) && a.card_link(card) is .Some(link) {
-        out.push(.Title { text: "Recent link", clear: false })
+    if !(card is .Pasted) && a.card_link(card) is .Some(link) {
+        out.push(.Title { text: if card is .Waiting { "Link not opened" } else { "Recent link" }, clear: false })
         push_card(a, mut out, mut v, card, link)
         return out
     }
@@ -836,18 +840,8 @@ priv fn App.parts(a: App, mut v: ui.View<Msg>) -> Vec<Part> {
     if a.panel.typed.contains("://") && typed_link(a.panel.typed).is_none() {
         out.push(.NotWeb)
     }
-    let waiting = a.desk.waiting.count { w => w.later }
-    if waiting > 0u64 {
-        out.push(.WaitingHead)
-        // Fewer rows of links and rules together, so the panel fits a small screen. Both lists scroll.
-        out.push(.Waiting { shown: std.num.min(waiting, MOST_WAITING) })
-        out.push(.WaitingNote)
-    }
-    let linked = a.card_link(card)
-    if linked is .Some(link) {
+    if a.card_link(card) is .Some(link) {
         push_card(a, mut out, mut v, card, link)
-    }
-    if linked.is_some() || waiting > 0u64 {
         out.push(.Gap)
     }
     out.push(.RulesHead)
@@ -859,10 +853,13 @@ priv fn App.parts(a: App, mut v: ui.View<Msg>) -> Vec<Part> {
         if a.panel.rules.len() >= 12u64 {
             out.push(.Filter)
         }
-        out.push(.Rules { shown: std.num.max(1u64, std.num.min(a.shown_rules().len(), if waiting == 0u64 { MOST_RULES } else { 3u64 })) })
+        out.push(.Rules { shown: std.num.max(1u64, std.num.min(a.shown_rules().len(), MOST_RULES)) })
     }
     out.push(.Default)
     out.push(.Gap)
+    if waiting > 0u64 {
+        out.push(.Item { which: .Waiting })
+    }
     for which in [Item.OpenLink, Item.Recent, Item.Settings, Item.Quit] {
         out.push(.Item { which })
     }
@@ -1138,14 +1135,6 @@ priv fn draw_part(a: App, mut v: ui.View<Msg>, key: str, part: Part, r: ui.Rect,
         }
         .Field => text_input(mut v, "field", ui.Rect.new(r.x - 6.0, r.y, r.w + 12.0, 40.0), "Paste a link or type a site", a.panel.typed, p) { move s => .Panel { msg: .Typed { text: s } } }
         .NotWeb => place(mut v, "not", ui.Rect.new(r.x, r.y - 4.0, r.w, 20.0), .Start) { mut v => v.text("t", "PickProfile opens web links only.", n.quiet) }
-        .WaitingHead => {
-            let count = a.desk.waiting.count { w => w.later }
-            place(mut v, "head", ui.Rect.new(r.x, r.y, r.w + 6.0, r.h), .Start) { mut v =>
-                v.text("t", if count == 1u64 { "1 link not opened" } else { "${count} links not opened" }, n.bold)
-                v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
-                text_button(mut v, "clear", "Clear", n, .Text, .Panel { msg: .ClearWaiting })
-            }
-        }
         .Waiting { .. } => {
             let waiting = a.desk.waiting.filter { w => w.later }
             v.col("waiting-at", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: r.x - 12.0, top: r.y, right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -1158,7 +1147,7 @@ priv fn draw_part(a: App, mut v: ui.View<Msg>, key: str, part: Part, r: ui.Rect,
         }
         .WaitingNote => {
             let small = ink(mut v, Type { pt: 12.0 }, p.quiet)
-            place(mut v, "note", ui.Rect.new(r.x, r.y, r.w, 20.0), .Start) { mut v => v.text("t", "Kept on this Mac for a day.", small) }
+            place(mut v, "note", ui.Rect.new(r.x, r.y + 8.0, r.w, 20.0), .Start) { mut v => v.text("t", "Kept on this Mac for a day.", small) }
         }
         .CardLabel => {
             let card = a.card()
@@ -1269,19 +1258,21 @@ priv fn draw_part(a: App, mut v: ui.View<Msg>, key: str, part: Part, r: ui.Rect,
         }
         .Item { which } => {
             let (key, words, keys): (str, str, str) = match which {
+                .Waiting => ("waiting", "Links not opened", std.text.show(a.desk.waiting.count { w => w.later }))
                 .OpenLink => ("open", "Open a link…", "⌘V")
                 .Recent => ("recent", "Recent links", "")
                 .Settings => ("settings", "Settings…", "⌘,")
                 .Quit => ("quit", "Quit PickProfile", "⌘Q")
             }
             let msg: Msg = match which {
+                .Waiting => .Panel { msg: .Go { page: .Waiting } }
                 .OpenLink => .Panel { msg: .OpenLink }
                 .Recent => .Panel { msg: .Go { page: .Recent } }
                 .Settings => .Home { msg: .ShowSettings }
                 .Quit => .Mac { action: .Quit }
             }
             place(mut v, key, ui.Rect.new(r.x - 12.0, r.y, r.w + 28.0, r.h), .Start) { mut v =>
-                press(mut v, "press", words, n, .Row, ui.Box { w: .Fixed { pt: TEXT_W + 20.0 }, h: .Fixed { pt: 32.0 } }, msg.clone()) { mut v =>
+                press(mut v, "press", if which is .Waiting { "${words}, ${keys}" } else { words }, n, .Row, ui.Box { w: .Fixed { pt: TEXT_W + 20.0 }, h: .Fixed { pt: 32.0 } }, msg.clone()) { mut v =>
                     quiet_text(mut v, "t", words, n.plain)
                     v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
                     quiet_text(mut v, "keys", keys, n.quiet)
@@ -1289,11 +1280,11 @@ priv fn draw_part(a: App, mut v: ui.View<Msg>, key: str, part: Part, r: ui.Rect,
             }
         }
         .Title { text, clear } => place(mut v, "title", ui.Rect.new(r.x - 6.0, r.y, r.w + 12.0, 34.0), .Start) { mut v =>
-            text_button(mut v, "back", "‹ Back", n, .Text, .Panel { msg: .Go { page: .Main } })
+            text_button(mut v, "back", "‹ Back", n, .Text, .Panel { msg: .Go { page: if a.card() is .Waiting { .Waiting } else { .Main } } })
             v.text("t", text, n.bold)
             v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
-            if clear && !a.desk.recent.is_empty() {
-                text_button(mut v, "clear", "Clear", n, .Text, .Panel { msg: .ClearRecent })
+            if clear {
+                text_button(mut v, "clear", "Clear", n, .Text, .Panel { msg: if a.panel.page is .Waiting { .ClearWaiting } else { .ClearRecent } })
             }
         }
         .RecentRow { id } => {
