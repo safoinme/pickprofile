@@ -13,7 +13,7 @@ A free browser profile picker for the Mac menu bar, written in [Blood](https://g
 - **Asks once, then remembers.** Hold ⌘ while you choose and that site always opens there. A rule can cover a whole site, part of it, or only links from one app.
 - **Asks again when you want.** Hold Fn while you click a link.
 - **Loses nothing.** Close the picker and the link waits in the menu bar for a day.
-- **Fixes mistakes.** Open the panel (⌃⌘J) and send the last link to another profile, together with its rule.
+- **Fixes mistakes.** Open the panel (⌃⌘L) and send the last link to another profile. One more click changes its rule.
 - **Nine looks**, each in light and dark.
 
 ![All nine looks](docs/looks.png)
@@ -21,18 +21,19 @@ A free browser profile picker for the Mac menu bar, written in [Blood](https://g
 ## What it needs
 
 - A Mac with Apple silicon and macOS 15 or later. It has only been run on macOS 27.
-- Profiles work in Chrome, Edge, Brave, Vivaldi, Comet and Chromium. So far this was checked with made-up profiles, not with each real browser.
-- Safari, Firefox and other browsers open as a whole: PickProfile cannot choose a profile inside them.
+- Profiles work in Chrome, Edge, Brave, Vivaldi, Comet, Helium and Chromium. So far this was checked with made-up profiles, not with each real browser.
+- Safari, Firefox and other browsers open as a whole: PickProfile cannot choose a profile inside them. Arc is not offered.
 - Two Slack workspaces look the same to it.
 
 ## Install
 
-While this repository is private, with the [GitHub command line tool](https://cli.github.com) signed in:
+While this repository is private, with the [GitHub command line tool](https://cli.github.com) signed in. If you are updating, quit PickProfile first; your rules and settings stay.
 
 ```sh
 cd "$(mktemp -d)"
 gh release download v0.1.0 --repo safoinme/pickprofile
 shasum -a 256 -c PickProfile-0.1.0.zip.sha256
+rm -rf /Applications/PickProfile.app
 ditto -x -k PickProfile-0.1.0.zip /Applications
 open /Applications/PickProfile.app
 ```

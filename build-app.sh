@@ -9,7 +9,8 @@ APP="build/$NAME.app"
 # A steady signature lets macOS remember folder access between builds. "-" signs without a certificate.
 SIGN="${SIGN:-$(security find-identity -v -p codesigning | awk '/^ *1\)/ {print $2}')}"
 V="$(plutil -extract CFBundleShortVersionString raw Info.plist)"
-grep -q "version: \"$V\"" package.blood && grep -q "VERSION: str = \"$V\"" home.blood || { echo "Info.plist, package.blood and home.blood give different versions" >&2; exit 1; }
+grep -qF "version: \"$V\"" package.blood && grep -qF "VERSION: str = \"$V\"" home.blood || { echo "Info.plist, package.blood and home.blood give different versions" >&2; exit 1; }
+rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 sed "s/local\.PickProfile/$ID/" Info.plist > "$APP/Contents/Info.plist"
 mkdir -p "$APP/Contents/Resources"
