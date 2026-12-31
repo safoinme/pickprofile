@@ -69,14 +69,12 @@ function recolour() {
   showLook(look, false)
 }
 modeButton.onclick = () => {
-  const next = isDark() ? 'light' : 'dark'
-  wanted = next === (system.matches ? 'dark' : 'light') ? null : next
-  try { wanted ? localStorage.setItem('mode', wanted) : localStorage.removeItem('mode') } catch {}
+  wanted = isDark() ? 'light' : 'dark'
+  try { localStorage.setItem('mode', wanted) } catch {}
   setMode()
   recolour()
   ready([...options, again, ...looks])
 }
-system.onchange = () => { if (!wanted) recolour() }
 recolour()
 near('again', () => ready([again]))
 near('looks', () => ready(looks, mode()))
