@@ -1,4 +1,4 @@
-namespace hatpeg
+namespace pickprofile
 
 pub const CHROME_ID: str = "com.google.Chrome"
 

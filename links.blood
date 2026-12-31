@@ -1,4 +1,4 @@
-namespace hatpeg
+namespace pickprofile
 
 @derive(Eq, Show)
 pub struct WebLink {

@@ -1,4 +1,4 @@
-namespace hatpeg
+namespace pickprofile
 
 priv fn picker_spec(a: App, plan: Plan) -> ui.app.WindowSpec {
     let x = a.picker.place.x - plan.size.w / 2.0
@@ -86,7 +86,7 @@ priv fn measured<T>(mut v: ui.View<Msg>, work: |mut ui.View<Msg>| -> T) -> T nee
     out
 }
 
-/// Runs Hatpeg until it is asked to quit. `dir` holds its files; the browsers' folders are beside it.
+/// Runs PickProfile until it is asked to quit. `dir` holds its files; the browsers' folders are beside it.
 pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys, ui.WindowHost } {
     MacSys.install()
     // A second copy would overwrite the first one's files.

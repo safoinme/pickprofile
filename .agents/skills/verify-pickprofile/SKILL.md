@@ -1,9 +1,9 @@
 ---
-name: verify-hatpeg
-description: Prove Hatpeg behaviour by driving it. Use after changing links, rules, profiles, waiting links or any window.
+name: verify-pickprofile
+description: Prove PickProfile behaviour by driving it. Use after changing links, rules, profiles, waiting links or any window.
 ---
 
-# Verify Hatpeg
+# Verify PickProfile
 
 **Status: every window is driven. The real keyboard, the Fn key, macOS's own questions and the real link handler are not: they need a person at an unlocked Mac.**
 
@@ -20,7 +20,7 @@ App: `e2e/run.sh` sends links, keys and clicks to the test copy, which has its o
 Everything that would change the Mac (link handler, login item, shortcut key, folder question, Finder) has a stand-in in `e2e/drive.m`. A new call of that kind needs one before the test copy runs.
 
 ## Safety
-Never touch `~/Library/Application Support/Hatpeg`, `~/.config/profile-picker` or the Mac's default link handler. Changing the handler needs the owner's yes each time.
+Never touch `~/Library/Application Support/PickProfile`, `~/.config/profile-picker` or the Mac's default link handler. Changing the handler needs the owner's yes each time.
 
 ## Evidence
 The last line of `blood test`, the last line of `e2e/run.sh`, and a screenshot per window. Keep it outside the repository.

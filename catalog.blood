@@ -1,4 +1,4 @@
-namespace hatpeg
+namespace pickprofile
 
 @derive(Copy, Eq, Show)
 pub enum SlotState {

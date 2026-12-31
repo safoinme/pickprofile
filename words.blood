@@ -1,6 +1,6 @@
-namespace hatpeg
+namespace pickprofile
 
-// What Hatpeg says about rules and problems. The picker, the notice and the panel share these.
+// What PickProfile says about rules and problems. The picker, the notice and the panel share these.
 
 /// The site as people know it, without `www.`.
 pub fn shown_host(link: WebLink) -> str {
@@ -81,7 +81,7 @@ pub struct Trouble {
     pub file: str = ""
 }
 
-/// Why Hatpeg asks although a rule or default should have answered. Empty when nothing is wrong.
+/// Why PickProfile asks although a rule or default should have answered. Empty when nothing is wrong.
 pub fn App.trouble(a: App, why: AskWhy) -> Trouble needs { std.sys.Fs } {
     match why {
         .NoRule => Trouble {}

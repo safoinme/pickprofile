@@ -1,4 +1,4 @@
-// The small part of Hatpeg that only macOS can do. It reports facts and decides nothing.
+// The small part of PickProfile that only macOS can do. It reports facts and decides nothing.
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -18,15 +18,15 @@ static NSMutableArray<NSString *> *hp_links;
 static NSMutableArray<NSNumber *> *hp_actions;
 static bool hp_role_asked;
 static int hp_role_round;  // an old question must not answer for a new one
-static bool hp_choosing;   // a window of macOS that Hatpeg opened has the keyboard
+static bool hp_choosing;   // a window of macOS that PickProfile opened has the keyboard
 
 // What macOS knows about the keyboard. The test copy puts its own answers here, because a script cannot
 // press real keys.
-double (*hatpeg_since)(CGEventSourceStateID, CGEventType) = CGEventSourceSecondsSinceLastEventType;
-bool (*hatpeg_key_down)(CGEventSourceStateID, CGKeyCode) = CGEventSourceKeyState;
-CGEventFlags (*hatpeg_flags)(CGEventSourceStateID) = CGEventSourceFlagsState;
+double (*pickprofile_since)(CGEventSourceStateID, CGEventType) = CGEventSourceSecondsSinceLastEventType;
+bool (*pickprofile_key_down)(CGEventSourceStateID, CGKeyCode) = CGEventSourceKeyState;
+CGEventFlags (*pickprofile_flags)(CGEventSourceStateID) = CGEventSourceFlagsState;
 static bool hp_is_key(NSWindow *w) { return w.keyWindow; }
-bool (*hatpeg_is_key)(NSWindow *) = hp_is_key;
+bool (*pickprofile_is_key)(NSWindow *) = hp_is_key;
 
 // Shared with MacAction in mac.blood.
 enum { HP_LOOK_CHANGED = 1, HP_WOKE = 2, HP_QUIT = 3, HP_SCREENS_CHANGED = 4, HP_TOGGLE_PANEL = 5, HP_SHOW_PANEL = 6,
@@ -37,7 +37,7 @@ static void hp_push(int32_t action) {
     hp_wake();
 }
 
-int32_t hatpeg_take_action(void) {
+int32_t pickprofile_take_action(void) {
     if (hp_actions.count == 0) return 0;
     int32_t next = hp_actions[0].intValue;
     [hp_actions removeObjectAtIndex:0];
@@ -105,14 +105,14 @@ static NSURL *hp_folder(NSURL *at, NSString *message) {
     [NSApp activateIgnoringOtherApps:YES];
     return [open runModal] == NSModalResponseOK ? open.URL : nil;
 }
-NSURL *(*hatpeg_handler)(NSString *) = hp_handler;
-void (*hatpeg_set_handler)(NSURL *, void (^)(void)) = hp_set_handler;
-bool (*hatpeg_login)(void) = hp_login;
-bool (*hatpeg_change_login)(bool) = hp_set_login;
-bool (*hatpeg_set_key)(uint32_t) = hp_set_key;
-NSURL *(*hatpeg_folder)(NSURL *, NSString *) = hp_folder;
+NSURL *(*pickprofile_handler)(NSString *) = hp_handler;
+void (*pickprofile_set_handler)(NSURL *, void (^)(void)) = hp_set_handler;
+bool (*pickprofile_login)(void) = hp_login;
+bool (*pickprofile_change_login)(bool) = hp_set_login;
+bool (*pickprofile_set_key)(uint32_t) = hp_set_key;
+NSURL *(*pickprofile_folder)(NSURL *, NSString *) = hp_folder;
 static void hp_reveal(NSURL *file) { [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[file]]; }
-void (*hatpeg_reveal)(NSURL *) = hp_reveal;
+void (*pickprofile_reveal)(NSURL *) = hp_reveal;
 static double hp_panel_lost = -1;
 static int32_t hp_click_command;
 
@@ -131,7 +131,7 @@ static NSWindow *hp_window(const uint8_t *title, size_t len) {
     NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
     BOOL real = app.activationPolicy != NSApplicationActivationPolicyProhibited
         && [app.bundleURL.path rangeOfString:@".app/Contents/"].location == NSNotFound;
-    BOOL fn = (hatpeg_flags(kCGEventSourceStateCombinedSessionState) & kCGEventFlagMaskSecondaryFn) != 0;
+    BOOL fn = (pickprofile_flags(kCGEventSourceStateCombinedSessionState) & kCGEventFlagMaskSecondaryFn) != 0;
     [hp_links addObject:[NSString stringWithFormat:@"%d\t%@\t%@", fn, real ? (app.bundleIdentifier ?: @"") : @"", url]];
     hp_wake();
 }
@@ -146,7 +146,7 @@ static NSWindow *hp_window(const uint8_t *title, size_t len) {
 @end
 
 // Call before the first window. Links that started the app arrive once it has launched.
-void hatpeg_install(void) {
+void pickprofile_install(void) {
     @autoreleasepool {
         if (hp_host) return;
         hp_host = [HPHost new];
@@ -155,7 +155,7 @@ void hatpeg_install(void) {
         [NSApplication sharedApplication];
         [NSAppleEventManager.sharedAppleEventManager setEventHandler:hp_host andSelector:@selector(link:reply:)
                                                        forEventClass:kInternetEventClass andEventID:kAEGetURL];
-        // A panel can join another app's full screen only if Hatpeg has no Dock icon by then. Blood
+        // A panel can join another app's full screen only if PickProfile has no Dock icon by then. Blood
         // gives it one just before this.
         [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationWillFinishLaunchingNotification object:nil queue:nil
             usingBlock:^(NSNotification *note) { (void)note; [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]; }];
@@ -166,7 +166,7 @@ void hatpeg_install(void) {
         [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResignKeyNotification object:nil queue:nil
             usingBlock:^(NSNotification *note) {
                 hp_wake();
-                if (hp_choosing || ![[note.object title] isEqualToString:@"Hatpeg panel"]) return;
+                if (hp_choosing || ![[note.object title] isEqualToString:@"PickProfile panel"]) return;
                 hp_panel_lost = NSProcessInfo.processInfo.systemUptime;
                 hp_push(HP_PANEL_LOST_KEYS);
             }];
@@ -196,7 +196,7 @@ static OSStatus hp_key_pressed(EventHandlerCallRef next, EventRef event, void *c
     return noErr;
 }
 
-void hatpeg_install_menu_bar(void) {
+void pickprofile_install_menu_bar(void) {
     @autoreleasepool {
         if (hp_host.item) return;
         NSStatusItem *item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
@@ -209,21 +209,21 @@ void hatpeg_install_menu_bar(void) {
             if ([i.keyEquivalent isEqualToString:@"q"] || [i.keyEquivalent isEqualToString:@"h"]) i.keyEquivalent = @"";
         EventTypeSpec pressed = { kEventClassKeyboard, kEventHotKeyPressed };
         InstallApplicationEventHandler(&hp_key_pressed, 1, &pressed, NULL, NULL);
-        // Opening Hatpeg again from the Finder.
+        // Opening PickProfile again from the Finder.
         [NSAppleEventManager.sharedAppleEventManager setEventHandler:hp_host andSelector:@selector(reopen:reply:)
                                                        forEventClass:kCoreEventClass andEventID:kAEReopenApplication];
     }
 }
 
 // The hat in the menu bar: 0 plain, 1 with a dot for links not opened, 2 crossed out when not all links come here.
-void hatpeg_set_icon(int32_t state) {
+void pickprofile_set_icon(int32_t state) {
     @autoreleasepool {
         NSString *cut = @[@"", @"<circle cx='15' cy='3.2' r='3.9' fill='#000'/>", @"<path d='M2.5 1 15.5 15.5' stroke='#000' stroke-width='4' stroke-linecap='round'/>"][state];
         NSString *top = @[@"", @"<circle cx='15' cy='3.2' r='2.5'/>", @"<path d='M2.5 1 15.5 15.5' stroke='#000' stroke-width='1.7' stroke-linecap='round'/>"][state];
         NSString *svg = [NSString stringWithFormat:@"<svg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 -1 18 18'><mask id='m' maskUnits='userSpaceOnUse' x='0' y='-1' width='18' height='18'><rect y='-1' width='18' height='18' fill='#fff'/>%@</mask><g mask='url(#m)'><g transform='translate(.2 2) scale(.1465)'><path fill-rule='evenodd' d='M29.5 50C30.6 34 32.6 18 36 8C39-2 50-3 60 3C70-3 81-2 84 8C87.4 18 89.4 34 90.5 50C73 54.5 47 54.5 29.5 50ZM60 17A12 12 0 1 0 60.01 17ZM29 58.5C46 63 74 63 91 58.5C102 57.5 110 56.5 115 57C121 58 121 64 116 67C103 76 82 80 60 80S17 76 4 67C-1 64-1 58 5 57C10 56.5 18 57.5 29 58.5Z'/></g></g>%@</svg>", cut, top];
         NSImage *image = [[NSImage alloc] initWithData:[svg dataUsingEncoding:NSUTF8StringEncoding]];
         image.template = YES;
-        NSString *label = @[@"Hatpeg", @"Hatpeg, links not opened", @"Hatpeg, links open in another app"][state];
+        NSString *label = @[@"PickProfile", @"PickProfile, links not opened", @"PickProfile, links open in another app"][state];
         image.accessibilityDescription = label;
         hp_host.item.button.image = image;
         hp_host.item.button.toolTip = label;
@@ -231,7 +231,7 @@ void hatpeg_set_icon(int32_t state) {
 }
 
 // The oldest link as "fn<TAB>source app<TAB>address".
-int64_t hatpeg_take_link(uint8_t *buf, size_t cap) {
+int64_t pickprofile_take_link(uint8_t *buf, size_t cap) {
     @autoreleasepool {
         if (hp_links.count == 0) return 0;
         int64_t n = hp_copy(hp_links[0], buf, cap);
@@ -240,7 +240,7 @@ int64_t hatpeg_take_link(uint8_t *buf, size_t cap) {
     }
 }
 
-int64_t hatpeg_own_id(uint8_t *buf, size_t cap) {
+int64_t pickprofile_own_id(uint8_t *buf, size_t cap) {
     @autoreleasepool { return hp_copy(NSBundle.mainBundle.bundleIdentifier ?: @"", buf, cap); }
 }
 
@@ -255,11 +255,11 @@ static NSString *hp_name(NSURL *app) {
     return [[name componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet] componentsJoinedByString:@" "];
 }
 
-int32_t hatpeg_app_installed(const uint8_t *id, size_t len) {
+int32_t pickprofile_app_installed(const uint8_t *id, size_t len) {
     @autoreleasepool { return hp_app(id, len) ? 1 : 0; }
 }
 
-int64_t hatpeg_app_name(const uint8_t *id, size_t len, uint8_t *buf, size_t cap) {
+int64_t pickprofile_app_name(const uint8_t *id, size_t len, uint8_t *buf, size_t cap) {
     @autoreleasepool {
         NSURL *app = hp_app(id, len);
         return app ? hp_copy(hp_name(app), buf, cap) : 0;
@@ -268,7 +268,7 @@ int64_t hatpeg_app_name(const uint8_t *id, size_t len, uint8_t *buf, size_t cap)
 
 // Installed browsers as "bundle-id<TAB>name" lines. Terminals and other link apps also open https,
 // but only browsers declare web browsing.
-int64_t hatpeg_list_browsers(uint8_t *buf, size_t cap) {
+int64_t pickprofile_list_browsers(uint8_t *buf, size_t cap) {
     @autoreleasepool {
         NSMutableSet<NSString *> *seen = [NSMutableSet new];
         NSMutableString *out = [NSMutableString new];
@@ -304,16 +304,16 @@ static NSString *hp_typed(CFDataRef layout, UInt16 code) {
 }
 
 // ⌃⌘ and a letter, or "off". Finds the key that types the letter on this keyboard.
-int32_t hatpeg_set_shortcut(const uint8_t *letter, size_t len) {
+int32_t pickprofile_set_shortcut(const uint8_t *letter, size_t len) {
     @autoreleasepool {
         NSString *want = hp_text(letter, len).lowercaseString;
-        if ([want isEqualToString:@"off"]) return hatpeg_set_key(UINT32_MAX) ? 1 : 0;
+        if ([want isEqualToString:@"off"]) return pickprofile_set_key(UINT32_MAX) ? 1 : 0;
         uint32_t code = 37;
         TISInputSourceRef source;
         CFDataRef data = hp_layout(&source);
         for (UInt16 k = 0; data && k < 50; k++) if ([hp_typed(data, k) isEqualToString:want]) { code = k; break; }
         if (source) CFRelease(source);
-        return hatpeg_set_key(code) ? 1 : 0;
+        return pickprofile_set_key(code) ? 1 : 0;
     }
 }
 
@@ -323,20 +323,20 @@ static BOOL hp_is(NSURL *app, NSString *own) {
 static BOOL hp_is_me(NSURL *app) { return hp_is(app, NSBundle.mainBundle.bundleIdentifier); }
 
 // How many of http and https that app opens.
-int32_t hatpeg_opens_links(const uint8_t *id, size_t len) {
-    @autoreleasepool { return hp_is(hatpeg_handler(@"http"), hp_text(id, len)) + hp_is(hatpeg_handler(@"https"), hp_text(id, len)); }
+int32_t pickprofile_opens_links(const uint8_t *id, size_t len) {
+    @autoreleasepool { return hp_is(pickprofile_handler(@"http"), hp_text(id, len)) + hp_is(pickprofile_handler(@"https"), hp_text(id, len)); }
 }
 
 // How many of http and https come here.
-int32_t hatpeg_has_role(void) {
-    @autoreleasepool { return hp_is_me(hatpeg_handler(@"http")) + hp_is_me(hatpeg_handler(@"https")); }
+int32_t pickprofile_has_role(void) {
+    @autoreleasepool { return hp_is_me(pickprofile_handler(@"http")) + hp_is_me(pickprofile_handler(@"https")); }
 }
 
 // "bundle-id<TAB>name" of the app that opens links. With only one of http and https here, it names the other's.
-int64_t hatpeg_link_holder(uint8_t *buf, size_t cap) {
+int64_t pickprofile_link_holder(uint8_t *buf, size_t cap) {
     @autoreleasepool {
-        NSURL *app = hatpeg_handler(@"https");
-        if (hp_is_me(app)) app = hatpeg_handler(@"http");
+        NSURL *app = pickprofile_handler(@"https");
+        if (hp_is_me(app)) app = pickprofile_handler(@"http");
         NSString *name = app ? [NSBundle bundleWithURL:app].bundleIdentifier : nil;
         return name ? hp_copy([NSString stringWithFormat:@"%@\t%@", name, hp_name(app)], buf, cap) : 0;
     }
@@ -346,28 +346,28 @@ static void hp_ask_role(NSURL *app) {
     int round = ++hp_role_round;
     hp_role_asked = app != nil;
     if (!app) { hp_push(HP_ROLE_ANSWERED); return; }
-    hatpeg_set_handler(app, ^{
+    pickprofile_set_handler(app, ^{
         // An answer to an older question says nothing about this one.
         if (round != hp_role_round) return;
         hp_role_asked = false;
         hp_push(HP_ROLE_ANSWERED);
     });
 }
-void hatpeg_take_role(void) { @autoreleasepool { hp_ask_role(NSBundle.mainBundle.bundleURL); } }
-void hatpeg_give_role(const uint8_t *id, size_t len) { @autoreleasepool { hp_ask_role(hp_app(id, len)); } }
+void pickprofile_take_role(void) { @autoreleasepool { hp_ask_role(NSBundle.mainBundle.bundleURL); } }
+void pickprofile_give_role(const uint8_t *id, size_t len) { @autoreleasepool { hp_ask_role(hp_app(id, len)); } }
 
-int32_t hatpeg_starts_at_login(void) { @autoreleasepool { return hatpeg_login() ? 1 : 0; } }
-int32_t hatpeg_set_login(int32_t on) { @autoreleasepool { return hatpeg_change_login(on != 0) ? 1 : 0; } }
+int32_t pickprofile_starts_at_login(void) { @autoreleasepool { return pickprofile_login() ? 1 : 0; } }
+int32_t pickprofile_set_login(int32_t on) { @autoreleasepool { return pickprofile_change_login(on != 0) ? 1 : 0; } }
 
-int64_t hatpeg_own_path(uint8_t *buf, size_t cap) { @autoreleasepool { return hp_copy(NSBundle.mainBundle.bundlePath, buf, cap); } }
+int64_t pickprofile_own_path(uint8_t *buf, size_t cap) { @autoreleasepool { return hp_copy(NSBundle.mainBundle.bundlePath, buf, cap); } }
 
-int64_t hatpeg_choose_folder(const uint8_t *path, size_t path_len, const uint8_t *message, size_t message_len, uint8_t *buf, size_t cap) {
+int64_t pickprofile_choose_folder(const uint8_t *path, size_t path_len, const uint8_t *message, size_t message_len, uint8_t *buf, size_t cap) {
     @autoreleasepool {
         static NSString *chosen;
         if (chosen.length == 0) {
             NSWindow *asking = NSApp.keyWindow;
             hp_choosing = true;
-            chosen = hatpeg_folder([NSURL fileURLWithPath:hp_text(path, path_len) isDirectory:YES], hp_text(message, message_len)).path ?: @"";
+            chosen = pickprofile_folder([NSURL fileURLWithPath:hp_text(path, path_len) isDirectory:YES], hp_text(message, message_len)).path ?: @"";
             [asking makeKeyAndOrderFront:nil];
             hp_choosing = false;
         }
@@ -378,14 +378,14 @@ int64_t hatpeg_choose_folder(const uint8_t *path, size_t path_len, const uint8_t
 }
 
 // 1 quit, 2 stop using, 0 cancel; plus 10 when it should not ask again.
-int32_t hatpeg_confirm_quit(void) {
+int32_t pickprofile_confirm_quit(void) {
     @autoreleasepool {
         NSAlert *ask = [NSAlert new];
-        ask.messageText = @"Quit Hatpeg?";
+        ask.messageText = @"Quit PickProfile?";
         ask.informativeText = @"macOS will start it again when you click a link. To stop for good, give your links back to a browser.";
         [ask addButtonWithTitle:@"Quit"];
         [ask addButtonWithTitle:@"Cancel"].keyEquivalent = @"\x1b";
-        [ask addButtonWithTitle:@"Stop using Hatpeg…"];
+        [ask addButtonWithTitle:@"Stop using PickProfile…"];
         ask.showsSuppressionButton = YES;
         ask.suppressionButton.title = @"Do not show this again";
         ask.window.level = NSPopUpMenuWindowLevel;
@@ -397,7 +397,7 @@ int32_t hatpeg_confirm_quit(void) {
 }
 
 // The disk is full or the file cannot be read, so quitting forgets links. 1 when the person accepts that.
-int32_t hatpeg_confirm_loss(int32_t count) {
+int32_t pickprofile_confirm_loss(int32_t count) {
     @autoreleasepool {
         NSAlert *ask = [NSAlert new];
         ask.messageText = count == 1 ? @"1 link not opened yet cannot be saved." : [NSString stringWithFormat:@"%d links not opened yet cannot be saved.", (int)count];
@@ -410,7 +410,7 @@ int32_t hatpeg_confirm_loss(int32_t count) {
     }
 }
 
-void hatpeg_bring_forward(const uint8_t *title, size_t len) {
+void pickprofile_bring_forward(const uint8_t *title, size_t len) {
     @autoreleasepool {
         [NSApp activateIgnoringOtherApps:YES];
         [hp_window(title, len) makeKeyAndOrderFront:nil];
@@ -418,7 +418,7 @@ void hatpeg_bring_forward(const uint8_t *title, size_t len) {
 }
 
 // What the nine number keys type on the current keyboard, with nothing held, one line per key.
-int64_t hatpeg_number_keys(uint8_t *buf, size_t cap) {
+int64_t pickprofile_number_keys(uint8_t *buf, size_t cap) {
     @autoreleasepool {
         static const UInt16 codes[9] = { 18, 19, 20, 21, 23, 22, 26, 28, 25 };
         TISInputSourceRef source;
@@ -434,33 +434,33 @@ int64_t hatpeg_number_keys(uint8_t *buf, size_t cap) {
 
 // Milliseconds since the last key press and the last click in any app, and whether a key other than
 // Shift, Command and the like is down. None of this says which key, or needs a permission.
-void hatpeg_typing(uint64_t *since_key, uint64_t *since_click, int32_t *down) {
+void pickprofile_typing(uint64_t *since_key, uint64_t *since_click, int32_t *down) {
     const CGEventSourceStateID all = kCGEventSourceStateCombinedSessionState;
-    double click = MIN(hatpeg_since(all, kCGEventLeftMouseDown),
-                       hatpeg_since(all, kCGEventRightMouseDown));
+    double click = MIN(pickprofile_since(all, kCGEventLeftMouseDown),
+                       pickprofile_since(all, kCGEventRightMouseDown));
     // Without any event since the start, macOS answers with a number too large to convert.
-    *since_key = (uint64_t)(MAX(0, MIN(1e9, hatpeg_since(all, kCGEventKeyDown))) * 1000.0);
+    *since_key = (uint64_t)(MAX(0, MIN(1e9, pickprofile_since(all, kCGEventKeyDown))) * 1000.0);
     *since_click = (uint64_t)(MAX(0, MIN(1e9, click)) * 1000.0);
     *down = 0;
     for (CGKeyCode k = 0; k < 127; k++) {
         if (k >= 54 && k <= 63) continue;
-        if (hatpeg_key_down(all, k)) *down = 1;
+        if (pickprofile_key_down(all, k)) *down = 1;
     }
 }
 
-int32_t hatpeg_is_dark(void) {
+int32_t pickprofile_is_dark(void) {
     @autoreleasepool {
         return [[NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]]
             isEqualToString:NSAppearanceNameDarkAqua] ? 1 : 0;
     }
 }
 
-int32_t hatpeg_more_contrast(void) {
+int32_t pickprofile_more_contrast(void) {
     @autoreleasepool { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast ? 1 : 0; }
 }
 
 // Middle and top for the picker, and the bottom of its space, on the screen with the pointer.
-void hatpeg_picker_place(float *x, float *y, float *floor) {
+void pickprofile_picker_place(float *x, float *y, float *floor) {
     @autoreleasepool {
         NSScreen *screen = NSScreen.mainScreen;
         for (NSScreen *s in NSScreen.screens) if (NSMouseInRect(NSEvent.mouseLocation, s.frame, NO)) screen = s;
@@ -472,7 +472,7 @@ void hatpeg_picker_place(float *x, float *y, float *floor) {
 }
 
 // The picture of a window includes its shadow, so macOS must not add one.
-void hatpeg_no_shadow(const uint8_t *title, size_t len) {
+void pickprofile_no_shadow(const uint8_t *title, size_t len) {
     @autoreleasepool {
         hp_window(title, len).hasShadow = NO;
     }
@@ -480,17 +480,17 @@ void hatpeg_no_shadow(const uint8_t *title, size_t len) {
 
 // Above the menu bar, the Dock and windows that other apps keep on top. Menus and alerts still go over it.
 // Messages go over the picker and the panel.
-void hatpeg_on_top(const uint8_t *title, size_t len) {
+void pickprofile_on_top(const uint8_t *title, size_t len) {
     @autoreleasepool {
         NSWindow *window = hp_window(title, len);
-        window.level = NSStatusWindowLevel + ([window.title isEqualToString:@"Hatpeg notice"] ? 1 : 0);
+        window.level = NSStatusWindowLevel + ([window.title isEqualToString:@"PickProfile notice"] ? 1 : 0);
     }
 }
 
 // Whether ⌘ was down at the last click, even if it was let go since.
-int32_t hatpeg_click_command(void) { return hp_click_command; }
+int32_t pickprofile_click_command(void) { return hp_click_command; }
 
-void hatpeg_fit_window(const uint8_t *title, size_t len, float w, float h) {
+void pickprofile_fit_window(const uint8_t *title, size_t len, float w, float h) {
     @autoreleasepool {
         NSWindow *window = hp_window(title, len);
         window.styleMask &= ~NSWindowStyleMaskResizable;
@@ -500,19 +500,19 @@ void hatpeg_fit_window(const uint8_t *title, size_t len, float w, float h) {
     }
 }
 
-int32_t hatpeg_has_keys(const uint8_t *title, size_t len) {
-    @autoreleasepool { return hatpeg_is_key(hp_window(title, len)) ? 1 : 0; }
+int32_t pickprofile_has_keys(const uint8_t *title, size_t len) {
+    @autoreleasepool { return pickprofile_is_key(hp_window(title, len)) ? 1 : 0; }
 }
 
 // Middle and top of the panel's card, and the space below that. macOS moves an icon that does not fit off the screen or behind the notch.
-void hatpeg_panel_place(float width, float *x, float *y, float *room) {
+void pickprofile_panel_place(float width, float *x, float *y, float *room) {
     @autoreleasepool {
         NSWindow *icon = hp_host.item.button.window;
         NSScreen *screen = icon.screen;
         NSRect at = icon.frame;
         if (!screen || at.size.width < 1 || !(icon.occlusionState & NSWindowOcclusionStateVisible)) {
             float floor;
-            hatpeg_picker_place(x, y, &floor);
+            pickprofile_picker_place(x, y, &floor);
             *room = *y - floor;
             return;
         }
@@ -523,12 +523,12 @@ void hatpeg_panel_place(float width, float *x, float *y, float *room) {
     }
 }
 
-int64_t hatpeg_pasted_text(uint8_t *buf, size_t cap) {
+int64_t pickprofile_pasted_text(uint8_t *buf, size_t cap) {
     @autoreleasepool { return hp_copy([NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString] ?: @"", buf, cap); }
 }
 
 // Waits for the person to choose an app, and gives the keyboard back to the window.
-int64_t hatpeg_choose_app(const uint8_t *title, size_t len, uint8_t *buf, size_t cap) {
+int64_t pickprofile_choose_app(const uint8_t *title, size_t len, uint8_t *buf, size_t cap) {
     @autoreleasepool {
         static NSString *chosen;
         if (chosen.length == 0) {
@@ -551,31 +551,31 @@ int64_t hatpeg_choose_app(const uint8_t *title, size_t len, uint8_t *buf, size_t
     }
 }
 
-int32_t hatpeg_command_down(void) {
+int32_t pickprofile_command_down(void) {
     @autoreleasepool { return (NSEvent.modifierFlags & NSEventModifierFlagCommand) ? 1 : 0; }
 }
 
-void hatpeg_speak(const uint8_t *text, size_t len) {
+void pickprofile_speak(const uint8_t *text, size_t len) {
     @autoreleasepool {
         NSAccessibilityPostNotificationWithUserInfo(NSApp, NSAccessibilityAnnouncementRequestedNotification,
             @{ NSAccessibilityAnnouncementKey: hp_text(text, len), NSAccessibilityPriorityKey: @(NSAccessibilityPriorityHigh) });
     }
 }
 
-void hatpeg_copy_text(const uint8_t *text, size_t len) {
+void pickprofile_copy_text(const uint8_t *text, size_t len) {
     @autoreleasepool {
         [NSPasteboard.generalPasteboard clearContents];
         [NSPasteboard.generalPasteboard setString:hp_text(text, len) forType:NSPasteboardTypeString];
     }
 }
 
-void hatpeg_show_file(const uint8_t *path, size_t len) {
-    @autoreleasepool { hatpeg_reveal([NSURL fileURLWithPath:hp_text(path, len)]); }
+void pickprofile_show_file(const uint8_t *path, size_t len) {
+    @autoreleasepool { pickprofile_reveal([NSURL fileURLWithPath:hp_text(path, len)]); }
 }
 
 // Each line is "state<TAB>key<TAB>text"; state is x for ticked and - for not selectable. Returns the
 // chosen line, or -1. macOS runs the menu, so arrows, typing a name, Esc and VoiceOver work as everywhere.
-int64_t hatpeg_open_menu(const uint8_t *title, size_t title_len, const uint8_t *lines, size_t lines_len) {
+int64_t pickprofile_open_menu(const uint8_t *title, size_t title_len, const uint8_t *lines, size_t lines_len) {
     @autoreleasepool {
         NSWindow *window = hp_window(title, title_len);
         if (!window) return -1;

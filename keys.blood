@@ -1,4 +1,4 @@
-namespace hatpeg
+namespace pickprofile
 
 // Keys: matte keys in a dark bed. The chosen key sits down and is the only yellow. The shapes and
 // colours come from the approved design.

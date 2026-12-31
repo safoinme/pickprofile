@@ -1,9 +1,9 @@
-namespace hatpeg
+namespace pickprofile
 
 // The two ordinary windows: setup on the first day, and settings with the way out.
 
-pub const SETUP_TITLE: str = "Welcome to Hatpeg"
-pub const SETTINGS_TITLE: str = "Hatpeg Settings"
+pub const SETUP_TITLE: str = "Welcome to PickProfile"
+pub const SETTINGS_TITLE: str = "PickProfile Settings"
 pub const VERSION: str = "0.1.0"
 pub const SETTINGS_SIZE: ui.Size = ui.Size { w: 560.0, h: 620.0 }
 priv const SETUP_W: f32 = 784.0
@@ -18,7 +18,7 @@ pub enum SetupPage { Profiles, Waiting, Ready }
 pub struct Setup {
     pub visible: bool = false
     pub page: SetupPage = .Profiles
-    /// With one profile Hatpeg is of little use; the person wants it all the same.
+    /// With one profile PickProfile is of little use; the person wants it all the same.
     pub keep: bool = false
     /// What came of the last answer, when it needs saying.
     pub note: str = ""
@@ -83,7 +83,7 @@ pub enum HomeMsg {
     Run
 }
 
-/// Reads again what macOS knows: who opens links, and whether Hatpeg starts at login.
+/// Reads again what macOS knows: who opens links, and whether PickProfile starts at login.
 pub fn App.check_role(mut a: App) needs { std.sys.Fs, MacSys } {
     let held = MacSys.has_role()
     a.role = held == 2i32
@@ -95,7 +95,7 @@ pub fn App.check_role(mut a: App) needs { std.sys.Fs, MacSys } {
     a.setup_done = match load_settings(a.desk.dir) { .Some(s) => s.setup_done, .None => true }
 }
 
-/// The browser that opened links before Hatpeg, by name.
+/// The browser that opened links before PickProfile, by name.
 pub fn App.before_name(a: App) -> str needs { std.sys.Fs, MacSys } {
     if !a.role {
         return a.holder_name.clone()
@@ -159,13 +159,13 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
                 let _ = a.desk.change_settings({ mut s => s.setup_done = true })
             } else if a.setup.page is .Waiting {
                 a.setup.page = .Profiles
-                a.setup.note = if a.some_role { "Only some of your links come to Hatpeg now. Try again." } else { "Your links still open in ${a.holder_name}. You can change this any time." }
+                a.setup.note = if a.some_role { "Only some of your links come to PickProfile now. Try again." } else { "Your links still open in ${a.holder_name}. You can change this any time." }
             }
             if a.prefs.page is .Leaving || (a.prefs.page is .Leave && !a.some_role) {
                 let given = opens_links(a.prefs.heir)
                 if given < 2i32 {
                     a.prefs.page = .Leave
-                    a.prefs.note = if given == 1i32 { "Only some of your links open in ${a.heir_name()} now. Try again, or choose it in System Settings > Desktop & Dock." } else if !a.some_role { "Your links open in ${a.holder_name}. Try again, or choose ${a.heir_name()} in System Settings > Desktop & Dock." } else { "Your links still open in Hatpeg. Try again, or choose a browser in System Settings > Desktop & Dock." }
+                    a.prefs.note = if given == 1i32 { "Only some of your links open in ${a.heir_name()} now. Try again, or choose it in System Settings > Desktop & Dock." } else if !a.some_role { "Your links open in ${a.holder_name}. Try again, or choose ${a.heir_name()} in System Settings > Desktop & Dock." } else { "Your links still open in PickProfile. Try again, or choose a browser in System Settings > Desktop & Dock." }
                 } else {
                     a.prefs.page = .Left
                     a.prefs.note = ""
@@ -287,7 +287,7 @@ priv fn App.run_errand(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
             // Asked before the folder opens, because then the list changes.
             let sort = !a.setup_done && a.desk.untouched()
             let short = browser_line(BrowserProfile { browser: b.clone(), directory: "", name: "" })
-            let chosen = choose_folder(b.root, "The ${short} folder is already selected. Press Allow Access, and Hatpeg can show your ${short} profiles.")
+            let chosen = choose_folder(b.root, "The ${short} folder is already selected. Press Allow Access, and PickProfile can show your ${short} profiles.")
             let note = ""
             if chosen.is_empty() {
                 note = "No problem. ${short} works as one choice. You can show its profiles later."
@@ -299,7 +299,7 @@ priv fn App.run_errand(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
                     a.desk.order_afresh()
                 }
                 if a.blocked().contains(browser) {
-                    note = "macOS still hides them. In System Settings > Privacy & Security > Files & Folders, turn on Hatpeg, then open Hatpeg again."
+                    note = "macOS still hides them. In System Settings > Privacy & Security > Files & Folders, turn on PickProfile, then open PickProfile again."
                 }
             }
             a.setup.note = note.clone()
@@ -465,11 +465,11 @@ pub fn draw_setup(a: App, mut v: ui.View<Msg>) {
     v.stack("setup", ui.Box { w: .Fixed { pt: plan.size.w }, h: .Fixed { pt: plan.size.h }, style: back }) { mut v =>
         let head = if ready { "Ready. Now click any link" } else if a.lonely() { "You have one profile" } else { "Every link, in the right profile" }
         let text = if ready {
-            "In Slack, Mail, Messages or anywhere outside your browser. Links you click inside a browser stay there. Hatpeg lives in the menu bar, under the small hat."
+            "In Slack, Mail, Messages or anywhere outside your browser. Links you click inside a browser stay there. PickProfile lives in the menu bar, under the small hat."
         } else if a.lonely() {
-            "Hatpeg helps when you have two or more, so you may not need it yet."
+            "PickProfile helps when you have two or more, so you may not need it yet."
         } else {
-            "Click a link in Slack or Mail and choose where it opens. Hatpeg can remember, so you are asked less and less."
+            "Click a link in Slack or Mail and choose where it opens. PickProfile can remember, so you are asked less and less."
         }
         place(mut v, "title", ui.Rect.new(SETUP_EDGE, 34.0, plan.size.w - 2.0 * SETUP_EDGE, 40.0), .Start) { mut v => v.text("t", head, title) }
         let lines = paragraph(mut v, text, font(body), 610.0)
@@ -483,7 +483,7 @@ pub fn draw_setup(a: App, mut v: ui.View<Msg>) {
         } else if !blocked.is_empty() && !ready {
             "macOS asks before an app can read another app's folder. The right folder is already selected; press Allow Access."
         } else {
-            "Hatpeg reads profile names only. It cannot see your history, passwords or pages, and it sends nothing."
+            "PickProfile reads profile names only. It cannot see your history, passwords or pages, and it sends nothing."
         }
         let said = paragraph(mut v, promise, font(Type { pt: 14.0 }), plan.size.w - 2.0 * SETUP_EDGE)
         for i in 0u64..said.len() {
@@ -539,7 +539,7 @@ priv fn setup_buttons(a: App, mut v: ui.View<Msg>, n: Pen, blocked: [str]) {
         big_button(mut v, "folder", "Show my ${a.short_name(blocked[0])} profiles", n, false, .Home { msg: .AskFolder { browser: blocked[0].clone() } })
     }
     v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
-    switch_row(mut v, "login", "Start Hatpeg when I log in", a.login, n, .Home { msg: .Login })
+    switch_row(mut v, "login", "Start PickProfile when I log in", a.login, n, .Home { msg: .Login })
 }
 
 priv fn space(mut v: ui.View<Msg>, key: str, w: f32) {
@@ -680,7 +680,7 @@ priv fn settings_page(a: App, mut v: ui.View<Msg>, n: Pen) {
     draw_looks(a, mut v, n)
 
     heading(mut v, "general", "General", big)
-    setting(mut v, "login", "Start Hatpeg when I log in", n) { mut v => bare_switch(mut v, "Start Hatpeg when I log in", a.login, n, .Home { msg: .Login }) }
+    setting(mut v, "login", "Start PickProfile when I log in", n) { mut v => bare_switch(mut v, "Start PickProfile when I log in", a.login, n, .Home { msg: .Login }) }
     let letter = a.shortcut.clone()
     let keys = if letter == "off" { "No shortcut" } else { "⌃⌘${letter}" }
     menu_setting(mut v, "shortcut", "Open the panel with", keys, n, .Home { msg: .Shortcut })
@@ -694,18 +694,18 @@ priv fn settings_page(a: App, mut v: ui.View<Msg>, n: Pen) {
             space(mut v, "s", 10.0)
         }
         if a.some_role {
-            text_button(mut v, "stop", "Stop using Hatpeg…", n, .Soft, .Home { msg: .Leave })
+            text_button(mut v, "stop", "Stop using PickProfile…", n, .Soft, .Home { msg: .Leave })
         }
     }
 
     heading(mut v, "about", "About", big)
     v.row("version", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: LINE_ROW }, align: .Center }) { mut v =>
-        v.text("t", "Hatpeg ${VERSION}", n.plain)
+        v.text("t", "PickProfile ${VERSION}", n.plain)
         v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
         text_button(mut v, "privacy", "Privacy", n, .Text, .Home { msg: .Privacy })
     }
     if a.prefs.privacy {
-        said(mut v, "private", "Hatpeg keeps your rules and settings on this Mac. The last 10 opened links are held in memory and forgotten when you quit. Links you have not opened are kept for up to a day. Nothing is sent anywhere.", n.quiet)
+        said(mut v, "private", "PickProfile keeps your rules and settings on this Mac. The last 10 opened links are held in memory and forgotten when you quit. Links you have not opened are kept for up to a day. Nothing is sent anywhere.", n.quiet)
     }
 }
 
@@ -824,7 +824,7 @@ priv fn leaving_page(a: App, mut v: ui.View<Msg>, n: Pen) {
     let heir = a.heir_name()
     if a.prefs.page is .Left {
         heading(mut v, "left", "Done. Your links open in ${heir}.", big)
-        said(mut v, "how", "To remove Hatpeg, quit it and move it to the Trash.", n.quiet)
+        said(mut v, "how", "To remove PickProfile, quit it and move it to the Trash.", n.quiet)
         low_gap(mut v, "g1", 12.0)
         let waiting = a.desk.waiting.len()
         let what = if waiting == 0u64 { "Also delete my rules and settings" } else { "Also delete my rules, settings and ${waiting} ${if waiting == 1u64 { "link" } else { "links" }} not opened yet" }

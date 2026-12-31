@@ -1,4 +1,4 @@
-namespace hatpeg
+namespace pickprofile
 
 // What a theme is: colours, where things go, and what to draw. It returns plain data, so it cannot
 // change words, order, numbers or keys, or react to a click.

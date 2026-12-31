@@ -1,11 +1,11 @@
-namespace hatpeg
+namespace pickprofile
 
 // Everything here runs the real files, rules and profile folders in a temporary folder. Only
 // starting a browser is replaced, by a stand-in that records what it was asked to open.
 
 priv const EDGE: str = "com.microsoft.edgemac"
 priv const SAFARI: str = "com.apple.Safari"
-priv const OWN: str = "app.example.Hatpeg"
+priv const OWN: str = "app.example.PickProfile"
 priv const SLACK: str = "com.tinyspeck.slackmacgap"
 priv const WORK: str = "com.google.Chrome/Default"
 priv const HOME: str = "com.google.Chrome/Profile 1"
@@ -33,7 +33,7 @@ priv layer BrowserHost.Stand(dir: str): BrowserHost, Stand needs { std.sys.Fs } 
                 found.push(b.clone())
             }
         }
-        with_other_browsers(move found, chromium, OWN, "${SAFARI}\tSafari\n${OWN}\tHatpeg\ncompany.thebrowser.Browser\tArc\n")
+        with_other_browsers(move found, chromium, OWN, "${SAFARI}\tSafari\n${OWN}\tPickProfile\ncompany.thebrowser.Browser\tArc\n")
     }
 
     fn launch(profile: BrowserProfile, link: WebLink) fails { LaunchError } {
@@ -58,7 +58,7 @@ priv fn add_profile(root: str, folder: str) needs { std.sys.Fs } fails { std.sys
     std.sys.write_text(std.path.join(dir, "Preferences"), "{}")?
 }
 
-/// Chrome with Fernhill and Personal, Edge with Tidewater. Returns Hatpeg's folder.
+/// Chrome with Fernhill and Personal, Edge with Tidewater. Returns PickProfile's folder.
 priv fn a_mac(base: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let chrome = std.path.join(base, "Google/Chrome")
     let edge = std.path.join(base, "Microsoft Edge")
@@ -67,7 +67,7 @@ priv fn a_mac(base: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     add_profile(edge, "Default")?
     std.sys.write_text(std.path.join(chrome, "Local State"), "{\"profile\":{\"info_cache\":{\"Default\":{\"name\":\"Fernhill\"},\"Profile 1\":{\"name\":\"Personal\"}}}}")?
     std.sys.write_text(std.path.join(edge, "Local State"), "{\"profile\":{\"info_cache\":{\"Default\":{\"name\":\"Tidewater\"}}}}")?
-    std.path.join(base, "Hatpeg")
+    std.path.join(base, "PickProfile")
 }
 
 priv fn chmod(mode: str, path: str) needs { std.sys.Process } {
@@ -203,7 +203,7 @@ test "Always offers the likeliest rule first, and every offer covers its own lin
 
 test "a link is on disk before a browser starts, and a restart opens nothing by itself" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
         let base = tmp.path()
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = a_mac(base)?
@@ -258,7 +258,7 @@ test "a link is on disk before a browser starts, and a restart opens nothing by 
 
 test "links not opened wait a day, and no rule opens a put-off one" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
         let base = tmp.path()
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = a_mac(base)?
@@ -295,7 +295,7 @@ test "links not opened wait a day, and no rule opens a put-off one" {
 
 test "a new default, rule or link never opens another link that is being asked" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
         let base = tmp.path()
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = a_mac(base)?
@@ -319,7 +319,7 @@ test "a new default, rule or link never opens another link that is being asked" 
 
 test "a wrong pick is corrected with the rule it made, and older rules stay" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
         let base = tmp.path()
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = a_mac(base)?
@@ -364,7 +364,7 @@ test "a wrong pick is corrected with the rule it made, and older rules stay" {
 
 test "one repair moves every rule of a deleted profile, and one undo takes it all back" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
         let base = tmp.path()
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = a_mac(base)?
@@ -409,9 +409,9 @@ test "one repair moves every rule of a deleted profile, and one undo takes it al
     }
 }
 
-test "a link that must ask while the person types in Hatpeg is put off; a rule still opens" {
+test "a link that must ask while the person types in PickProfile is put off; a rule still opens" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
         let base = tmp.path()
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = a_mac(base)?
@@ -428,7 +428,7 @@ test "a link that must ask while the person types in Hatpeg is put off; a rule s
 
 test "a browser that does not start keeps only its own link, and is not retried by itself" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
         let base = tmp.path()
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = a_mac(base)?
@@ -452,7 +452,7 @@ test "a browser that does not start keeps only its own link, and is not retried 
 
 test "numbers stay put when profiles come, go, hide, get blocked or are used" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
         let base = tmp.path()
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = a_mac(base)?
@@ -519,7 +519,7 @@ test "numbers stay put when profiles come, go, hide, get blocked or are used" {
 
 test "a browser blocked from the start is one choice until its profiles can be read" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
         let base = tmp.path()
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = a_mac(base)?
@@ -546,7 +546,7 @@ test "a browser blocked from the start is one choice until its profiles can be r
 
 test "each reason to ask is told apart, and nothing wider takes over" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
         let base = tmp.path()
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = a_mac(base)?
@@ -580,7 +580,7 @@ test "each reason to ask is told apart, and nothing wider takes over" {
 
 test "damaged files are never overwritten, and the last good rules come back" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
         let base = tmp.path()
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = a_mac(base)?
@@ -640,7 +640,7 @@ test "damaged files are never overwritten, and the last good rules come back" {
             assert d.pick(d.waiting[0].id, LAB, .None) is .Opened
             assert std.sys.Fs.read_text(settings)? == "{\"default_target\":"
 
-            // Hatpeg's own files are moved aside, and it carries on.
+            // PickProfile's own files are moved aside, and it carries on.
             std.sys.write_text(std.path.join(dir, "waiting.json"), "{\"links\":[{\"id\":1")?
             std.sys.write_text(std.path.join(dir, "profiles.json"), "[]")?
             let back = Desk.start(dir, NOW)
@@ -660,7 +660,7 @@ test "damaged files are never overwritten, and the last good rules come back" {
 
 test "when nothing can be saved, links still open and the problem is reported until it is over" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("hatpeg")?
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
         let base = tmp.path()
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = a_mac(base)?

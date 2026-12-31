@@ -1,4 +1,4 @@
-// Runs the steps in HATPEG_SCRIPT inside this copy of Hatpeg and prints what happened. It only touches
+// Runs the steps in PICKPROFILE_SCRIPT inside this copy of PickProfile and prints what happened. It only touches
 // its own windows, so it needs no permission.
 #import <AppKit/AppKit.h>
 #import <dlfcn.h>
@@ -6,16 +6,16 @@
 
 static void say(NSString *s) { printf("%s\n", s.UTF8String); fflush(stdout); }
 
-static NSString *used = @"Hatpeg picker";
+static NSString *used = @"PickProfile picker";
 static NSMenu *menu;
 static BOOL command;
 
 // Someone typing in another app, and the Fn key, as `mac_host.m` would see them.
-extern double (*hatpeg_since)(CGEventSourceStateID, CGEventType);
-extern bool (*hatpeg_key_down)(CGEventSourceStateID, CGKeyCode);
-extern CGEventFlags (*hatpeg_flags)(CGEventSourceStateID);
+extern double (*pickprofile_since)(CGEventSourceStateID, CGEventType);
+extern bool (*pickprofile_key_down)(CGEventSourceStateID, CGKeyCode);
+extern CGEventFlags (*pickprofile_flags)(CGEventSourceStateID);
 // A locked Mac gives no window the keyboard.
-extern bool (*hatpeg_is_key)(NSWindow *);
+extern bool (*pickprofile_is_key)(NSWindow *);
 static bool is_key(NSWindow *w) { return w.visible; }
 static double last_key, last_click;
 static BOOL key_held, fn_held;
@@ -27,11 +27,11 @@ static bool key_down(CGEventSourceStateID s, CGKeyCode k) { (void)s; return key_
 static CGEventFlags flags(CGEventSourceStateID s) { (void)s; return fn_held ? kCGEventFlagMaskSecondaryFn : 0; }
 
 // Stand-ins for everything that would change this Mac or ask the person. They are always in place, script or not.
-extern NSURL *(*hatpeg_handler)(NSString *);
-extern void (*hatpeg_set_handler)(NSURL *, void (^)(void));
-extern bool (*hatpeg_login)(void), (*hatpeg_change_login)(bool), (*hatpeg_set_key)(uint32_t);
-extern NSURL *(*hatpeg_folder)(NSURL *, NSString *);
-extern void (*hatpeg_reveal)(NSURL *);
+extern NSURL *(*pickprofile_handler)(NSString *);
+extern void (*pickprofile_set_handler)(NSURL *, void (^)(void));
+extern bool (*pickprofile_login)(void), (*pickprofile_change_login)(bool), (*pickprofile_set_key)(uint32_t);
+extern NSURL *(*pickprofile_folder)(NSURL *, NSString *);
+extern void (*pickprofile_reveal)(NSURL *);
 static void reveal(NSURL *file) { say([@"Finder shows " stringByAppendingString:file.lastPathComponent]); }
 static NSURL *holder;
 static NSString *answer = @"yes";
@@ -214,7 +214,7 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
     else if ([op isEqual:@"type"]) for (NSUInteger c = 0; c < arg.length; c++) key([arg substringWithRange:NSMakeRange(c, 1)], 0);
     else if ([op isEqual:@"clipboard"]) { [NSPasteboard.generalPasteboard clearContents]; [NSPasteboard.generalPasteboard setString:arg forType:NSPasteboardTypeString]; }
     else if ([op isEqual:@"wake"]) [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidWakeNotification object:nil];
-    else if ([op isEqual:@"use"]) used = [arg isEqual:@"setup"] ? @"Welcome to Hatpeg" : [@"Hatpeg " stringByAppendingString:arg];
+    else if ([op isEqual:@"use"]) used = [arg isEqual:@"setup"] ? @"Welcome to PickProfile" : [@"PickProfile " stringByAppendingString:arg];
     else if ([op isEqual:@"answer"]) answer = arg;
     else if ([op isEqual:@"away"]) holder = [NSURL fileURLWithPath:@"/Applications/Safari.app"];
     else if ([op isEqual:@"alert"]) {
@@ -312,14 +312,14 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
 }
 
 void drive_start(void) {
-    holder = NSProcessInfo.processInfo.environment[@"HATPEG_AWAY"] ? [NSURL fileURLWithPath:@"/Applications/Safari.app"] : NSBundle.mainBundle.bundleURL;
-    hatpeg_handler = handler; hatpeg_set_handler = set_handler;
-    hatpeg_login = get_login; hatpeg_change_login = set_login; hatpeg_set_key = set_key; hatpeg_folder = folder; hatpeg_reveal = reveal;
-    NSString *script = NSProcessInfo.processInfo.environment[@"HATPEG_SCRIPT"];
+    holder = NSProcessInfo.processInfo.environment[@"PICKPROFILE_AWAY"] ? [NSURL fileURLWithPath:@"/Applications/Safari.app"] : NSBundle.mainBundle.bundleURL;
+    pickprofile_handler = handler; pickprofile_set_handler = set_handler;
+    pickprofile_login = get_login; pickprofile_change_login = set_login; pickprofile_set_key = set_key; pickprofile_folder = folder; pickprofile_reveal = reveal;
+    NSString *script = NSProcessInfo.processInfo.environment[@"PICKPROFILE_SCRIPT"];
     if (!script) return;
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { menu = n.object; }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; menu = nil; }];
-    hatpeg_since = since; hatpeg_key_down = key_down; hatpeg_flags = flags; hatpeg_is_key = is_key;
+    pickprofile_since = since; pickprofile_key_down = key_down; pickprofile_flags = flags; pickprofile_is_key = is_key;
     // Copies that run at once take the keyboard and the pointer from each other. Here a window that shows has
     // both, as on a locked Mac, where macOS gives them to nobody.
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskMouseEntered | NSEventMaskMouseExited handler:^NSEvent *(NSEvent *e) { (void)e; return nil; }];

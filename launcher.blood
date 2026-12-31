@@ -1,4 +1,4 @@
-namespace hatpeg
+namespace pickprofile
 
 @derive(Eq, Show)
 pub struct LaunchError {
@@ -14,7 +14,7 @@ pub service BrowserHost {
 priv const ARC_ID: str = "company.thebrowser.Browser"
 
 /// Adds browsers from `listed` ("bundle-id<TAB>name" lines) that `chromium` does not already cover.
-/// Never adds Hatpeg (`own`), which would send links back to itself, or Arc, which is discontinued.
+/// Never adds PickProfile (`own`), which would send links back to itself, or Arc, which is discontinued.
 priv fn with_other_browsers(move found: Vec<Browser>, chromium: [Browser], own: str, listed: str) -> Vec<Browser> {
     let out = move found
     for line in listed.lines() {

@@ -1,9 +1,9 @@
 Package {
-    name: "hatpeg"
+    name: "pickprofile"
     version: "0.1.0"
-    entry: "hatpeg.main"
+    entry: "pickprofile.main"
     ffi: Ffi {
-        symbols: ["hatpeg_*"]
+        symbols: ["pickprofile_*"]
         macos: Link {
             c_sources: ["mac_host.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]

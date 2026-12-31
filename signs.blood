@@ -1,4 +1,4 @@
-namespace hatpeg
+namespace pickprofile
 
 // Signs: the link is a yellow road sign, and its road bends into the chosen exit. The shapes and colours
 // come from the approved design.

@@ -3,12 +3,12 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
-  <key>CFBundleDisplayName</key><string>Hatpeg</string>
-  <key>CFBundleExecutable</key><string>Hatpeg</string>
-  <key>CFBundleIconFile</key><string>Hatpeg</string>
-  <key>CFBundleIdentifier</key><string>local.Hatpeg</string>
+  <key>CFBundleDisplayName</key><string>PickProfile</string>
+  <key>CFBundleExecutable</key><string>PickProfile</string>
+  <key>CFBundleIconFile</key><string>PickProfile</string>
+  <key>CFBundleIdentifier</key><string>local.PickProfile</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleName</key><string>Hatpeg</string>
+  <key>CFBundleName</key><string>PickProfile</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>CFBundleVersion</key><string>1</string>

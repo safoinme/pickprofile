@@ -1,4 +1,4 @@
-namespace hatpeg
+namespace pickprofile
 
 // Print: hats printed in two inks, pink and green. Where the inks overlap you get the dark ink.
 // The grid fills the card edge to edge. The shapes and colours come from the approved design.
@@ -201,7 +201,7 @@ fn print_back(plan: Plan, light: bool) -> svg.Surface {
 
 priv fn print_rule(light: bool) -> u32 { if light { 0xD9DDDAu32 } else { 0x2E3230u32 } }
 
-/// The numbers when Hatpeg is paused, on the card and on the pink.
+/// The numbers when PickProfile is paused, on the card and on the pink.
 priv fn print_dimmed(light: bool, chosen: bool) -> u32 {
     if chosen { 0x5C2A3Fu32 } else if light { 0x6F7D77u32 } else { 0x8A9690u32 }
 }

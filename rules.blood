@@ -1,4 +1,4 @@
-namespace hatpeg
+namespace pickprofile
 
 /// Which links a rule covers: a host (with its subdomains), optionally one port and a path prefix.
 @derive(Eq, Show)
@@ -396,7 +396,7 @@ priv fn save_rules(dir: str, book: RuleBook) needs { std.sys.Fs } fails { std.sy
 }
 
 /// Puts the last readable rules back, keeping a copy of the damaged file. The damaged file stays in
-/// place until the good one replaces it, so a crash never leaves Hatpeg without rules.
+/// place until the good one replaces it, so a crash never leaves PickProfile without rules.
 pub fn restore_rules(dir: str, now: i64) needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
     let good = std.sys.Fs.read_text(std.path.join(dir, "rules-last-good.json"))?
     let _ = read_rules(good)?

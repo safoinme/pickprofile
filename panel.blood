@@ -1,6 +1,6 @@
-namespace hatpeg
+namespace pickprofile
 
-pub const PANEL_TITLE: str = "Hatpeg panel"
+pub const PANEL_TITLE: str = "PickProfile panel"
 priv const CARD_W: f32 = 460.0
 /// Room around the card for its shadow and for what a theme lets stick out.
 priv const SIDE: f32 = 50.0
@@ -213,15 +213,15 @@ priv fn App.lasting_problem(a: App) -> Trouble needs { std.sys.Fs } {
     }
     if !a.role {
         let to = a.holder_name
-        return Trouble { text: if a.some_role { "Only some of your links come to Hatpeg. The others open in ${to}." } else if a.setup_done { "Your links now open in ${to}." } else { "Your links do not come to Hatpeg yet. They open in ${to}." }, role: true }
+        return Trouble { text: if a.some_role { "Only some of your links come to PickProfile. The others open in ${to}." } else if a.setup_done { "Your links now open in ${to}." } else { "Your links do not come to PickProfile yet. They open in ${to}." }, role: true }
     }
     for id in a.blocked() {
         return Trouble { text: if a.panel.folder_note.is_empty() { "macOS is blocking ${a.short_name(id)} profile names. Your rules still work with the last known list." } else { a.panel.folder_note.clone() }, folder: id.clone() }
     }
     for p in a.desk.problems {
         return match p {
-            .WaitingNotSaved => Trouble { text: "Links you have not opened cannot be saved right now. They are kept until Hatpeg quits." }
-            .MovedAside { name } => Trouble { text: "The saved ${if name == "waiting" { "links you had not opened" } else { "order of your profiles" }} could not be read. Hatpeg started afresh and kept the old file." }
+            .WaitingNotSaved => Trouble { text: "Links you have not opened cannot be saved right now. They are kept until PickProfile quits." }
+            .MovedAside { name } => Trouble { text: "The saved ${if name == "waiting" { "links you had not opened" } else { "order of your profiles" }} could not be read. PickProfile started afresh and kept the old file." }
             .OrderNotSaved => Trouble { text: "The order of your profiles cannot be saved right now." }
             .LastUsedNotSaved => Trouble { text: "Settings cannot be saved right now." }
         }
@@ -784,7 +784,7 @@ priv fn App.parts(a: App, mut v: ui.View<Msg>) -> Vec<Part> {
             if a.desk.recent.is_empty() {
                 out.push(.NoRules { lines: ["Nothing opened yet."] })
             }
-            out.push(.NoRules { lines: paragraph(mut v, "Kept in memory only, and forgotten when Hatpeg quits.", f, TEXT_W) })
+            out.push(.NoRules { lines: paragraph(mut v, "Kept in memory only, and forgotten when PickProfile quits.", f, TEXT_W) })
             return out
         }
         .Edit => {
@@ -1088,13 +1088,13 @@ priv fn draw_part(a: App, mut v: ui.View<Msg>, key: str, part: Part, r: ui.Rect,
                         text_button(mut v, "folder", "Restore access", n, .Raised, .Panel { msg: .Fix { how: .Folder } })
                     }
                     if a.panel.problem.role {
-                        text_button(mut v, "role", if a.setup_done { "Use Hatpeg again" } else { "Open my links here" }, n, .Raised, .Panel { msg: .Fix { how: .Role } })
+                        text_button(mut v, "role", if a.setup_done { "Use PickProfile again" } else { "Open my links here" }, n, .Raised, .Panel { msg: .Fix { how: .Role } })
                     }
                 }
             }
         }
         .Field => text_input(mut v, "field", ui.Rect.new(r.x - 6.0, r.y, r.w + 12.0, 40.0), "Paste a link or type a site", a.panel.typed, p) { move s => .Panel { msg: .Typed { text: s } } }
-        .NotWeb => place(mut v, "not", ui.Rect.new(r.x, r.y - 4.0, r.w, 20.0), .Start) { mut v => v.text("t", "Hatpeg opens web links only.", n.quiet) }
+        .NotWeb => place(mut v, "not", ui.Rect.new(r.x, r.y - 4.0, r.w, 20.0), .Start) { mut v => v.text("t", "PickProfile opens web links only.", n.quiet) }
         .WaitingHead => {
             let count = a.desk.waiting.filter { w => w.later }.len()
             place(mut v, "head", ui.Rect.new(r.x, r.y, r.w + 6.0, r.h), .Start) { mut v =>

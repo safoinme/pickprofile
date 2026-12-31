@@ -1,6 +1,6 @@
-namespace hatpeg
+namespace pickprofile
 
-pub const PICKER_TITLE: str = "Hatpeg picker"
+pub const PICKER_TITLE: str = "PickProfile picker"
 
 fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
 

@@ -1,4 +1,4 @@
-namespace hatpeg
+namespace pickprofile
 
 pub const KEEP_SECONDS: i64 = 86_400
 priv const KEEP_RECENT: u64 = 10
@@ -201,7 +201,7 @@ pub fn Desk.order_afresh(mut d: Desk) needs { std.sys.Fs, BrowserHost } {
     d.save_catalog()
 }
 
-/// The folder that holds every app's data, including the browsers' and Hatpeg's own.
+/// The folder that holds every app's data, including the browsers' and PickProfile's own.
 priv fn Desk.support_dir(d: Desk) -> str {
     std.path.parent(d.dir) catch { std.NotFound { .. } => "/" }
 }
@@ -261,7 +261,7 @@ pub fn Desk.expire(mut d: Desk, now: i64) needs { std.sys.Fs } {
 }
 
 /// Takes links from macOS: saved first, then opened or left to ask about. Links already being asked
-/// are left alone. While the person is typing in Hatpeg (`busy`), a link to ask about is put off.
+/// are left alone. While the person is typing in PickProfile (`busy`), a link to ask about is put off.
 pub fn Desk.receive(mut d: Desk, move arrivals: Vec<Arrival>, now: i64, busy: bool = false) needs { std.sys.Fs, BrowserHost } {
     let first = d.next_id
     for a in arrivals {

@@ -1,11 +1,11 @@
 #!/bin/bash
-# Drives the test copy of Hatpeg (./build-app.sh e2e) with real links and checks what it would have opened.
+# Drives the test copy of PickProfile (./build-app.sh e2e) with real links and checks what it would have opened.
 # Pictures go to $1 (default build/shots). It uses made-up browsers in a temporary folder.
 set -u
 SHOW="${SHOW:-}"
 cd "$(dirname "$0")/.."
 SHOTS="${1:-$PWD/build/shots}"; mkdir -p "$SHOTS"; SHOTS="$(cd "$SHOTS" && pwd)"
-APP="$PWD/build/Hatpeg E2E.app/Contents/MacOS/Hatpeg"
+APP="$PWD/build/PickProfile E2E.app/Contents/MacOS/PickProfile"
 LOGS="$(mktemp -d)"
 # Every scene is its own copy of the app with its own folder. Scene 1 runs alone, because macOS hands its
 # link to any copy that is open; the rest run at once.
@@ -20,10 +20,10 @@ profiles() {
   done
   echo "{\"profile\":{\"info_cache\":{$cache}}}" > "$root/Local State"
 }
-# A scene starts after the first day: setup is done and links come to Hatpeg. `newcomer` takes that back.
-begin() { BAD=""; NAME="$1"; BASE="$(mktemp -d)"; mkdir -m 700 "$BASE/Hatpeg"; echo "{\"setup_done\":true,\"theme\":\"${THEME:-}\"}" > "$BASE/Hatpeg/settings.json"; }
-newcomer() { rm "$BASE/Hatpeg/settings.json"; export HATPEG_AWAY=1; }
-again() { OUT="$(HATPEG_E2E="$BASE" HATPEG_SCRIPT="$(cat)" "$APP" 2>&1)" || { echo "FAIL $NAME: the app ended with $?"; BAD=1; touch "$LOGS/failed"; }; }
+# A scene starts after the first day: setup is done and links come to PickProfile. `newcomer` takes that back.
+begin() { BAD=""; NAME="$1"; BASE="$(mktemp -d)"; mkdir -m 700 "$BASE/PickProfile"; echo "{\"setup_done\":true,\"theme\":\"${THEME:-}\"}" > "$BASE/PickProfile/settings.json"; }
+newcomer() { rm "$BASE/PickProfile/settings.json"; export PICKPROFILE_AWAY=1; }
+again() { OUT="$(PICKPROFILE_E2E="$BASE" PICKPROFILE_SCRIPT="$(cat)" "$APP" 2>&1)" || { echo "FAIL $NAME: the app ended with $?"; BAD=1; touch "$LOGS/failed"; }; }
 opened() {
   local got; got="$(cat "$BASE/opened.txt" 2>/dev/null)"
   if [ "$got" = "$1" ]; then echo "ok   $NAME"; else echo "FAIL $NAME"; echo "  wanted: $1"; echo "  got:    $got"; BAD=1; touch "$LOGS/failed"; fi
@@ -112,7 +112,7 @@ key esc
 info closed
 S
 opened ""; says "closed: visible=0"
-grep -q "example.com/later" "$BASE/Hatpeg/waiting.json" || { echo "FAIL the put-off link was lost"; touch "$LOGS/failed"; }
+grep -q "example.com/later" "$BASE/PickProfile/waiting.json" || { echo "FAIL the put-off link was lost"; touch "$LOGS/failed"; }
 end
 }
 
@@ -145,9 +145,9 @@ opened ""; says "slid-away: visible=1"
 end
 }
 
-rules() { mkdir -p "$BASE/Hatpeg"; echo "{\"rules\":[$1]}" > "$BASE/Hatpeg/rules.json"; }
-file_has() { tr -d " \n" < "$BASE/Hatpeg/$1" | grep -qF -- "${2// /}" || { echo "FAIL $NAME: no \"$2\" in $1"; cat "$BASE/Hatpeg/$1"; touch "$LOGS/failed"; }; }
-file_lacks() { ! grep -qF -- "$2" "$BASE/Hatpeg/$1" || { echo "FAIL $NAME: \"$2\" still in $1"; touch "$LOGS/failed"; }; }
+rules() { mkdir -p "$BASE/PickProfile"; echo "{\"rules\":[$1]}" > "$BASE/PickProfile/rules.json"; }
+file_has() { tr -d " \n" < "$BASE/PickProfile/$1" | grep -qF -- "${2// /}" || { echo "FAIL $NAME: no \"$2\" in $1"; cat "$BASE/PickProfile/$1"; touch "$LOGS/failed"; }; }
+file_lacks() { ! grep -qF -- "$2" "$BASE/PickProfile/$1" || { echo "FAIL $NAME: \"$2\" still in $1"; touch "$LOGS/failed"; }; }
 
 scene_8() {
 begin "holding Command ticks the box, Command and a number make the rule, and Undo removes it"; six
@@ -185,14 +185,14 @@ key tab
 key space
 wait 0.5
 shot-menu $SHOTS/scope-menu.png
-menu Everything from Hatpeg E2E
+menu Everything from PickProfile E2E
 wait 0.4
 ax
 key 1
 S
 opened "com.google.Chrome/Default https://github.com/fernhill/site"
-says "github.com/fernhill, only from Hatpeg E2E"; says "All of github.com"; says "Always open links from Hatpeg E2E here"
-file_has rules.json local.Hatpeg.e2e
+says "github.com/fernhill, only from PickProfile E2E"; says "All of github.com"; says "Always open links from PickProfile E2E here"
+file_has rules.json local.PickProfile.e2e
 end
 }
 
@@ -263,7 +263,7 @@ rules '{"pattern":"good.example","target":"com.google.Chrome/Default"}'
 again <<S
 link https://good.example/first
 S
-printf '{\n"rules":[oops]}' > "$BASE/Hatpeg/rules.json"
+printf '{\n"rules":[oops]}' > "$BASE/PickProfile/rules.json"
 again <<S
 look light
 link https://good.example/second
@@ -567,7 +567,7 @@ use panel
 click Recent
 shot $SHOTS/panel-recent-light.png
 S
-printf '{"rules":[oops]}' > "$BASE/Hatpeg/rules.json"
+printf '{"rules":[oops]}' > "$BASE/PickProfile/rules.json"
 again <<S
 look light
 icon
@@ -632,7 +632,7 @@ again <<S
 look dark
 use setup
 shot $SHOTS/setup-dark.png
-click Start Hatpeg when I log in
+click Start PickProfile when I log in
 click Open my links here
 shot $SHOTS/setup-ready-dark.png
 ax
@@ -665,7 +665,7 @@ ax
 shot $SHOTS/setup-shown-light.png
 S
 says "macOS asks before an app can read another app's folder."; says "That is not the Chrome folder."; says "Studio, Chrome"
-rm -r "$BASE/Google" "$BASE/Microsoft Edge" "$BASE/Hatpeg"
+rm -r "$BASE/Google" "$BASE/Microsoft Edge" "$BASE/PickProfile"
 again <<S
 look light
 use setup
@@ -724,7 +724,7 @@ icon
 use panel
 shot $SHOTS/panel-away-dark.png
 ax
-click Use Hatpeg again
+click Use PickProfile again
 use setup
 wait 0.4
 shot $SHOTS/setup-again-dark.png
@@ -747,7 +747,7 @@ shot-alert $SHOTS/quit-dark.png
 alert Cancel
 click Quit
 wait 0.6
-alert Stop using Hatpeg…
+alert Stop using PickProfile…
 wait 0.5
 use Settings
 shot $SHOTS/leave-dark.png
@@ -766,8 +766,8 @@ ax
 click Keep it installed
 info kept
 S
-says "macOS is asked to use Safari.app"; says "Your links still open in Hatpeg."; says "Only some of your links open in Safari now."; says "Done. Your links open in Safari."; says "kept: visible=0"; file_has rules.json figma.com
-echo mine > "$BASE/Hatpeg/rules-personal.json"
+says "macOS is asked to use Safari.app"; says "Your links still open in PickProfile."; says "Only some of your links open in Safari now."; says "Done. Your links open in Safari."; says "kept: visible=0"; file_has rules.json figma.com
+echo mine > "$BASE/PickProfile/rules-personal.json"
 again <<S
 icon
 use panel
@@ -775,7 +775,7 @@ click Settings
 use Settings
 scroll 900
 wait 0.4
-click Stop using Hatpeg
+click Stop using PickProfile
 click Give links back
 wait 0.4
 click Also delete
@@ -783,15 +783,15 @@ click Quit and show in Finder
 wait 1
 info still-here
 S
-says "Finder shows Hatpeg E2E.app"
-if grep -q still-here <<< "$OUT" || [ "$(ls "$BASE/Hatpeg" | grep json)" != rules-personal.json ]; then echo "FAIL $NAME: it did not quit, or files are left"; BAD=1; touch "$LOGS/failed"; fi
+says "Finder shows PickProfile E2E.app"
+if grep -q still-here <<< "$OUT" || [ "$(ls "$BASE/PickProfile" | grep json)" != rules-personal.json ]; then echo "FAIL $NAME: it did not quit, or files are left"; BAD=1; touch "$LOGS/failed"; fi
 [ -n "$BAD" ] || echo "ok   $NAME"
 end
 }
 
 scene_35() {
 begin "after a crash every link is still there and none opens by itself"; six
-OUT="$(HATPEG_E2E="$BASE" HATPEG_SCRIPT="link https://one.example.com/
+OUT="$(PICKPROFILE_E2E="$BASE" PICKPROFILE_SCRIPT="link https://one.example.com/
 link https://two.example.com/
 crash" "$APP" 2>&1)"
 # Not even with a rule for it, because nobody clicked it now.
@@ -1010,7 +1010,7 @@ end
 scene_39() {
 begin "links that cannot be saved are not lost by quitting without a word"; six
 again <<< "wait 0.1"
-chmod 500 "$BASE/Hatpeg"
+chmod 500 "$BASE/PickProfile"
 again <<S
 look dark
 link https://keep.example.com/
@@ -1025,7 +1025,7 @@ shot-alert $SHOTS/quit-loss-dark.png
 alert Keep running
 info still-here
 S
-chmod 700 "$BASE/Hatpeg"
+chmod 700 "$BASE/PickProfile"
 says "still-here: visible=1"; [ -n "$BAD" ] || echo "ok   $NAME"
 end
 }
@@ -1087,7 +1087,7 @@ click Settings
 use Settings
 scroll 1200
 wait 0.4
-click Stop using Hatpeg
+click Stop using PickProfile
 answer later
 click Give links back
 wait 0.3
@@ -1109,7 +1109,7 @@ wait 0.6
 alert Cancel
 info still-here
 S
-says "Only some of your links open in Safari now."; says "Only some of your links come to Hatpeg."; says "still-here: visible=1"; [ -n "$BAD" ] || echo "ok   $NAME"
+says "Only some of your links open in Safari now."; says "Only some of your links come to PickProfile."; says "still-here: visible=1"; [ -n "$BAD" ] || echo "ok   $NAME"
 end
 }
 

@@ -1,6 +1,6 @@
 Package {
-    name: "hatpeg_e2e"
-    entry: "hatpeg_e2e.main"
+    name: "pickprofile_e2e"
+    entry: "pickprofile_e2e.main"
     ffi: Ffi {
         symbols: ["drive_*"]
         macos: Link {
@@ -10,7 +10,7 @@ Package {
         }
     }
     deps: [
-        Dep { name: "hatpeg", source: .Path { path: ".." }, allow_ffi: true }
+        Dep { name: "pickprofile", source: .Path { path: ".." }, allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }

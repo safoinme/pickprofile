@@ -1,0 +1,73 @@
+# PickProfile
+
+Click a link in Slack or Mail, press a number, and it opens in the right browser profile.
+
+![The picker: six profiles, each with a number](docs/picker.png)
+
+A free browser profile picker for the Mac menu bar, written in [Blood](https://github.com/anomalyco/blood).
+
+**Early version.** The automatic checks pass, but nobody has used it every day yet. It is not notarized by Apple.
+
+## What it does
+
+- **Asks once, then remembers.** Hold ⌘ while you choose and that site always opens there. A rule can cover a whole site, part of it, or only links from one app.
+- **Asks again when you want.** Hold Fn while you click a link.
+- **Loses nothing.** Close the picker and the link waits in the menu bar for a day.
+- **Fixes mistakes.** Open the panel (⌃⌘J) and send the last link to another profile, together with its rule.
+- **Nine looks**, each in light and dark.
+
+![All nine looks](docs/looks.png)
+
+## What it needs
+
+- A Mac with Apple silicon and macOS 15 or later. It has only been run on macOS 27.
+- Profiles work in Chrome, Edge, Brave, Vivaldi, Comet and Chromium. So far this was checked with made-up profiles, not with each real browser.
+- Safari, Firefox and other browsers open as a whole: PickProfile cannot choose a profile inside them.
+- Two Slack workspaces look the same to it.
+
+## Install
+
+While this repository is private, with the [GitHub command line tool](https://cli.github.com) signed in:
+
+```sh
+cd "$(mktemp -d)"
+gh release download v0.1.0 --repo safoinme/pickprofile
+shasum -a 256 -c PickProfile-0.1.0.zip.sha256
+ditto -x -k PickProfile-0.1.0.zip /Applications
+open /Applications/PickProfile.app
+```
+
+A copy downloaded with a web browser is blocked by macOS, because Apple has not checked this version.
+
+The first window shows your profiles. **Open my links here** makes PickProfile the app that receives web links; macOS asks you to confirm.
+
+## Stop using it
+
+1. Click the menu bar icon, then **Settings…**, then **Stop using PickProfile…**. Your links go back to the browser you choose.
+2. Quit it and move it to the Trash.
+
+If you already deleted it: System Settings > Desktop & Dock > Default web browser, and choose your browser.
+
+## Privacy
+
+It reads the names of your browser profiles, not your history, passwords or pages. It has no code that uses the network. Rules, settings and links you have not opened yet are files in `~/Library/Application Support/PickProfile`, which other accounts on the Mac cannot open. The last ten opened links are only kept in memory.
+
+## Build it
+
+You need [Blood](https://github.com/anomalyco/blood) 0.0.26 and Apple's command line tools.
+
+```sh
+./build-app.sh                          # build/PickProfile.app
+blood check && blood test               # the logic
+./build-app.sh e2e && ./e2e/run.sh      # every window, in a test copy that opens no browser
+```
+
+Most of it is Blood. `mac_host.m` is Objective-C, for the few things only macOS can do.
+
+## Report a problem
+
+Please do not attach your rules or browser files: they can name your employer or clients.
+
+## Licence
+
+[MIT](LICENSE). Parts of Blood are included; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

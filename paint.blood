@@ -1,4 +1,4 @@
-namespace hatpeg
+namespace pickprofile
 
 // Pictures for the themes. Blood's SVG renderer has no clip, mask, dash or blur, so those are small
 // operations between layers here. Every picture has straight alpha.
