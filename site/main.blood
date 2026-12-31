@@ -66,9 +66,10 @@ pub fn main() fails { std.sys.IoError, std.Malformed } {
         files.take("img")?
         let style = std.sys.Fs.read_text("site/style.css")?.replace("img/echo.svg", files.at("echo.svg"))
         let script = std.sys.Fs.read_text("site/page.js")?
-        let html = tight(page(files, tight(style), tight(script)))
+        let mode = std.sys.Fs.read_text("site/mode.js")?
+        let html = tight(page(files, tight(style), tight(mode), tight(script)))
         std.sys.write_text("${OUT}/index.html", html)?
-        for name in ["icon.svg", "share.jpg"] {
+        for name in ["icon.svg", "share.jpg", "robots.txt"] {
             std.sys.Fs.write("${OUT}/${name}", std.sys.Fs.read("${FROM}/${name}")?)?
         }
         std.sys.write_text("${OUT}/_headers", "/a/*\n  Cache-Control: public, max-age=31536000, immutable\n/pickprofile.mp4\n  Cache-Control: public, max-age=86400\n")?

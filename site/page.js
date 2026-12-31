@@ -1,5 +1,4 @@
 const byId = id => document.getElementById(id)
-const dark = matchMedia('(prefers-color-scheme: dark)')
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 const picker = document.querySelector('.picker')
 const hats = [...byId('hats').children], keys = [...byId('keyrow').children]
@@ -15,7 +14,7 @@ function show(image, b) {
 const fetched = new Set()
 function ready(buttons, mode) {
   for (const b of buttons) {
-    const url = b.dataset[mode || (dark.matches ? 'd' : 'l')]
+    const url = b.dataset[mode || (isDark() ? 'd' : 'l')]
     if (url && !fetched.has(url)) { fetched.add(url); new Image().src = url }
   }
 }
@@ -81,7 +80,7 @@ rules.forEach(b => { b.onclick = () => explain(b) })
 
 const looks = [...byId('choices').children], modes = [...document.querySelector('.switch').children]
 let chosen, look = looks.find(b => b.ariaPressed === 'true')
-const mode = () => chosen || (dark.matches ? 'd' : 'l')
+const mode = () => chosen || (isDark() ? 'd' : 'l')
 function showLook(b, move = true) {
   look = b
   const image = byId('look'), m = mode()
@@ -95,8 +94,22 @@ looks.forEach(b => { b.onclick = () => showLook(b) })
 modes.forEach((b, i) => { b.onclick = () => { chosen = 'ld'[i]; ready(looks, chosen); showLook(look) } })
 byId('prev').onclick = () => step(-1)
 byId('next').onclick = () => step(1)
-dark.onchange = () => { if (!chosen) showLook(look, false) }
-showLook(look, false)
+const modeButton = byId('mode')
+function recolour() {
+  modeButton.ariaLabel = isDark() ? 'Switch to light mode' : 'Switch to dark mode'
+  chosen = ''
+  showLook(look, false)
+}
+modeButton.onclick = () => {
+  const next = isDark() ? 'light' : 'dark'
+  wanted = next === (system.matches ? 'dark' : 'light') ? null : next
+  try { wanted ? localStorage.setItem('mode', wanted) : localStorage.removeItem('mode') } catch {}
+  setMode()
+  recolour()
+  ready([...hats, ...rules, ...steps, ...looks])
+}
+system.onchange = () => { if (!wanted) recolour() }
+recolour()
 near('rules', () => ready([...rules, ...steps]))
 near('looks', () => ready(looks, mode()))
 
