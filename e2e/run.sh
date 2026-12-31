@@ -403,6 +403,9 @@ link https://github.com/fernhill-studio/site/pull/12
 icon
 use panel
 info panel
+shot $SHOTS/panel-plain-dark.png
+click Recent links
+click github.com
 shot $SHOTS/panel-dark.png
 ax
 look light
@@ -412,7 +415,7 @@ key esc
 info closed
 S
 opened "com.google.Chrome/Default https://github.com/fernhill-studio/site/pull/12"
-says "panel: visible=1"; says "closed: visible=0"; says "Opened in Fernhill: rule for"
+says "panel: visible=1"; says "closed: visible=0"; says "Your rule opened it in Fernhill."
 end
 }
 
@@ -425,7 +428,7 @@ use panel
 shot $SHOTS/panel-new-dark.png
 ax
 S
-opened ""; says "The last link you open appears here."; says "No rules yet."
+opened ""; says "PickProfile asks you about every link."
 end
 }
 
@@ -437,6 +440,8 @@ link https://figma.com/wrong
 key 2
 icon
 use panel
+click Recent links
+click figma.com
 shot $SHOTS/panel-wrong-dark.png
 ax
 click Open in Fernhill
@@ -447,7 +452,7 @@ shot $SHOTS/panel-ruled-dark.png
 S
 opened "com.google.Chrome/Profile 1 https://figma.com/wrong
 com.google.Chrome/Default https://figma.com/wrong"
-says "you chose it."; says "The first tab is still open in"; file_has rules.json figma.com
+says "You opened it in"; says "The first tab is still open in"; file_has rules.json figma.com
 end
 }
 
@@ -479,7 +484,7 @@ again <<S
 look dark
 icon
 use panel
-click Paste a link
+click Open a link
 type 192.168.1.2/x
 ax
 link https://meanwhile.example.com/
@@ -535,7 +540,7 @@ ax
 shot $SHOTS/removed-dark.png
 click Undo
 use panel
-click Add rule
+click + Add
 click github.com or
 type docs.google.com
 click Open in: 
@@ -546,7 +551,7 @@ shot $SHOTS/panel-add-dark.png
 ax
 click Add rule
 wait 0.4
-click Add rule
+click + Add
 click github.com or
 type figma.com
 click Open in: 
@@ -557,7 +562,7 @@ shot $SHOTS/panel-replace-dark.png
 ax
 click Replace rule
 wait 0.4
-click If no rule matches
+click Everything else
 wait 0.5
 menu Safari  (opens its last used profile)
 wait 0.4
@@ -1024,6 +1029,8 @@ cmd 1
 wait 0.6
 icon
 use panel
+click Recent links
+click figma.com
 click Open in Studio
 wait 0.3
 S
@@ -1064,7 +1071,7 @@ look dark
 link https://github.com/a/b
 icon
 use panel
-click Add rule
+click + Add
 click github.com or
 type github.com
 click Open in: 
@@ -1081,7 +1088,7 @@ cmd z
 wait 0.3
 ax
 S
-opened "com.google.Chrome/Profile 1 https://github.com/a/b"; says "picker: visible=0"; says "No rules yet."; file_lacks rules.json github.com
+opened "com.google.Chrome/Profile 1 https://github.com/a/b"; says "picker: visible=0"; says "PickProfile asks you about every link."; file_lacks rules.json github.com
 end
 }
 
@@ -1179,8 +1186,6 @@ link https://one.example.com/
 key esc
 icon
 use panel
-wait 0.4
-click Which one wins
 wait 0.4
 info panel
 shot $SHOTS/panel-tall.png

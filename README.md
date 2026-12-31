@@ -13,7 +13,7 @@ A free Mac app, written in [Blood](https://github.com/anomalyco/blood). It is th
 - **Asks once, then remembers.** Hold ⌘ while you choose and that site always opens there. A rule can cover a whole site, part of it, or only links from one app.
 - **Asks again when you want.** Hold Fn while you click a link, until the picker shows.
 - **Loses nothing.** Close the picker and the link waits in the menu bar for a day.
-- **Fixes mistakes.** Open the panel (⌃⌘L) and send the last link to another profile. One more click changes its rule.
+- **Fixes mistakes.** Open the panel (⌃⌘L), choose **Recent links** and send the link to another profile. One more click changes its rule.
 - **Fast.** About 35 ms from the link to a finished picker, and about 0.1% of one processor core while it waits (measured on an M1 Max).
 - **Shows your browsers' own icons.** Ten more looks are in Settings, each in light and dark.
 

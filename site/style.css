@@ -108,7 +108,7 @@ h3+p{margin-top:8px;color:var(--body);text-wrap:pretty}
 .mistake,.info{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:6%}
 .bodyCopy+.bodyCopy{margin-top:14px}
 .textlink{min-height:44px;margin-top:20px;font-weight:580;color:var(--em)}
-.demo{aspect-ratio:1120/1240;border-radius:26px;background:var(--stage);overflow:hidden;padding:3% 0 0}
+.demo{aspect-ratio:1120/960;border-radius:26px;background:var(--stage);overflow:hidden;padding:3% 0 0}
 .demo img{width:100%}
 
 .cinema{padding:clamp(44px,4.4vw,64px) 0 clamp(26px,3vw,44px)}
