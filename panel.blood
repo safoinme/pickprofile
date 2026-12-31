@@ -961,25 +961,22 @@ pub fn draw_panel(a: App, mut v: ui.View<Msg>) {
             v.row("fill", ui.Box { w: .Fill, h: .Fill, style: card }) { mut v => v.decorative() }
         }
         let parts = a.parts(mut v)
-        let all: f32 = 2.0 * 14.0
+        let all: f32 = 0.0
         for p in parts {
             all += p.height()
         }
-        let room = size.h - ABOVE - BELOW
-        if all <= room {
-            draw_parts(a, mut v, parts.view_of(), ABOVE + 14.0, n)
-            return
-        }
-        place(mut v, "rest", ui.Rect.new(0.0, ABOVE, size.w, room), .Start) { mut v =>
+        let room = size.h - ABOVE - BELOW - 2.0 * 14.0
+        // Inside the round corners.
+        place(mut v, "rest", ui.Rect.new(0.0, ABOVE + 14.0, size.w, room), .Start) { mut v =>
             v.scroll("rest", ui.Box.fixed(size.w, room)) { mut v =>
-                v.stack("parts", ui.Box.fixed(size.w, all)) { mut v => draw_parts(a, mut v, parts.view_of(), 14.0, n) }
+                v.stack("parts", ui.Box.fixed(size.w, all)) { mut v => draw_parts(a, mut v, parts.view_of(), n) }
             }
         }
     }
 }
 
-priv fn draw_parts(a: App, mut v: ui.View<Msg>, parts: [Part], top: f32, n: Pen) {
-    let y = top
+priv fn draw_parts(a: App, mut v: ui.View<Msg>, parts: [Part], n: Pen) {
+    let y: f32 = 0.0
     for i in 0u64..parts.len() {
         let h = parts[i].height()
         draw_part(a, mut v, "part-${i}", parts[i], ui.Rect.new(SIDE + IN, y, TEXT_W, h), n)

@@ -147,7 +147,9 @@ static void tree(id e, int depth) {
 static id find(id e, NSString *name, int depth) {
     NSString *label = [e respondsToSelector:@selector(accessibilityLabel)] ? [e accessibilityLabel] : nil;
     if (!label.length && [e respondsToSelector:@selector(accessibilityTitle)]) label = [e accessibilityTitle];
-    if ([label hasPrefix:name]) return e;
+    // "=text" finds words that are not a control.
+    id says = [e respondsToSelector:@selector(accessibilityValue)] ? [e accessibilityValue] : nil;
+    if ([name hasPrefix:@"="] ? [says isKindOfClass:NSString.class] && [says hasPrefix:[name substringFromIndex:1]] : [label hasPrefix:name]) return e;
     if (depth < 14 && [e respondsToSelector:@selector(accessibilityChildren)])
         for (id c in [e accessibilityChildren]) { id found = find(c, name, depth + 1); if (found) return found; }
     return nil;
@@ -278,10 +280,14 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
     }
     else if ([op isEqual:@"copied"]) say([NSString stringWithFormat:@"copied %@", [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString]]);
     else if ([op isEqual:@"cmd"]) key(arg, NSEventModifierFlagCommand);
-    else if ([op isEqual:@"move"]) mouse(NSEventTypeMouseMoved, xy[0].doubleValue, xy[1].doubleValue, 0);
+    else if ([op isEqual:@"move"]) {
+        over = NSMakePoint(xy[0].doubleValue, window().contentView.bounds.size.height - xy[1].doubleValue);
+        mouse(NSEventTypeMouseMoved, xy[0].doubleValue, xy[1].doubleValue, 0);
+    }
     else if ([op isEqual:@"press"]) mouse(NSEventTypeLeftMouseDown, xy[0].doubleValue, xy[1].doubleValue, 1);
     else if ([op isEqual:@"release"]) mouse(NSEventTypeLeftMouseUp, xy[0].doubleValue, xy[1].doubleValue, 1);
     else if ([op isEqual:@"ax"]) tree(window().contentView, 0);
+    else if ([op isEqual:@"where"]) say([NSString stringWithFormat:@"%@ at %.0f", arg, NSMaxY(window().frame) - NSMaxY([find(window().contentView, arg, 0) accessibilityFrame])]);
     else if ([op isEqual:@"in-view"]) {
         id e = find(window().contentView, arg, 0);
         say([NSString stringWithFormat:@"%@: in-view=%d", arg, e && NSContainsRect(NSInsetRect(window().frame, -1, -1), [e accessibilityFrame])]);

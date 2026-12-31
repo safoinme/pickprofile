@@ -452,6 +452,10 @@ pub fn Desk.reopen(mut d: Desk, id: u64, target: str, always: Option<RuleKey>) -
     d.recent[i].target = target.clone()
     d.recent[i].why = .Picked
     // `picked` sets it again when the rule moves along. A rule that was changed since is no longer its own.
+    // Opening it again in the same profile corrects nothing.
+    if always.is_none() && target == old.target {
+        return d.picked(id, target, .None)
+    }
     d.recent[i].made = .None
     if always.is_none() && old.made is .Some(key) {
         if (try load_rules(d.dir)) is .Ok(book) {

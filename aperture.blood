@@ -110,8 +110,11 @@ priv struct ApertureSpan {
 
 /// Where the line between wedge `j` and the one before it crosses a row of the dial, `up` above the edge.
 priv fn aperture_cut(j: u64, n: u64, up: f32) -> f32 {
+    // The line as drawn: it does not start in the middle of the flat edge.
     let deg = j.to_f32() * 180.0 / n.to_f32()
-    378.0 - up * (std.f32.cos(aperture_rad(deg)) / std.f32.sin(aperture_rad(deg))) * (377.0 / 284.0)
+    let (x0, y0) = aperture_pt(190.0, 122.0, deg)
+    let (x1, y1) = aperture_pt(366.0, 272.0, deg)
+    x0 + (x1 - x0) * (y0 - (APERTURE_BASE - up)) / (y0 - y1)
 }
 
 /// Strips that cover each wedge but for the places, the hub and the others' strips. A strip belongs to the

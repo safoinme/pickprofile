@@ -71,13 +71,16 @@ static void hp_set_handler(NSURL *app, void (^done)(void)) {
     NSWorkspace *space = NSWorkspace.sharedWorkspace;
     int round = hp_role_round;
     [space setDefaultApplicationAtURL:app toOpenURLsWithScheme:@"http" completionHandler:^(NSError *no) {
-        if (no) { dispatch_async(dispatch_get_main_queue(), done); return; }
-        // Someone cancelled and asked for something else meanwhile.
-        if (round != hp_role_round) return;
-        [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:app toOpenURLsWithScheme:@"https" completionHandler:^(NSError *also) {
-            (void)also;
-            dispatch_async(dispatch_get_main_queue(), done);
-        }];
+        // macOS answers on a thread of its own.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (no) { done(); return; }
+            // Someone cancelled and asked for something else meanwhile.
+            if (round != hp_role_round) return;
+            [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:app toOpenURLsWithScheme:@"https" completionHandler:^(NSError *also) {
+                (void)also;
+                dispatch_async(dispatch_get_main_queue(), done);
+            }];
+        });
     }];
 }
 static bool hp_login(void) { return SMAppService.mainAppService.status == SMAppServiceStatusEnabled; }
@@ -173,7 +176,8 @@ void hatpeg_install(void) {
                 (void)note;
                 int round = hp_role_round;
                 if (hp_role_asked) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                    if (hp_role_asked && round == hp_role_round) { hp_role_asked = false; hp_push(HP_ROLE_ANSWERED); }
+                    // The question about https can be open by now.
+                    if (hp_role_asked && round == hp_role_round && NSApp.active) { hp_role_asked = false; hp_push(HP_ROLE_ANSWERED); }
                 });
             }];
         [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp handler:^NSEvent *(NSEvent *e) {
@@ -339,9 +343,9 @@ int64_t hatpeg_link_holder(uint8_t *buf, size_t cap) {
 }
 
 static void hp_ask_role(NSURL *app) {
-    if (!app) { hp_push(HP_ROLE_ANSWERED); return; }
-    hp_role_asked = true;
     int round = ++hp_role_round;
+    hp_role_asked = app != nil;
+    if (!app) { hp_push(HP_ROLE_ANSWERED); return; }
     hatpeg_set_handler(app, ^{
         // An answer to an older question says nothing about this one.
         if (round != hp_role_round) return;
@@ -475,8 +479,12 @@ void hatpeg_no_shadow(const uint8_t *title, size_t len) {
 }
 
 // Above the menu bar, the Dock and windows that other apps keep on top. Menus and alerts still go over it.
+// Messages go over the picker and the panel.
 void hatpeg_on_top(const uint8_t *title, size_t len) {
-    @autoreleasepool { hp_window(title, len).level = NSStatusWindowLevel; }
+    @autoreleasepool {
+        NSWindow *window = hp_window(title, len);
+        window.level = NSStatusWindowLevel + ([window.title isEqualToString:@"Hatpeg notice"] ? 1 : 0);
+    }
 }
 
 // Whether ⌘ was down at the last click, even if it was let go since.

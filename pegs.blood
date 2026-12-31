@@ -179,7 +179,7 @@ fn pegs_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<Pa
         let mid = at.x + at.w / 2.0
         out.push(.Picture { at: ui.Rect.new(mid - HAT_W / 2.0, at.y - 4.0, HAT_W, HAT_H), picture: hat_picture(i, t) })
         if t.number is .Some(n) {
-            let ink = if paused { 0x806840u32 } else if t.availability is .Empty { 0x7A6443u32 } else { 0x1A1E1Du32 }
+            let ink = if paused { 0x755E3Au32 } else if t.availability is .Empty { 0x7A6443u32 } else { 0x1A1E1Du32 }
             out.push(.Words { at: ui.Rect.new(mid - 15.0, at.y + 45.7, 30.0, 30.0), text: "${n}", font: Type { pt: 18.4, weight: .Bold }, ink, align: .Center })
         }
         let y = at.y + 118.0

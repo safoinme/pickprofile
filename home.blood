@@ -209,6 +209,7 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
                 a.prefs.note = UNSAVED
             } else {
                 a.theme = theme
+                a.prefs.note = ""
             }
         }
         .Privacy => { a.prefs.privacy = !a.prefs.privacy }
@@ -271,6 +272,10 @@ priv fn App.run_errand(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
             match answer % 10i32 {
                 1i32 => if a.may_lose_links() { cmds.quit() }
                 2i32 => {
+                    // The picker would cover the settings.
+                    if a.picker.visible {
+                        a.press(.NotNow, mut cmds)
+                    }
                     a.home_update(.ShowSettings, mut cmds)
                     a.home_update(.Leave, mut cmds)
                 }
@@ -866,4 +871,4 @@ priv fn App.heir_name(a: App) -> str {
     "Safari"
 }
 
-priv const UNSAVED: str = "Not saved. Your disk may be full, or your settings file has a mistake."
+priv const UNSAVED: str = "Not saved. Disk full or settings file damaged."

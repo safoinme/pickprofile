@@ -309,17 +309,45 @@ fn App.window_height(a: App, plan: Plan) -> f32 {
     if plan.card.h + 12.0 > a.screen_height() { std.num.min(plan.size.h, a.screen_height()) } else { plan.size.h }
 }
 
-/// What of a picker that scrolls has gone past the top, so that the highlight of the arrow keys can be seen.
-priv fn App.scrolled(a: App, plan: Plan) -> f32 {
+/// How far a picker that is too high can scroll: to just below its card.
+priv fn App.most_scroll(a: App, plan: Plan) -> f32 {
     let h = a.window_height(plan)
-    let slots = a.places()
-    for i in 0u64..slots.len() {
-        let end = plan.places[i].y + plan.places[i].h + 12.0
-        if slots[i].profile.id() == a.picker.highlighted && end > h {
-            return std.num.min(end, plan.size.h) - h
+    if h < plan.size.h { std.num.max(0.0, plan.card.y + plan.card.h + 12.0 - h) } else { 0.0 }
+}
+
+/// How far to scroll so that what the keys are on can be seen, moving as little as possible. The first
+/// and last things bring the edge of the card along.
+pub fn App.revealed(a: App, plan: Plan) -> f32 {
+    let most = a.most_scroll(plan)
+    let h = a.window_height(plan)
+    let from: f32 = 0.0
+    let to: f32 = 0.0
+    match a.picker.stop {
+        .Address => {}
+        .LastGood | .ShowFile | .First { .. } | .All => {
+            from = plan.top.y - 12.0
+            to = plan.top.y + plan.top.h + 12.0
+        }
+        .Always | .Scope | .More | .NotNow => {
+            from = most
+            to = most + h
+        }
+        .Profiles => {
+            let slots = a.places()
+            let last: f32 = 0.0
+            for r in plan.places {
+                last = std.num.max(last, r.y)
+            }
+            for i in 0u64..slots.len() {
+                if slots[i].profile.id() == a.picker.highlighted {
+                    let r = plan.places[i]
+                    from = if r.y <= plan.places[0].y { 0.0 } else { r.y - 12.0 }
+                    to = if r.y >= last { most + h } else { r.y + r.h + 12.0 }
+                }
+            }
         }
     }
-    0.0
+    std.num.clamp(std.num.min(std.num.max(a.picker.scroll, to - h), from), 0.0, most)
 }
 
 /// Where everything goes for what there is to show now.
@@ -387,6 +415,21 @@ priv fn declare_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 44u32 }, cmd, .More)
 }
 
+/// The place whose tile or ground is at this point.
+priv fn Plan.at(plan: Plan, x: f32, y: f32) -> Option<u64> {
+    for i in 0u64..plan.places.len() {
+        if plan.places[i].contains(x, y) {
+            return .Some(i)
+        }
+    }
+    for g in plan.ground {
+        if g.at.contains(x, y) {
+            return .Some(g.place)
+        }
+    }
+    .None
+}
+
 pub fn draw_picker(a: App, mut v: ui.View<Msg>) {
     let .Some(front) = a.front() else { return }
     let .Some(link) = WebLink.parse(front.url) else { return }
@@ -398,13 +441,20 @@ pub fn draw_picker(a: App, mut v: ui.View<Msg>) {
         v.stack("picker", ui.Box.fixed(plan.size.w, h)) { mut v => draw_card(a, mut v, plan, front, link, p) }
         return
     }
-    let gone = a.scrolled(plan)
-    v.scroll("picker", ui.Box.fixed(plan.size.w, h)) { mut v =>
+    let most = a.most_scroll(plan)
+    let gone = std.num.min(a.picker.scroll, most)
+    v.stack("picker", ui.Box.fixed(plan.size.w, h)) { mut v =>
         // Held at its lower edge, so what is too much sticks out at the top.
         v.col("rest", ui.Box { w: .Fixed { pt: plan.size.w }, h: .Fixed { pt: plan.size.h - gone }, justify: .End }) { mut v =>
             v.stack("all", ui.Box.fixed(plan.size.w, plan.size.h)) { mut v => draw_card(a, mut v, plan, front, link, p) }
         }
     }
+    // The full address scrolls by itself.
+    let address = if a.picker.full { plan.top } else { ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
+    v.on_input_masked(ui.InputMask.of(.Wheel), { move e => match e.kind {
+        .Wheel { dy, .. } => if address.contains(e.x, e.y + gone) { .Pass } else { .Send(.Scroll { to: std.num.clamp(gone + dy, 0.0, most) }) }
+        _ => .Pass
+    } })
 }
 
 priv fn draw_card(a: App, mut v: ui.View<Msg>, plan: Plan, front: WaitingLink, link: WebLink, p: Palette) {
@@ -418,9 +468,14 @@ priv fn draw_card(a: App, mut v: ui.View<Msg>, plan: Plan, front: WaitingLink, l
         let g = plan.ground[k]
         if g.place < slots.len() && slots[g.place].opens() {
             let id = slots[g.place].profile.id()
-            place(mut v, "ground-${k}", g.at, .Start) { mut v =>
-                v.decorative()
-                v.on_click(.Pick { id: id.clone() })
+            v.col("ground-${k}-at", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: g.at.x, top: g.at.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.row("ground-${k}", ui.Box.fixed(g.at.w, g.at.h)) { mut v => v.decorative() }
+                // Not a click of its own: the hand can move into the next strip before it lets go.
+                v.on_input_masked(ui.InputMask.of(.Down).with(.Up), { move e => match e.kind {
+                    .Down { button: .Left, .. } => .Take
+                    .Up { button: .Left } => if plan.at(g.at.x + e.x, g.at.y + e.y) == .Some(g.place) { .Send(.Pick { id: id.clone() }) } else { .Take }
+                    _ => .Pass
+                } })
             }
         }
     }

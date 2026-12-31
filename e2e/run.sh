@@ -850,13 +850,34 @@ click figma.com
 wait 0.3
 info picker
 shot $SHOTS/$THEME-tall-light.png
+where figma.com
+hover =https://www
+where =https://www
+scroll 20
+wait 0.4
+where figma.com
+where =https://www
 $(for n in {1..13}; do echo "key right"; done)
 wait 0.3
 shot $SHOTS/$THEME-tall-end-light.png
 in-view Safari
+in-view Not now
+hover Safari
+scroll -900
+wait 0.3
+in-view figma.com
+key left
+wait 0.3
+in-view Harbour
+key tab
+wait 0.3
+in-view Always
+key right
 key enter
 S
-says "picker: visible=1"; says "on-screen=1"; says "Safari: in-view=1"
+says "picker: visible=1"; says "on-screen=1"; # The wheel over the address moves the address, not the picker.
+[ "$(grep -o ' at -*[0-9]*$' <<< "$OUT" | awk '{a[NR]=$2} END {print a[1]-a[3], a[2]-a[4]}')" = "0 20" ] || { echo "FAIL $NAME: the address did not scroll"; BAD=1; touch "$LOGS/failed"; }
+for n in Safari "Not now" figma.com Harbour Always; do says "$n: in-view=1"; done
 grep -q "^com.apple.Safari " "$BASE/opened.txt" && echo "ok   $NAME" || { echo "FAIL $NAME: the last profile did not open"; BAD=1; touch "$LOGS/failed"; }
 end
 }
@@ -1104,9 +1125,19 @@ wait 0.3
 link https://right.example.com/
 press 260 245
 release 260 245
+wait 0.3
+link https://near-left.example.com/
+press 296 283
+release 296 283
+wait 0.3
+link https://near-right.example.com/
+press 308 283
+release 310 276
 S
 opened "com.google.Chrome/Default https://left.example.com/
-com.google.Chrome/Profile 1 https://right.example.com/"
+com.google.Chrome/Profile 1 https://right.example.com/
+com.google.Chrome/Default https://near-left.example.com/
+com.google.Chrome/Profile 1 https://near-right.example.com/"
 end
 }
 

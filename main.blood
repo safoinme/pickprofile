@@ -147,6 +147,11 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
         let _ = r.send(mut a, 0u64, .Links, { mut a, move m, mut c => a.update(move m, mut c) })
         measure.advance_measure_frame()
         plan = measured(mut measure) { mut v => a.plan(mut v) }
+        if a.picker.reveal {
+            a.picker.reveal = false
+            a.picker.scroll = a.revealed(plan)
+            r.invalidate(0u64)
+        }
         a.picker.listed = measured(mut measure) { mut v => a.listed(mut v, plan.top.w) }
         if drawn != .Some((plan.clone(), a.theme, a.dark)) {
             let back: Vec<svg.Surface> = [(a.theme.theme().back)(plan, !a.dark).clone()]
