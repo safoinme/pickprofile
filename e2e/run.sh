@@ -1277,6 +1277,19 @@ named Google/Chrome
 end
 }
 
+scene_46() {
+begin "a link that comes as macOS ends the app is kept"; six
+again <<S
+link https://one.example.com/
+last https://two.example.com/
+wait 2
+S
+file_has waiting.json one.example.com; file_has waiting.json two.example.com
+grep -qx end <<< "$OUT" && { echo "FAIL $NAME: the app did not end"; BAD=1; touch "$LOGS/failed"; }
+opened ""
+end
+}
+
 # Not a check: "ONLY=speed e2e/run.sh" prints how long 30 pickers took to appear, fastest first.
 speed() {
 begin "speed"; six

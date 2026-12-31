@@ -23,6 +23,8 @@ pub enum Stop {
 @derive(Eq, Show)
 pub enum Msg {
     Mac { action: MacAction }
+    /// macOS ends the app: someone logs out, or another app asks.
+    Ending
     Panel { msg: PanelMsg }
     Home { msg: HomeMsg }
     /// ⌘ went down or up.
@@ -428,6 +430,10 @@ priv fn App.repair(mut a: App, why: AskWhy, id: str, into: str, mut cmds: ui.Cmd
                 a.notify("Could not save the rule. Your link opened anyway.", "Try again", .Repair { why: why.clone(), target: id.clone() }, mut cmds)
                 return
             }
+            // Someone changed the rule meanwhile.
+            if a.desk.last_change.is_none() {
+                return
+            }
             let one = match rule.key() { .Some(k) => a.opens_words(k, into), .None => "This rule now opens in ${into}" }
             let count: u64 = match a.desk.last_change { .Some(.Rules { rules }) => rules.len(), _ => 1u64 }
             a.notify(if count > 1u64 { "${count} rules now open in ${into}" } else { one }, "Undo", .Undo, mut cmds)
@@ -738,7 +744,16 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
                 // A link already on screen stays, with its highlight; new ones wait behind it.
                 if a.front() != front || !a.picker.visible {
                     a.ask(mut cmds)
+                } else {
+                    a.keep_front(front, mut cmds)
                 }
+            }
+        }
+        .Ending => {
+            // A link can come in the same moment.
+            a.handle(.Mac { action: .LinksCame }, mut cmds)
+            if a.may_lose_links() {
+                cmds.quit()
             }
         }
         .Home { msg: one } => a.home_update(one, mut cmds)

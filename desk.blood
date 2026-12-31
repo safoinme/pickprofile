@@ -166,7 +166,7 @@ pub fn Desk.refresh_profiles(mut d: Desk, now: i64) needs { std.sys.Fs, BrowserH
             d.keep_order = true
             d.report(.OrderNotSaved)
             // Keep the numbers already on screen; the file is left alone.
-            d.catalog = d.look(shown.profiles.view_of())
+            d.take_catalog(shown)
             return
         }
     }
@@ -177,15 +177,7 @@ pub fn Desk.refresh_profiles(mut d: Desk, now: i64) needs { std.sys.Fs, BrowserH
         d.report(.MovedAside { name: "profiles" })
     }
     let before = if newer { shown.clone() } else { file.value.clone() ?? shown.clone() }
-    d.catalog = d.look(before.profiles.view_of())
-    for s in before.profiles {
-        // Another profile now has the folder of a deleted one. Its links are not the new one's.
-        if s.deleted && d.catalog.find(s.id()) is .Some(slot) {
-            if slot.state is .Here {
-                d.retire(s.id())
-            }
-        }
-    }
+    d.take_catalog(before)
     if file.value != .Some(d.catalog.saved()) {
         d.save_catalog()
     } else {
@@ -193,9 +185,55 @@ pub fn Desk.refresh_profiles(mut d: Desk, now: i64) needs { std.sys.Fs, BrowserH
     }
 }
 
-/// Rules and the default that led to a deleted profile ask from now on, whatever takes its folder.
-priv fn Desk.retire(d: Desk, id: str) needs { std.sys.Fs } {
+priv fn Desk.take_catalog(mut d: Desk, before: SavedCatalog) needs { std.sys.Fs, BrowserHost } {
+    let reused = d.catalog.reused.clone()
+    for id in before.reused {
+        if !reused.contains(id) {
+            reused.push(id.clone())
+        }
+    }
+    d.catalog = d.look(before.profiles.view_of())
+    for s in before.profiles {
+        // Another profile now has the folder of a deleted one. Its links are not the new one's.
+        if s.deleted && !reused.contains(s.id()) && d.catalog.find(s.id()) is .Some(slot) {
+            if slot.state is .Here {
+                reused.push(s.id())
+            }
+        }
+    }
+    d.catalog.reused = move reused
+    d.retire_reused()
+}
+
+/// Rules and the default that led to a deleted profile ask from now on, whatever takes its folder. Where they
+/// cannot be changed yet, `decide` asks and this is tried again.
+priv fn Desk.retire_reused(mut d: Desk) needs { std.sys.Fs } {
+    let left: Vec<str> = []
+    for id in d.catalog.reused.clone() {
+        if !d.retire(id) {
+            left.push(id.clone())
+        }
+    }
+    d.catalog.reused = move left
+}
+
+priv fn Desk.retire(mut d: Desk, id: str) -> bool needs { std.sys.Fs } {
     let gone = "${id} (deleted)"
+    // Undo must not bring the old target back.
+    if d.last_change.clone() is .Some(change) {
+        d.last_change = .Some(match change {
+            .Rules { rules } => {
+                let next = rules.clone()
+                for i in 0u64..next.len() {
+                    if next[i].before == .Some(id.clone()) { next[i].before = .Some(gone.clone()) }
+                    if next[i].after == .Some(id.clone()) { next[i].after = .Some(gone.clone()) }
+                }
+                Change.Rules { rules: move next }
+            }
+            .Default { before, after } => Change.Default { before: if before == id { gone.clone() } else { before.clone() }, after: if after == id { gone.clone() } else { after.clone() } }
+        })
+    }
+    let done = false
     if (try load_rules(d.dir)) is .Ok(book) {
         let next = book.clone()
         for i in 0u64..next.rules.len() {
@@ -203,16 +241,15 @@ priv fn Desk.retire(d: Desk, id: str) needs { std.sys.Fs } {
                 next.rules[i].target = gone.clone()
             }
         }
-        if next != book {
-            let _saved: Option<()> = try save_rules(d.dir, next)
-        }
+        let saved: Option<()> = if next == book { .Some(()) } else { try save_rules(d.dir, next) }
+        done = saved.is_some()
     }
-    if load_settings(d.dir) is .Some(s) {
-        if s.default_target == id {
-            s.default_target = gone.clone()
-            let _saved: Option<()> = try save_settings(d.dir, s)
-        }
+    let .Some(s) = load_settings(d.dir) else { return false }
+    if s.default_target == id {
+        s.default_target = gone.clone()
+        return (try save_settings(d.dir, s)).is_ok() && done
     }
+    done
 }
 
 priv fn Desk.look(d: Desk, saved: [SavedProfile]) -> Catalog needs { std.sys.Fs, BrowserHost } {
@@ -287,10 +324,11 @@ pub fn Desk.reorder(mut d: Desk, id: str, to: u64) needs { std.sys.Fs } {
         return
     }
     for slot in d.catalog.slots {
-        if slot.state is .Gone {
-            d.retire(slot.profile.id())
+        if slot.state is .Gone && !d.catalog.reused.contains(slot.profile.id()) {
+            d.catalog.reused.push(slot.profile.id())
         }
     }
+    d.retire_reused()
     d.catalog = d.catalog.reorder(id, to)
     d.save_catalog()
 }
@@ -303,7 +341,7 @@ pub fn Desk.hide(mut d: Desk, id: str, hidden: bool) needs { std.sys.Fs } {
     slot.hidden = hidden
     if hidden { gone.push(move slot) } else { shown.push(move slot) }
     shown.append_move(move gone)
-    d.catalog = Catalog { slots: move shown }
+    d.catalog = Catalog { slots: move shown, reused: d.catalog.reused.clone() }
     d.save_catalog()
 }
 
@@ -415,18 +453,23 @@ priv fn target_of(c: Catalog, id: str) -> Result<BrowserProfile, SlotState> {
     }
 }
 
+/// Where a saved target leads, which is nowhere when it meant a profile whose folder another one has now.
+priv fn Desk.leads_to(d: Desk, id: str) -> Result<BrowserProfile, SlotState> {
+    if d.catalog.reused.contains(id) { .Err(.Gone) } else { target_of(d.catalog, id) }
+}
+
 /// Where a link goes and why. The windows show exactly this reason.
 pub fn Desk.decide(d: Desk, link: WebLink, app: Option<str>) -> Decision needs { std.sys.Fs } {
     let book = load_rules(d.dir) catch { RulesUnreadable { line } => return .Ask { why: .RulesUnreadable { line } } }
     if book.find(link, app) is .Some(rule) {
-        return match target_of(d.catalog, rule.target) {
+        return match d.leads_to(rule.target) {
             .Ok(profile) => .Open { profile, why: .Rule { rule: rule.clone() } }
             .Err(state) => .Ask { why: .RuleTarget { rule: rule.clone(), state } }
         }
     }
     let .Some(settings) = load_settings(d.dir) else { return .Ask { why: .SettingsUnreadable } }
     if !settings.default_target.is_empty() {
-        return match target_of(d.catalog, settings.default_target) {
+        return match d.leads_to(settings.default_target) {
             .Ok(profile) => .Open { profile, why: .Default }
             .Err(state) => .Ask { why: .DefaultTarget { state } }
         }
@@ -631,6 +674,7 @@ priv fn Desk.disown(mut d: Desk, rules: [RuleChange]) {
 pub fn Desk.use_last_good(mut d: Desk, now: i64) needs { std.sys.Fs, BrowserHost } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
     restore_rules(d.dir, now)?
     d.last_change = .None
+    d.retire_reused()
     d.open_covered(.None)
 }
 

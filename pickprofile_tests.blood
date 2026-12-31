@@ -643,6 +643,39 @@ test "a new profile in a deleted one's folder gets neither its name nor its link
     }
 }
 
+test "no detour brings a deleted profile's links to the one in its folder" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("pickprofile")?
+        let base = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = a_mac(base)?
+        let chrome = std.path.join(base, "Google/Chrome")
+        let rules = std.path.join(dir, "rules.json")
+        provide { BrowserHost.Stand(dir) } {
+            let d = Desk.start(dir, NOW)
+            d.save_rule(site("work.example", ""), WORK)?
+            std.sys.Fs.remove_tree(std.path.join(chrome, "Default"))?
+            d.refresh_profiles(NOW)
+            d.move_rules(WORK, LAB)?
+            // The rules cannot be read when the folder is taken again, not even after a restart.
+            chmod("000", rules)
+            add_profile(chrome, "Default")?
+            d.refresh_profiles(NOW)
+            let later = Desk.start(dir, NOW)
+            chmod("600", rules)
+            d.undo()?
+            later.receive(from("", "https://work.example/"), NOW)
+            assert Stand.opened() == []
+            // Nor do the last good rules lead there.
+            std.sys.write_text(std.path.join(dir, "rules-last-good.json"), "{\"rules\":[{\"pattern\":\"work.example\",\"target\":\"${WORK}\"}]}")?
+            std.sys.write_text(rules, "{")?
+            later.catalog.reused = [WORK.clone()]
+            later.use_last_good(NOW)?
+            assert Stand.opened() == [] && later.catalog.reused.is_empty()
+        }
+    }
+}
+
 test "correcting an old pick leaves a rule alone that was made again since" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("pickprofile")?

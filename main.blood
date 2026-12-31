@@ -274,6 +274,7 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
                 sh.on_close(.Home { msg: .CloseSetup })
                 sh.window_with(4u64, SETTINGS_TITLE, home_spec(a, SETTINGS_SIZE, a.prefs.visible))
                 sh.on_close(.Home { msg: .CloseSettings })
+                sh.on_quit(.Ending)
             },
             { id, a, mut v => match id { 0u64 => draw_picker(a, mut v), 1u64 => draw_notice(a, mut v), 2u64 => draw_panel(a, mut v), 3u64 => draw_setup(a, mut v), _ => draw_settings(a, mut v) } },
             { mut a, move m, mut c => a.update(move m, mut c) },

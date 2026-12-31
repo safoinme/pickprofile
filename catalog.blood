@@ -36,6 +36,8 @@ pub fn Slot.opens(slot: Slot) -> bool {
 @derive(Eq, Show)
 pub struct Catalog {
     pub slots: Vec<Slot> = []
+    /// Folders of deleted profiles that rules may still name, though another profile has them now.
+    reused: Vec<str> = []
 }
 
 priv fn holds(slots: [Slot], id: str) -> bool {
@@ -216,7 +218,7 @@ pub fn Catalog.reorder(c: Catalog, id: str, to: u64) -> Catalog {
         next.push(move moved)
     }
     next.append_move(move hidden)
-    Catalog { slots: move next }
+    Catalog { slots: move next, reused: c.reused.clone() }
 }
 
 fn Catalog.saved(c: Catalog) -> SavedCatalog {
@@ -225,5 +227,5 @@ fn Catalog.saved(c: Catalog) -> SavedCatalog {
         let p = slot.profile
         out.push(SavedProfile { browser_id: p.browser.id.clone(), browser: p.browser.name.clone(), directory: p.directory.clone(), name: p.name.clone(), hidden: slot.hidden, deleted: slot.deleted, fresh: slot.fresh, unnamed: slot.unnamed, asked: slot.asked, given: slot.given })
     }
-    SavedCatalog { profiles: move out }
+    SavedCatalog { profiles: move out, reused: c.reused.clone() }
 }

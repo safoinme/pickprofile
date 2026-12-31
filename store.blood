@@ -121,6 +121,7 @@ fn SavedProfile.id(s: SavedProfile) -> str {
 @derive(Eq, Show, std.Json)
 priv struct SavedCatalog {
     profiles: Vec<SavedProfile>
+    reused: Vec<str> = []
 }
 
 @derive(Eq, Show, std.Json)

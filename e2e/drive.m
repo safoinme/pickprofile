@@ -219,6 +219,8 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
         mouse(NSEventTypeMouseMoved, NSMidX(r), window().contentView.bounds.size.height - NSMidY(r), 0);
     }
     else if ([op isEqual:@"crash"]) kill(getpid(), SIGKILL);
+    // A link and the end of the app at once, as when someone logs out.
+    else if ([op isEqual:@"last"]) { send_link(arg); [NSApp terminate:nil]; }
     else if ([op isEqual:@"speed"]) {
         // From a link to a visible picker. Printed, not judged: the Mac may be busy.
         static double from;

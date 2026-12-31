@@ -55,6 +55,7 @@ pub struct Prefs {
 pub enum HomeMsg {
     CloseSetup
     CloseSettings
+    KeepInstalled
     ShowSettings
     KeepAnyway
     TakeLinks
@@ -140,6 +141,11 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
             a.prefs.drag = .None
             a.prefs.naming = ""
             a.desk.seen()
+        }
+        .KeepInstalled => {
+            a.prefs.page = .Main
+            a.prefs.erase = false
+            a.home_update(.CloseSettings, mut cmds)
         }
         .ShowSettings => {
             a.desk.refresh_profiles(now_seconds())
@@ -280,7 +286,7 @@ priv fn App.place_after(a: App, from: u64, by: i64) -> u64 {
 }
 
 /// Before quitting: true, unless links cannot be saved and the person wants to keep them.
-priv fn App.may_lose_links(mut a: App) -> bool needs { std.sys.Fs, MacSys } {
+fn App.may_lose_links(mut a: App) -> bool needs { std.sys.Fs, MacSys } {
     a.desk.kept() || MacSys.confirm_loss(a.desk.waiting.len().to_i32()) == 1i32
 }
 
@@ -852,7 +858,7 @@ priv fn leaving_page(a: App, mut v: ui.View<Msg>, n: Pen) {
         v.row("buttons", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: 46.0 }, align: .Center }) { mut v =>
             big_button(mut v, "quit", "Quit and show in Finder", n, true, .Home { msg: .LeaveNow })
             space(mut v, "s", 10.0)
-            big_button(mut v, "keep", "Keep it installed", n, false, .Home { msg: .CloseSettings })
+            big_button(mut v, "keep", "Keep it installed", n, false, .Home { msg: .KeepInstalled })
         }
         return
     }
