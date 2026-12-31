@@ -262,7 +262,7 @@ fn print_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<P
             out.push(.Block { at: c, fill: .Some(p.soft), line: .Some(p.quiet), width: 1.5, radius: 0.0 })
         }
 
-        let hat_h = std.num.max(56.0, std.num.min(94.0, c.h - pad - 22.0 - lh * longest.to_f32() - 6.0 - top))
+        let hat_h = std.num.max(38.0, std.num.min(94.0, c.h - pad - 22.0 - lh * longest.to_f32() - 6.0 - top))
         let s = hat_h * 120.0 / 88.0 / 120.0
         let hx = c.x + c.w - 18.0 - 120.0 * s
         let hy = c.y + top

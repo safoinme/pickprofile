@@ -202,6 +202,10 @@ fn card_back(plan: Plan, light: bool, fill: str, radius: f32) -> svg.Surface {
     out
 }
 
+/// Which of six marks the profile at place `i` has, for rows of four, five or six: equal ones never stand
+/// next to or above each other. A profile keeps its mark however many there are.
+fn mark_at(i: u64) -> u64 { (i + 3u64 * (i / 6u64)) % 6u64 }
+
 /// The small lock on a profile whose folder is closed.
 fn lock_picture(disc: str, sign: str, rim: str, size: f32) -> svg.Surface {
     layer("<circle cx='11' cy='11' r='10.7' fill='${rim}'/><circle cx='11' cy='11' r='9.8' fill='${disc}'/><path d='M7.8 10V7.8A3.2 3.2 0 0 1 14.2 7.8V10' fill='none' stroke='${sign}' stroke-width='1.7'/><rect x='6.2' y='9.6' width='9.6' height='7' rx='1.7' fill='${sign}'/>", 0.0, 0.0, 22.0, 22.0, size, size)

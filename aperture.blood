@@ -11,7 +11,7 @@ priv const APERTURE_BOTTOM: f32 = 120.0
 priv const APERTURE_BASE: f32 = 285.0
 // The bar holds the address and the footer: 11 above the address, 103 down to the bottom edge.
 priv const APERTURE_BAR: f32 = 103.0
-priv const APERTURE_BAND: f32 = 12.0
+priv const APERTURE_BAND: f32 = 6.0
 
 priv const APERTURE_LIST_W: f32 = 600.0
 priv const APERTURE_LIST_SIDE: f32 = 80.0
@@ -97,12 +97,10 @@ priv fn aperture_spot(n: u64, i: u64) -> (f32, f32, f32, f32) {
     (x, y, x - side * inward, y + down)
 }
 
-/// All of a profile's tile: disc, name, browser and number, from the card's corner.
+/// The disc, from the card's corner. Name and number can reach over a line, so they belong to the wedge below them.
 priv fn aperture_cell(n: u64, i: u64) -> ui.Rect {
-    let (x, y, nx, ny) = aperture_spot(n, i)
-    let left = std.num.min(x - 56.0, nx - 16.0)
-    let top = y - 30.0
-    ui.Rect.new(left, top, std.num.max(x + 56.0, nx + 16.0) - left, std.num.max(y + 68.0, ny + 15.0) - top)
+    let (x, y, _, _) = aperture_spot(n, i)
+    ui.Rect.new(x - 23.0, y - 23.0, 46.0, 46.0)
 }
 
 priv struct ApertureSpan {

@@ -117,10 +117,6 @@ fn keys_pictures(light: bool) -> Vec<svg.Surface> {
     out
 }
 
-/// The second six start further on, so equal marks do not stand next to or above each other, whether the
-/// rows hold four, five or six. A profile keeps its mark however many there are.
-priv fn keys_shape_at(i: u64) -> u64 { if i < 6u64 { i } else { (i + 3u64) % 6u64 } }
-
 /// A square with each corner round or nearly straight.
 priv fn keys_shape(shape: u64, x: f32, y: f32, s: f32) -> str {
     let (a, b, c, d) = match shape {
@@ -195,7 +191,7 @@ fn keys_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<Pa
         let down = if t.highlighted { KEYS_TRAVEL } else if t.hovered { KEYS_HOVER } else { 0.0 }
         keys_cap_paint(mut out, at, KEYS_CAP_H, KEYS_TRAVEL, down, 9.0, light, t.hovered && !t.highlighted, t.highlighted)
         let top = at.y + down
-        let shape = keys_shape_at(i)
+        let shape = mark_at(i)
         out.push(.Picture { at: ui.Rect.new(at.x + 12.0, top + 13.0, 36.0, 36.0), picture: (if t.highlighted { KEYS_MARKS_DOWN } else { KEYS_MARKS }) + shape })
         keys_words(mut out, ui.Rect.new(at.x + 12.0, top + 13.0, 36.0, 36.0), t.letter.clone(), Type { pt: 19.0, weight: .Bold }, keys_mark_ink(light, t.highlighted, shape), .Center)
         if t.number is .Some(n) {
@@ -277,10 +273,13 @@ fn keys_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
         }
         let down = if t.highlighted { KEYS_SMALL_TRAVEL } else if t.hovered { 2.0 } else { 0.0 }
         keys_cap_paint(mut out, at, KEYS_SMALL_CAP, KEYS_SMALL_TRAVEL, down, 7.0, light, t.hovered && !t.highlighted, t.highlighted)
-        let shape = keys_shape_at(i)
+        let shape = mark_at(i)
         let mark = ui.Rect.new(at.x + 8.0, at.y + down + 13.0, 22.0, 22.0)
         out.push(.Picture { at: mark, picture: (if t.highlighted { KEYS_MARKS_DOWN } else { KEYS_MARKS }) + shape })
         keys_words(mut out, mark, t.letter.clone(), Type { pt: 12.0, weight: .Bold }, keys_mark_ink(light, t.highlighted, shape), .Center)
+        if t.availability is .Blocked {
+            out.push(.Picture { at: ui.Rect.new(mark.x + 13.0, mark.y + 13.0, 15.0, 15.0), picture: KEYS_LOCK })
+        }
         if t.number is .Some(k) {
             keys_words(mut out, ui.Rect.new(at.x + at.w - 31.0, at.y + down + 14.0, 24.0, 20.0), "${k}", Type { pt: 15.0 }, keys_ink(light, t.highlighted), .End)
         }
@@ -288,7 +287,7 @@ fn keys_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
     // Last, so a neighbour's key does not cover the name.
     for i in 0u64..n {
         for line in tiles[i].lines {
-            out.push(.Plate { at: ui.Rect.new(cells[i].x - 40.0, cells[i].y + 58.0, cells[i].w + 80.0, 20.0), text: line.clone(), font: Type { pt: 12.0, weight: .Semibold }, ink: p.on_accent, fill: p.accent, radius: 7.0 })
+            out.push(.Plate { at: ui.Rect.new(cells[i].x - 40.0, cells[i].y + 44.0, cells[i].w + 80.0, 20.0), text: line.clone(), font: Type { pt: 12.0, weight: .Semibold }, ink: p.on_accent, fill: p.accent, radius: 7.0 })
         }
     }
     out
@@ -314,7 +313,7 @@ fn keys_strip_pictures(light: bool) -> Vec<svg.Surface> {
 
 fn keys_mark(at: Option<u64>) -> u64 {
     match at {
-        .Some(i) => KEYS_ROUND + keys_shape_at(i)
+        .Some(i) => KEYS_ROUND + mark_at(i)
         .None => KEYS_ROUND_GONE
     }
 }

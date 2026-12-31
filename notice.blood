@@ -53,9 +53,9 @@ pub fn draw_notice(a: App, mut v: ui.View<Msg>) {
     let p = a.palette()
     let body = Type { pt: 14.0 }
     let words = ink(mut v, body, p.text)
-    let bold = ink(mut v, Type { pt: 14.0, weight: .Semibold }, p.on_mark)
+    let bold = ink(mut v, Type { pt: 14.0, weight: .Semibold }, p.on_accent)
     let card = v.style(ui.Style { bg: .Some(rgb(p.card)), border: .Some(rgb(p.soft)), border_w: 1.0, corners: .Squircle, radius: 16.0, pad: ui.Insets { left: 18.0, right: 10.0, top: 0.0, bottom: 0.0 } })
-    let press = v.style(ui.Style { bg: .Some(rgb(p.mark)), corners: .Squircle, radius: 9.0, pad: ui.Insets.xy(12.0, 0.0) })
+    let press = v.style(ui.Style { bg: .Some(rgb(p.accent)), corners: .Squircle, radius: 9.0, pad: ui.Insets.xy(12.0, 0.0) })
     v.stack("notice", ui.Box.fixed(NOTICE_SIZE.w, NOTICE_SIZE.h)) { mut v =>
         place(mut v, "line", ui.Rect.new(4.0, 6.0, NOTICE_SIZE.w - 8.0, 48.0), .Center) { mut v =>
             v.row("card", ui.Box { w: .Hug, h: .Fixed { pt: 48.0 }, gap: 16.0, align: .Center, style: card }) { mut v =>

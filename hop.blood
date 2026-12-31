@@ -69,10 +69,12 @@ priv const HOP_SWUNG: u64 = 7
 priv const HOP_GONE: u64 = 13
 priv const HOP_LOCK: u64 = 14
 priv const HOP_HOP: u64 = 15
-priv const HOP_SDOOR: u64 = 16
-priv const HOP_SGONE: u64 = 22
-priv const HOP_SHOP: u64 = 23
-priv const HOP_MARKS: u64 = 24
+/// A browser without profiles has a diamond for a letter when its door is the pointed one: shut, then open.
+priv const HOP_GEM: u64 = 16
+priv const HOP_SDOOR: u64 = 18
+priv const HOP_SGONE: u64 = 24
+priv const HOP_SHOP: u64 = 25
+priv const HOP_MARKS: u64 = 26
 
 /// The second six start one door further on, so equal doors do not stand above each other.
 priv fn hop_shape_at(i: u64) -> u64 { (i + i / 6u64) % 6u64 }
@@ -89,7 +91,7 @@ priv fn hop_colours(s: u64) -> (str, str, u32) {
     }
 }
 
-/// Doors from one browser share a top: round, square, pointed. The last has no letter, a diamond instead.
+/// Doors from one browser share a top: round, square, pointed. The last is for one without profiles in the design.
 priv fn hop_kind(s: u64) -> u64 { if s < 3u64 { 0u64 } else if s < 5u64 { 1u64 } else { 2u64 } }
 
 priv fn hop_top(s: u64) -> str {
@@ -127,25 +129,24 @@ priv fn hop_ring(s: u64) -> str {
 }
 
 /// A door on its own: the shape, an inner line and the knob. Without `big` (small pictures) a lettered door has neither.
-priv fn hop_door_body(s: u64, big: bool) -> str {
+priv fn hop_door_body(s: u64, big: bool, gem: bool) -> str {
     let (face, ink, _letter) = hop_colours(s)
     let d = hop_top(s)
     let inner = if big || s == 5u64 { "<path d='${d}' fill='none' ${hop_ring(s)} stroke-width='1.5' transform='translate(.75 .75) scale(.969 .975)'/>" } else { "" }
-    let diamond = if s == 5u64 { "<path d='M24 17l5.500 12-5.500 12-5.500-12z' fill='${ink}'/>" } else { "" }
+    let diamond = if gem && s == 5u64 { "<path d='M24 17l5.500 12-5.500 12-5.500-12z' fill='${ink}'/>" } else { "" }
     let knob = if big { "<circle cx='40.5' cy='46.5' r='2.3' fill='${ink}' opacity='.9'/>" } else { "" }
     "<path d='${d}' fill='${face}'/>${inner}${diamond}${knob}"
 }
 
 priv fn hop_plain(s: u64) -> svg.Surface {
-    layer(hop_door_body(s, true), 0.0, 0.0, 48.0, 60.0, 52.0, 65.0)
+    layer(hop_door_body(s, true, false), 0.0, 0.0, 48.0, 60.0, 52.0, 65.0)
 }
 
 /// The leaf turned open a crack, with the dark (or, in the dark, light) opening behind it.
 priv fn hop_swung(s: u64, light: bool) -> svg.Surface {
     let (face, ink, _letter) = hop_colours(s)
     let way = if light { "#16191F" } else { "#FFFFFF" }
-    let diamond = if s == 5u64 { "<path d='M19.33 17.65L23.49 29.06L19.33 40.45L15.07 29.04Z' fill='${ink}'/>" } else { "" }
-    layer("<path d='${hop_top(s)}' fill='${way}'/><path d='${hop_leaf(s)}' fill='${face}'/><path d='${hop_leaf_in(s)}' fill='none' ${hop_ring(s)} stroke-width='1.5'/>${diamond}<ellipse cx='31.5' cy='45.1' rx='1.9' ry='2.1' fill='${ink}' opacity='.9'/>", 0.0, 0.0, 48.0, 60.0, 52.0, 65.0)
+    layer("<path d='${hop_top(s)}' fill='${way}'/><path d='${hop_leaf(s)}' fill='${face}'/><path d='${hop_leaf_in(s)}' fill='none' ${hop_ring(s)} stroke-width='1.5'/><ellipse cx='31.5' cy='45.1' rx='1.9' ry='2.1' fill='${ink}' opacity='.9'/>", 0.0, 0.0, 48.0, 60.0, 52.0, 65.0)
 }
 
 priv fn hop_dashed(light: bool, w: f32, h: f32) -> svg.Surface {
@@ -171,6 +172,8 @@ fn hop_pictures(light: bool) -> Vec<svg.Surface> {
     out.push(hop_dashed(light, 52.0, 65.0))
     out.push(hop_lock(light))
     out.push(hop_figure(36.8, 46.0))
+    out.push(layer("<path d='M24 17l5.500 12-5.500 12-5.500-12z' fill='#16191F'/>", 0.0, 0.0, 48.0, 60.0, 52.0, 65.0))
+    out.push(layer("<path d='M19.33 17.65L23.49 29.06L19.33 40.45L15.07 29.04Z' fill='#16191F'/>", 0.0, 0.0, 48.0, 60.0, 52.0, 65.0))
     out
 }
 
@@ -214,7 +217,9 @@ priv fn hop_tile(mut out: Vec<Paint>, at: ui.Rect, t: TileView, i: u64, paused: 
     if on {
         out.push(.Picture { at: ui.Rect.new(door.x - 38.0 * k, at.y + door_y + 20.0 * k, 36.8 * k, 46.0 * k), picture: HOP_HOP })
     }
-    if !gone && shape != 5u64 {
+    if !gone && shape == 5u64 && t.badge.is_empty() {
+        out.push(.Picture { at: door, picture: HOP_GEM + (if on { 1u64 } else { 0u64 }) })
+    } else if !gone {
         let cx = if on { door.x + 20.9 * k } else { mid }
         let cy = at.y + door_y + 29.5 * k
         out.push(.Words { at: ui.Rect.new(cx - 20.0, cy - 16.0, 40.0, 32.0), text: t.letter.clone(), font: Type { pt: (if on { 27.0 } else { 29.0 }) * k, weight: .Bold }, ink: letter, align: .Center })
@@ -223,10 +228,10 @@ priv fn hop_tile(mut out: Vec<Paint>, at: ui.Rect, t: TileView, i: u64, paused: 
     if t.number is .Some(n) {
         let key = ui.Rect.new(mid + 34.0 * k, at.y + door_y, chip, chip)
         let dim = paused || gone
-        let fill: Option<u32> = if on { .Some(p.mark) } else if dim { .None } else { .Some(p.soft) }
-        let edge: Option<u32> = if dim && !on { .Some(hop_line(p)) } else { .None }
+        let fill: Option<u32> = if on && !paused { .Some(p.mark) } else if dim { .None } else { .Some(p.soft) }
+        let edge: Option<u32> = if on && paused { .Some(p.text) } else if dim { .Some(hop_line(p)) } else { .None }
         out.push(.Block { at: key, fill, line: edge, width: 1.0, radius: 7.0 })
-        let ink = if on { p.on_mark } else if dim { p.quiet } else { p.text }
+        let ink = if dim { p.quiet } else if on { p.on_mark } else { p.text }
         out.push(.Words { at: key, text: "${n}", font: Type { pt: 13.0 * k, weight: .Bold }, ink, align: .Center })
     }
 
@@ -279,6 +284,9 @@ priv fn hop_small(mut out: Vec<Paint>, at: ui.Rect, t: TileView, i: u64, p: Pale
     out.push(.Picture { at: door, picture: if gone { HOP_SGONE } else { HOP_SDOOR + hop_shape_at(i) } })
     let key = ui.Rect.new(cx - 13.0, at.y + 45.5, 26.0, 18.0)
     let on = t.highlighted && !gone
+    if t.availability is .Blocked {
+        out.push(.Picture { at: ui.Rect.new(door.x + 17.0, door.y + 21.0, 15.0, 15.0), picture: HOP_LOCK })
+    }
     if on {
         out.push(.Picture { at: ui.Rect.new(door.x - 17.0, at.y + 16.5, 20.0, 25.0), picture: HOP_SHOP })
         out.push(.Block { at: key, fill: .Some(p.mark), line: .None, width: 0.0, radius: 6.0 })
@@ -291,7 +299,7 @@ priv fn hop_small(mut out: Vec<Paint>, at: ui.Rect, t: TileView, i: u64, p: Pale
 fn hop_strip_pictures(light: bool) -> Vec<svg.Surface> {
     let out: Vec<svg.Surface> = []
     for s in 0u64..6u64 {
-        out.push(layer(hop_door_body(s, true), 0.0, 0.0, 48.0, 60.0, 26.9, 33.6))
+        out.push(layer(hop_door_body(s, true, true), 0.0, 0.0, 48.0, 60.0, 26.9, 33.6))
     }
     out.push(hop_dashed(light, 26.9, 33.6))
     out.push(hop_figure(20.0, 25.0))
@@ -304,7 +312,7 @@ fn hop_strip_pictures(light: bool) -> Vec<svg.Surface> {
 
 /// A door 19 high in the 38 by 34.6 box of a mark. The letter is the host's.
 priv fn hop_small_door(s: u64) -> svg.Surface {
-    layer(hop_door_body(s, false), -36.0, -24.63, 120.0, 109.26, 38.0, 34.6)
+    layer(hop_door_body(s, false, true), -36.0, -24.63, 120.0, 109.26, 38.0, 34.6)
 }
 
 fn hop_mark(at: Option<u64>) -> u64 {

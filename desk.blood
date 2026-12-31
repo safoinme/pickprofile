@@ -295,11 +295,11 @@ priv fn save_settings(dir: str, s: Settings) needs { std.sys.Fs } fails { std.sy
     save_file(std.path.join(dir, "settings.json"), std.json.encode(s))?
 }
 
-/// Changes one setting and keeps the rest. Settings that cannot be read are left alone.
-pub fn Desk.change_settings(mut d: Desk, change: |mut Settings| -> ()) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let .Some(s) = load_settings(d.dir) else { return }
+/// Changes one setting and keeps the rest. Settings that cannot be read are left alone. Says whether it was saved.
+pub fn Desk.change_settings(mut d: Desk, change: |mut Settings| -> ()) -> bool needs { std.sys.Fs } {
+    let .Some(s) = load_settings(d.dir) else { return false }
     change(mut s)
-    save_settings(d.dir, s)?
+    (try save_settings(d.dir, s)).is_ok()
 }
 
 /// The person saw the new profiles in settings.
@@ -451,6 +451,8 @@ pub fn Desk.reopen(mut d: Desk, id: u64, target: str, always: Option<RuleKey>) -
     let old = d.recent[i].clone()
     d.recent[i].target = target.clone()
     d.recent[i].why = .Picked
+    // `picked` sets it again when the rule moves along. A rule that was changed since is no longer its own.
+    d.recent[i].made = .None
     if always.is_none() && old.made is .Some(key) {
         if (try load_rules(d.dir)) is .Ok(book) {
             if book.target(key) == .Some(old.target.clone()) {

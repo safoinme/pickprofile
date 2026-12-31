@@ -88,9 +88,6 @@ fn field_pictures(light: bool) -> Vec<svg.Surface> {
     out
 }
 
-/// The second six start one shape further on, so equal ones do not stand above each other.
-priv fn field_shape(i: u64) -> u64 { (i + i / 6u64) % 6u64 }
-
 // The hills. Each is a run of low rolling humps, the dark one behind the light one, thinning to nothing
 // at the corners. One function gives their height, so the dog can sit on them.
 priv const FIELD_TAPER: f32 = 90.0
@@ -231,7 +228,7 @@ fn field_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<P
             out.push(.Block { at, fill: .Some(p.soft), line: .None, width: 0.0, radius: 14.0 })
         }
         let ink = if on { p.on_mark } else { p.text }
-        let shape = field_shape(i)
+        let shape = mark_at(i)
         let face = ui.Rect.new(x, at.y + FIELD_PAD, 44.0, 40.0)
         out.push(.Picture { at: face, picture: FIELD_TILES + shape })
         out.push(.Words { at: face, text: t.letter.clone(), font: Type { pt: if shape == 5u64 { 17.0 } else { 20.0 }, weight: .Bold }, ink: FIELD_INK, align: .Center })
@@ -286,7 +283,7 @@ fn field_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
         } else if t.hovered {
             out.push(.Block { at: ui.Rect.new(mid - 35.0, at.y + 1.0, 70.0, 44.0), fill: .Some(p.soft), line: .None, width: 0.0, radius: 11.0 })
         }
-        let shape = if empty { 6u64 } else { field_shape(i) }
+        let shape = if empty { 6u64 } else { mark_at(i) }
         let face = ui.Rect.new(mid - 28.0, at.y + 5.0, 38.0, 34.6)
         out.push(.Picture { at: face, picture: FIELD_MARKS + shape })
         if !empty {
@@ -320,7 +317,7 @@ fn field_strip_pictures(light: bool) -> Vec<svg.Surface> {
 
 fn field_mark(at: Option<u64>) -> u64 {
     match at {
-        .Some(i) => FIELD_MARKS + field_shape(i)
+        .Some(i) => FIELD_MARKS + mark_at(i)
         .None => FIELD_MARKS + 6u64
     }
 }

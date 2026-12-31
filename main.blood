@@ -4,10 +4,11 @@ priv fn picker_spec(a: App, plan: Plan) -> ui.app.WindowSpec {
     let x = a.picker.place.x - plan.size.w / 2.0
     // A long address must not push the buttons off the screen.
     let top = std.num.max(a.picker.place.y, a.picker.floor + plan.card.h + 12.0)
-    let y = top + plan.card.y - plan.size.h
+    let h = a.window_height(plan)
+    let y = if h < plan.size.h { a.picker.floor } else { top + plan.card.y - h }
     ui.app.WindowSpec {
         kind: ui.app.WindowKind.FloatingPanel {
-            size: plan.size
+            size: ui.Size { w: plan.size.w, h }
             origin: .Some(ui.app.Point { x, y })
             focus: .NonActivating
             close: .Hide
@@ -123,7 +124,10 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
     a.contrast = MacSys.more_contrast() == 1i32
     let title = std.bytes.of_str(PICKER_TITLE)
     MacSys.no_shadow(title.view_of())
-    MacSys.on_top(title.view_of())
+    for w in [PICKER_TITLE, PANEL_TITLE, NOTICE_TITLE] {
+        let name = std.bytes.of_str(w)
+        MacSys.on_top(name.view_of())
+    }
     let small = std.bytes.of_str(PANEL_TITLE)
     MacSys.no_shadow(small.view_of())
 
@@ -206,7 +210,8 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
             fit_window(SETUP_TITLE, home.size)
             r.invalidate(3u64)
         }
-        let state = if !a.role { 2i32 } else if (a.desk.waiting.filter { w => w.later }).is_empty() { 0i32 } else { 1i32 }
+        let kept = !(a.desk.waiting.filter { w => w.later }).is_empty()
+        let state = if kept && a.some_role { 1i32 } else if !a.role { 2i32 } else { 0i32 }
         if state != icon {
             MacSys.set_icon(state)
             icon = state

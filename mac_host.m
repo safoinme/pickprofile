@@ -69,8 +69,11 @@ static NSURL *hp_handler(NSString *scheme) {
 }
 static void hp_set_handler(NSURL *app, void (^done)(void)) {
     NSWorkspace *space = NSWorkspace.sharedWorkspace;
+    int round = hp_role_round;
     [space setDefaultApplicationAtURL:app toOpenURLsWithScheme:@"http" completionHandler:^(NSError *no) {
         if (no) { dispatch_async(dispatch_get_main_queue(), done); return; }
+        // Someone cancelled and asked for something else meanwhile.
+        if (round != hp_role_round) return;
         [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:app toOpenURLsWithScheme:@"https" completionHandler:^(NSError *also) {
             (void)also;
             dispatch_async(dispatch_get_main_queue(), done);
@@ -95,6 +98,7 @@ static NSURL *hp_folder(NSURL *at, NSString *message) {
     open.directoryURL = at;
     open.message = message;
     open.prompt = @"Allow Access";
+    open.level = NSPopUpMenuWindowLevel;
     [NSApp activateIgnoringOtherApps:YES];
     return [open runModal] == NSModalResponseOK ? open.URL : nil;
 }
@@ -207,7 +211,7 @@ void hatpeg_install_menu_bar(void) {
     }
 }
 
-// The hat in the menu bar: 0 plain, 1 with a dot for links not opened, 2 crossed out when links do not come here.
+// The hat in the menu bar: 0 plain, 1 with a dot for links not opened, 2 crossed out when not all links come here.
 void hatpeg_set_icon(int32_t state) {
     @autoreleasepool {
         NSString *cut = @[@"", @"<circle cx='15' cy='3.2' r='3.9' fill='#000'/>", @"<path d='M2.5 1 15.5 15.5' stroke='#000' stroke-width='4' stroke-linecap='round'/>"][state];
@@ -215,7 +219,7 @@ void hatpeg_set_icon(int32_t state) {
         NSString *svg = [NSString stringWithFormat:@"<svg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 -1 18 18'><mask id='m' maskUnits='userSpaceOnUse' x='0' y='-1' width='18' height='18'><rect y='-1' width='18' height='18' fill='#fff'/>%@</mask><g mask='url(#m)'><g transform='translate(.2 2) scale(.1465)'><path fill-rule='evenodd' d='M29.5 50C30.6 34 32.6 18 36 8C39-2 50-3 60 3C70-3 81-2 84 8C87.4 18 89.4 34 90.5 50C73 54.5 47 54.5 29.5 50ZM60 17A12 12 0 1 0 60.01 17ZM29 58.5C46 63 74 63 91 58.5C102 57.5 110 56.5 115 57C121 58 121 64 116 67C103 76 82 80 60 80S17 76 4 67C-1 64-1 58 5 57C10 56.5 18 57.5 29 58.5Z'/></g></g>%@</svg>", cut, top];
         NSImage *image = [[NSImage alloc] initWithData:[svg dataUsingEncoding:NSUTF8StringEncoding]];
         image.template = YES;
-        NSString *label = @[@"Hatpeg", @"Hatpeg, links not opened", @"Hatpeg, not in use"][state];
+        NSString *label = @[@"Hatpeg", @"Hatpeg, links not opened", @"Hatpeg, links open in another app"][state];
         image.accessibilityDescription = label;
         hp_host.item.button.image = image;
         hp_host.item.button.toolTip = label;
@@ -314,8 +318,9 @@ static BOOL hp_is(NSURL *app, NSString *own) {
 }
 static BOOL hp_is_me(NSURL *app) { return hp_is(app, NSBundle.mainBundle.bundleIdentifier); }
 
+// How many of http and https that app opens.
 int32_t hatpeg_opens_links(const uint8_t *id, size_t len) {
-    @autoreleasepool { return hp_is(hatpeg_handler(@"http"), hp_text(id, len)) && hp_is(hatpeg_handler(@"https"), hp_text(id, len)) ? 1 : 0; }
+    @autoreleasepool { return hp_is(hatpeg_handler(@"http"), hp_text(id, len)) + hp_is(hatpeg_handler(@"https"), hp_text(id, len)); }
 }
 
 // How many of http and https come here.
@@ -337,7 +342,12 @@ static void hp_ask_role(NSURL *app) {
     if (!app) { hp_push(HP_ROLE_ANSWERED); return; }
     hp_role_asked = true;
     int round = ++hp_role_round;
-    hatpeg_set_handler(app, ^{ if (round == hp_role_round) hp_role_asked = false; hp_push(HP_ROLE_ANSWERED); });
+    hatpeg_set_handler(app, ^{
+        // An answer to an older question says nothing about this one.
+        if (round != hp_role_round) return;
+        hp_role_asked = false;
+        hp_push(HP_ROLE_ANSWERED);
+    });
 }
 void hatpeg_take_role(void) { @autoreleasepool { hp_ask_role(NSBundle.mainBundle.bundleURL); } }
 void hatpeg_give_role(const uint8_t *id, size_t len) { @autoreleasepool { hp_ask_role(hp_app(id, len)); } }

@@ -282,13 +282,24 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
     else if ([op isEqual:@"press"]) mouse(NSEventTypeLeftMouseDown, xy[0].doubleValue, xy[1].doubleValue, 1);
     else if ([op isEqual:@"release"]) mouse(NSEventTypeLeftMouseUp, xy[0].doubleValue, xy[1].doubleValue, 1);
     else if ([op isEqual:@"ax"]) tree(window().contentView, 0);
+    else if ([op isEqual:@"in-view"]) {
+        id e = find(window().contentView, arg, 0);
+        say([NSString stringWithFormat:@"%@: in-view=%d", arg, e && NSContainsRect(NSInsetRect(window().frame, -1, -1), [e accessibilityFrame])]);
+    }
+    else if ([op isEqual:@"screen"]) {
+        // A smaller screen for this copy: its height without the menu bar and the Dock.
+        double high = arg.doubleValue;
+        method_setImplementation(class_getInstanceMethod(NSScreen.class, @selector(visibleFrame)), imp_implementationWithBlock(^NSRect(NSScreen *s) {
+            return NSMakeRect(s.frame.origin.x, NSMaxY(s.frame) - 39 - high, s.frame.size.width, high);
+        }));
+    }
     else if ([op isEqual:@"wait"]) wait = arg.doubleValue;
     else if ([op isEqual:@"look"]) NSApp.appearance = [NSAppearance appearanceNamed:[arg isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     else if ([op isEqual:@"info"]) {
         // Over other apps' full screens and always-on-top windows, on whichever desktop is showing.
         const NSWindowCollectionBehavior all = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
         BOOL over_all = window().level > NSMainMenuWindowLevel && (window().collectionBehavior & all) == all;
-        say([NSString stringWithFormat:@"%@: visible=%d key=%d over-everything=%d size=%.0fx%.0f", arg, window() != nil, window().isKeyWindow, over_all, window().frame.size.width, window().frame.size.height]);
+        say([NSString stringWithFormat:@"%@: visible=%d key=%d over-everything=%d on-screen=%d size=%.0fx%.0f", arg, window() != nil, window().isKeyWindow, over_all, NSMinY(window().frame) >= NSMinY(NSScreen.mainScreen.visibleFrame) - 120 && NSMaxY(window().frame) <= NSMaxY(NSScreen.mainScreen.visibleFrame) + 140, window().frame.size.width, window().frame.size.height]);
     }
     else say([@"unknown step " stringByAppendingString:line]);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * 1e9)), dispatch_get_main_queue(), ^{ step(todo, i + 1); });

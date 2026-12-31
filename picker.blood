@@ -108,7 +108,8 @@ fn draw_paint(mut v: ui.View<Msg>, pictures: [ui.ImageId], paint: [Paint]) {
                 let st = ink(mut v, f, colour)
                 let back = v.style(ui.Style { bg: .Some(rgb(fill)), corners: .Squircle, radius, pad: ui.Insets.xy(9.0, 0.0) })
                 place(mut v, key, r, .Center) { mut v =>
-                    v.row("plate", ui.Box { w: .Hug, h: .Fixed { pt: r.h }, align: .Center, style: back }) { mut v => quiet_text(mut v, "t", text, st) }
+                    let short = fit(mut v, text, font(f), std.num.max(r.w - 18.0, 24.0), false)
+                    v.row("plate", ui.Box { w: .Hug, h: .Fixed { pt: r.h }, align: .Center, style: back }) { mut v => quiet_text(mut v, "t", short, st) }
                 }
             }
             .Block { at: r, fill, line, width, radius } => {
@@ -132,7 +133,7 @@ fn draw_paint(mut v: ui.View<Msg>, pictures: [ui.ImageId], paint: [Paint]) {
                         if !letter.is_empty() {
                             v.row("frame", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center, style: frame }) { mut v => quiet_text(mut v, "l", letter, small) }
                         }
-                        quiet_text(mut v, "t", text, st)
+                        quiet_text(mut v, "t", fit(mut v, text, font(Type { pt }), if letter.is_empty() { r.w } else { r.w - 21.0 }, false), st)
                     }
                 }
             }
@@ -208,7 +209,7 @@ priv const SIGN: f32 = 26.0
 
 fn warning(mut v: ui.View<Msg>, p: Palette) {
     let sign = ink(mut v, Type { pt: 13.0, weight: .Bold }, p.on_tick)
-    let dot = v.style(ui.Style { bg: .Some(rgb(p.tick)), corners: .Circle, radius: 9.0 })
+    let dot = v.style(ui.Style { bg: .Some(rgb(p.tick)), border: .Some(rgb(p.on_tick)), border_w: 1.5, corners: .Circle, radius: 9.0 })
     v.row("dot", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: dot }) { mut v => quiet_text(mut v, "t", "!", sign) }
 }
 
@@ -300,6 +301,27 @@ pub fn App.listed(a: App, mut v: ui.View<Msg>, width: f32) -> u64 {
     count
 }
 
+/// The screen's height without the menu bar and the Dock. The picker's place is 82 hundredths up.
+fn App.screen_height(a: App) -> f32 { if a.picker.place.y == 0.0 { 10000.0 } else { (a.picker.place.y - a.picker.floor) / 0.82 } }
+
+/// How high the picker's window may be. Only a very long list on a small screen reaches it, and then it scrolls.
+fn App.window_height(a: App, plan: Plan) -> f32 {
+    if plan.card.h + 12.0 > a.screen_height() { std.num.min(plan.size.h, a.screen_height()) } else { plan.size.h }
+}
+
+/// What of a picker that scrolls has gone past the top, so that the highlight of the arrow keys can be seen.
+priv fn App.scrolled(a: App, plan: Plan) -> f32 {
+    let h = a.window_height(plan)
+    let slots = a.places()
+    for i in 0u64..slots.len() {
+        let end = plan.places[i].y + plan.places[i].h + 12.0
+        if slots[i].profile.id() == a.picker.highlighted && end > h {
+            return std.num.min(end, plan.size.h) - h
+        }
+    }
+    0.0
+}
+
 /// Where everything goes for what there is to show now.
 pub fn App.plan(a: App, mut v: ui.View<Msg>) -> Plan {
     let t = a.theme.theme()
@@ -313,8 +335,17 @@ pub fn App.plan(a: App, mut v: ui.View<Msg>) -> Plan {
     let room = Room { count: a.places().len(), lines }
     // The width does not depend on what is said, so ask for it first.
     let width = (t.plan)(room).top.w
-    room.top = a.above(mut v, width).height()
+    let above = a.above(mut v, width)
+    room.top = above.height()
     room.bottom = if a.hints() { 28.0 } else { 0.0 }
+    let plan = (t.plan)(room).clone()
+    let over = plan.card.h + 12.0 - a.screen_height()
+    let lines = std.num.min(above.address.len(), MOST_LINES)
+    if over <= 0.0 || lines <= 2u64 {
+        return plan
+    }
+    // The full address scrolls, so it is the first to give way.
+    room.top -= std.num.min(LINE * std.f32.ceil(over / LINE), LINE * (lines - 2u64).to_f32())
     (t.plan)(room).clone()
 }
 
@@ -359,34 +390,47 @@ priv fn declare_keys(a: App, mut v: ui.View<Msg>) {
 pub fn draw_picker(a: App, mut v: ui.View<Msg>) {
     let .Some(front) = a.front() else { return }
     let .Some(link) = WebLink.parse(front.url) else { return }
-    let t = a.theme.theme()
     let p = a.palette()
     let plan = a.plan(mut v)
     declare_keys(a, mut v)
-    v.stack("picker", ui.Box.fixed(plan.size.w, plan.size.h)) { mut v =>
-        let tiles = a.tiles(mut v, plan)
-        draw_paint(mut v, a.pictures.view_of(), (t.paint)(plan, tiles.view_of(), a.picker.paused, p).view_of())
-        draw_header(a, mut v, plan, front, link, p.lying_on(p.header))
-        draw_above(a, mut v, plan.top, p)
-        let slots = a.places()
-        for k in 0u64..plan.ground.len() {
-            let g = plan.ground[k]
-            if g.place < slots.len() && slots[g.place].opens() {
-                let id = slots[g.place].profile.id()
-                place(mut v, "ground-${k}", g.at, .Start) { mut v =>
-                    v.decorative()
-                    v.on_click(.Pick { id: id.clone() })
-                }
+    let h = a.window_height(plan)
+    if h >= plan.size.h {
+        v.stack("picker", ui.Box.fixed(plan.size.w, h)) { mut v => draw_card(a, mut v, plan, front, link, p) }
+        return
+    }
+    let gone = a.scrolled(plan)
+    v.scroll("picker", ui.Box.fixed(plan.size.w, h)) { mut v =>
+        // Held at its lower edge, so what is too much sticks out at the top.
+        v.col("rest", ui.Box { w: .Fixed { pt: plan.size.w }, h: .Fixed { pt: plan.size.h - gone }, justify: .End }) { mut v =>
+            v.stack("all", ui.Box.fixed(plan.size.w, plan.size.h)) { mut v => draw_card(a, mut v, plan, front, link, p) }
+        }
+    }
+}
+
+priv fn draw_card(a: App, mut v: ui.View<Msg>, plan: Plan, front: WaitingLink, link: WebLink, p: Palette) {
+    let t = a.theme.theme()
+    let tiles = a.tiles(mut v, plan)
+    draw_paint(mut v, a.pictures.view_of(), (t.paint)(plan, tiles.view_of(), a.picker.paused, p).view_of())
+    draw_header(a, mut v, plan, front, link, p.lying_on(p.header))
+    draw_above(a, mut v, plan.top, p)
+    let slots = a.places()
+    for k in 0u64..plan.ground.len() {
+        let g = plan.ground[k]
+        if g.place < slots.len() && slots[g.place].opens() {
+            let id = slots[g.place].profile.id()
+            place(mut v, "ground-${k}", g.at, .Start) { mut v =>
+                v.decorative()
+                v.on_click(.Pick { id: id.clone() })
             }
         }
-        for i in 0u64..slots.len() {
-            draw_target(mut v, plan.places[i], slots[i], tiles[i], i, slots.len())
-        }
-        if a.hints() {
-            draw_hint(mut v, plan.bottom, p)
-        }
-        draw_footer(a, mut v, plan.footer, front, p.lying_on(p.footer))
     }
+    for i in 0u64..slots.len() {
+        draw_target(mut v, plan.places[i], slots[i], tiles[i], i, slots.len())
+    }
+    if a.hints() {
+        draw_hint(mut v, plan.bottom, p)
+    }
+    draw_footer(a, mut v, plan.footer, front, p.lying_on(p.footer))
 }
 
 /// The first-time hint gives way to anything that needs reading.
@@ -445,8 +489,12 @@ priv fn draw_header(a: App, mut v: ui.View<Msg>, plan: Plan, front: WaitingLink,
         place(mut v, "header", ui.Rect.new(r.x - 6.0, r.y, r.w + 12.0, ROW), .Start) { mut v =>
             control(a, mut v, "link", .Address, "${site}${path}, ${if a.picker.full { "hide" } else { "show" }} the full address", p) { mut v => quiet_text(mut v, "site", host, title) }
         }
-        place(mut v, "path", ui.Rect.new(r.x, r.y + ROW, r.w, LINE), .Start) { mut v => quiet_text(mut v, "t", path, quiet) }
-        place(mut v, "about", ui.Rect.new(r.x, r.y + r.h - LINE, r.w, LINE), .Start) { mut v => v.text("t", about, ink(mut v, small, p.text)) }
+        place(mut v, "path", ui.Rect.new(r.x, r.y + ROW, r.w, LINE), .Start) { mut v =>
+            v.decorative()
+            v.on_click(.Press { stop: .Address })
+            quiet_text(mut v, "t", path, quiet)
+        }
+        place(mut v, "about", ui.Rect.new(r.x, r.y + r.h - LINE, r.w, LINE), .Start) { mut v => v.text("t", fit(mut v, about, font(small), r.w, false), ink(mut v, small, p.text)) }
         if unsafe_site {
             place(mut v, "unsafe", ui.Rect.new(r.x, r.y + r.h - 2.0 * LINE - 4.0, r.w, 22.0), .Start) { mut v => cap(mut v, "t", "Not secure", p) }
         }
@@ -479,7 +527,7 @@ priv fn draw_above(a: App, mut v: ui.View<Msg>, r: ui.Rect, p: Palette) {
     let plain = ink(mut v, NOTE, p.text)
     let y = r.y
     if !b.address.is_empty() {
-        let h = LINE * std.num.min(b.address.len(), MOST_LINES).to_f32()
+        let h = LINE * std.num.min(b.address.len(), MOST_LINES).to_f32() - (b.height() - r.h)
         place(mut v, "full", ui.Rect.new(r.x, y, r.w, h), .Start) { mut v =>
             v.scroll("lines", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: h } }) { mut v =>
                 for i in 0u64..b.address.len() {
@@ -537,7 +585,7 @@ priv fn draw_above(a: App, mut v: ui.View<Msg>, r: ui.Rect, p: Palette) {
 
 fn check(mut v: ui.View<Msg>, on: bool, p: Palette) {
     let tick = ink(mut v, Type { pt: 12.0, weight: .Bold }, p.on_tick)
-    let box = v.style(if on { ui.Style { bg: .Some(rgb(p.tick)), corners: .Squircle, radius: 6.0 } } else { ui.Style { border: .Some(rgb(p.quiet)), border_w: 1.5, corners: .Squircle, radius: 6.0 } })
+    let box = v.style(if on { ui.Style { bg: .Some(rgb(p.tick)), border: .Some(rgb(p.on_tick)), border_w: 1.5, corners: .Squircle, radius: 6.0 } } else { ui.Style { border: .Some(rgb(p.quiet)), border_w: 1.5, corners: .Squircle, radius: 6.0 } })
     v.row("box", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: box }) { mut v =>
         if on {
             quiet_text(mut v, "t", "✓", tick)

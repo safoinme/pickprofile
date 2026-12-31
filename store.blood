@@ -30,7 +30,12 @@ fn erase_files(dir: str) needs { std.sys.Fs } {
         let ours = e.name == "rules-last-good.json"
         for name in ["rules", "settings", "profiles", "waiting"] {
             // A damaged file that was moved aside has the time in its name.
-            ours = ours || e.name == "${name}.json" || (e.name.starts_with("${name}-damaged-") && e.name.ends_with(".json"))
+            ours = ours || e.name == "${name}.json"
+            let time = e.name.replace("${name}-damaged-", "").replace(".json", "")
+            let at: Option<i64> = try std.num.parse_i64(time)
+            if at is .Some(t) {
+                ours = ours || e.name == "${name}-damaged-${t}.json"
+            }
         }
         if ours {
             std.sys.Fs.remove(std.path.join(dir, e.name)) catch { _ => {} }

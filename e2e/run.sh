@@ -811,17 +811,20 @@ end
 # "THEME=signs ONLY=theme e2e/run.sh <folder>" takes every picture of one theme and checks that the keys and
 # clicks do the same as in the others. "THEME=signs e2e/run.sh" runs all scenes in that theme.
 theme() {
-  theme_one one 1 & theme_one two 1 2 & theme_one six 1 2 3 4 5 & theme_one nine 1 2 3 4 5 6 7 8 & theme_one twelve 1 2 3 4 5 6 7 8 9 10 11 &
-  theme_odd & theme_panel & wait
+  theme_one one & theme_one two 1 & theme_one six 1 2 3 4 5 & theme_one nine 1 2 3 4 5 6 7 8 & theme_one twelve 1 2 3 4 5 6 7 8 9 10 11 &
+  theme_odd & theme_panel & theme_tall & wait
   [ ! -e "$LOGS/failed" ]
 }
 NAMES=("Fernhill Studio" Quillmark "Personal and family matters" "Tidewater Labs" Testing Wwwwwwwwwwwwwwwwwwwwww Research Élodie "Client portal" Archive Teaching)
 theme_one() {
-local size="$1" list=() n; shift
+local size="$1" list=() n count next; shift
 for n in "$@"; do list+=("${NAMES[$((n - 1))]}"); done
-begin "$THEME with $size"; profiles Google/Chrome "${list[@]}"
+# Safari is always there as well.
+count=$(($# + 1)); next="com.apple.Safari"; [ $count -lt 3 ] || next="com.google.Chrome/Profile 1"
+begin "$THEME with $size"; [ $count = 1 ] || profiles Google/Chrome "${list[@]}"
 again <<S
 look light
+fn yes
 link https://www.figma.com/design/Qm4tR8/Spring-catalogue
 shot $SHOTS/$THEME-$size-light.png
 look dark
@@ -831,13 +834,34 @@ key right
 wait 0.2
 shot $SHOTS/$THEME-$size-next-dark.png
 ax
-key 1
+key enter
 S
-opened "com.google.Chrome/Default https://www.figma.com/design/Qm4tR8/Spring-catalogue"
+opened "$next https://www.figma.com/design/Qm4tR8/Spring-catalogue"
+[ "$(grep -c "^ax .*, [0-9]* of $count" <<< "$OUT")" = $count ] && [ "$(grep -c "^ax .* of .*SELECTED" <<< "$OUT")" = 1 ] || { echo "FAIL $NAME: not $count profiles with one selected"; BAD=1; touch "$LOGS/failed"; }
+end
+}
+# Everything at once on the smallest screen: the picker stays on it, and the arrows still reach the last profile.
+theme_tall() {
+begin "$THEME with 14 profiles and a long address on a small screen"; profiles Google/Chrome "${NAMES[@]}" Garden Harbour
+again <<S
+screen 700
+link https://www.figma.com/design/$(printf 'long%.0s' {1..200})
+click figma.com
+wait 0.3
+info picker
+shot $SHOTS/$THEME-tall-light.png
+$(for n in {1..13}; do echo "key right"; done)
+wait 0.3
+shot $SHOTS/$THEME-tall-end-light.png
+in-view Safari
+key enter
+S
+says "picker: visible=1"; says "on-screen=1"; says "Safari: in-view=1"
+grep -q "^com.apple.Safari " "$BASE/opened.txt" && echo "ok   $NAME" || { echo "FAIL $NAME: the last profile did not open"; BAD=1; touch "$LOGS/failed"; }
 end
 }
 theme_odd() {
-begin "$THEME with a deleted, a hidden and a blocked profile, and a click"; six
+begin "$THEME with a deleted and a blocked profile, and a click"; six
 again <<S
 wait 0.1
 S
@@ -857,6 +881,10 @@ wait 0.3
 shot $SHOTS/$THEME-several-dark.png
 key a
 click Tidewater
+icon
+use panel
+wait 0.4
+shot $SHOTS/$THEME-odd-panel-dark.png
 S
 chmod 700 "$BASE/Microsoft Edge"
 opened "com.microsoft.edgemac/Default https://github.com/fernhill/app/pull/418"
@@ -1061,6 +1089,52 @@ alert Cancel
 info still-here
 S
 says "Only some of your links open in Safari now."; says "Only some of your links come to Hatpeg."; says "still-here: visible=1"; [ -n "$BAD" ] || echo "ok   $NAME"
+end
+}
+
+# On the dial the lines decide, not the box around a name: left and right of the line between 1 and 2.
+scene_43() {
+local THEME=aperture
+begin "on the dial a click beside a line opens the side it is on"; six
+again <<S
+link https://left.example.com/
+press 205 245
+release 205 245
+wait 0.3
+link https://right.example.com/
+press 260 245
+release 260 245
+S
+opened "com.google.Chrome/Default https://left.example.com/
+com.google.Chrome/Profile 1 https://right.example.com/"
+end
+}
+
+scene_44() {
+begin "a full panel on a small screen scrolls to its last button"; six
+local many="" n
+for n in {1..12}; do many="$many${many:+,}{\"pattern\":\"site$n.example.com\",\"target\":\"com.google.Chrome/Default\"}"; done
+rules "$many"
+again <<S
+screen 480
+link https://one.example.com/
+key esc
+icon
+use panel
+wait 0.4
+click Which one wins
+wait 0.4
+info panel
+shot $SHOTS/panel-tall.png
+hover Copy
+scroll 600
+wait 0.5
+shot $SHOTS/panel-tall-end.png
+click Settings
+use Settings
+info settings
+S
+says "panel: visible=1"; says "on-screen=1"; says "settings: visible=1"; [ -n "$BAD" ] || echo "ok   $NAME"
 end
 }
 

@@ -341,6 +341,10 @@ test "a wrong pick is corrected with the rule it made, and older rules stay" {
             assert d.reopen(id, HOME, .None) is .Opened
             assert load_rules(dir)?.target(figma) == .Some(LAB)
 
+            // Opening it where the rule now points does not make that rule its own again.
+            assert d.reopen(id, LAB, .None) is .Opened && d.reopen(id, HOME, .None) is .Opened
+            assert load_rules(dir)?.target(figma) == .Some(LAB)
+
             // A rule sent this one, so only the link moves until the person says otherwise.
             d.receive(from("", "https://figma.com/b"), NOW)
             assert d.reopen(d.recent[0].link.id, WORK, .None) is .Opened

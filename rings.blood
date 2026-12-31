@@ -75,10 +75,6 @@ priv const RINGS_S_CLOSED: u64 = 16
 priv const RINGS_S_OPEN: u64 = 22
 priv const RINGS_MARKS: u64 = 28
 
-/// The second six start one ring further on, so equal rings do not hang above each other. A profile
-/// keeps its ring however many there are.
-priv fn rings_shape_at(i: u64) -> u64 { (i + i / 6u64) % 6u64 }
-
 // ---- the rings ----
 
 /// Where one profile's rings lie. Every band is thick where the tree grew and thin where it did not.
@@ -432,7 +428,7 @@ fn rings_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<P
         let at = plan.places[i]
         let mid = at.x + at.w / 2.0
         let cy = at.y + RINGS_CY
-        let shape = rings_shape_at(i)
+        let shape = mark_at(i)
         let empty = t.availability is .Empty
         let on = t.highlighted
         let ring = ui.Rect.new(mid - RINGS_SLOT / 2.0, cy - RINGS_SLOT / 2.0, RINGS_SLOT, RINGS_SLOT)
@@ -488,13 +484,16 @@ fn rings_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
         let at = cells[i]
         let mid = at.x + at.w / 2.0
         let cy = at.y + 22.5
-        let shape = rings_shape_at(i)
+        let shape = mark_at(i)
         let on = t.highlighted
         if !(t.availability is .Empty) {
             out.push(.Picture { at: ui.Rect.new(mid - 24.0, cy - 24.0, 48.0, 48.0), picture: (if on { RINGS_S_OPEN } else { RINGS_S_CLOSED }) + shape })
             let (hx, hy) = rings_hole(shape, on, if on { RINGS_SMALL + RINGS_SMALL_GROW } else { RINGS_SMALL })
             let size = if on { 14.0 } else { 10.5 }
             out.push(.Words { at: ui.Rect.new(mid + hx - 12.0, cy + hy - size * 0.75, 24.0, size * 1.5), text: t.letter.clone(), font: Type { pt: size, weight: .Bold }, ink: if on { p.on_mark } else { p.text }, align: .Center })
+        }
+        if t.availability is .Blocked {
+            out.push(.Picture { at: ui.Rect.new(mid + 7.0, cy + 6.0, 15.0, 15.0), picture: RINGS_LOCK })
         }
         if t.number is .Some(n) {
             rings_key(mut out, ui.Rect.new(mid - 9.0, at.y + 46.0, 18.0, 17.0), n, t, false, p, 11.0)
@@ -564,7 +563,7 @@ priv fn rings_mark_gone(light: bool) -> svg.Surface {
 
 fn rings_mark(at: Option<u64>) -> u64 {
     match at {
-        .Some(i) => RINGS_MARKS + rings_shape_at(i)
+        .Some(i) => RINGS_MARKS + mark_at(i)
         .None => RINGS_MARKS + 6u64
     }
 }

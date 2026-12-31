@@ -114,10 +114,6 @@ priv const DOORS_SMALL_AJAR: u64 = 22
 priv const DOORS_SMALL_GONE: u64 = 28
 priv const DOORS_MARKS: u64 = 29
 
-/// The second six start one door further on, so equal doors do not stand above each other. A profile keeps
-/// its door however many there are.
-priv fn doors_shape_at(i: u64) -> u64 { (i + i / 6u64) % 6u64 }
-
 priv fn doors_leaf(i: u64) -> str {
     match i {
         0u64 => "#17724A"
@@ -175,7 +171,7 @@ priv fn doors_closed(i: u64, light: bool) -> svg.Surface {
 
 /// The room behind, the light on the floor, and the leaf turned towards you.
 priv fn doors_open(i: u64) -> svg.Surface {
-    layer("<path d='M0 200H105.6L116.82 302H-11.22Z' fill='#FFD02E'/><rect width='105.6' height='200' fill='#FFD02E'/><path d='M52.8 0H105.6V172L52.8 140Z' fill='#FFEFA8'/><path d='${LEAF}' fill='${doors_leaf(i)}'/><path d='${LEAF_EDGE}' fill='#2A0A18' fill-opacity='.38'/><path d='${doors_win_ajar(i)}' fill='#FFD02E'/>", 0.0 - 14.0, 0.0 - 22.0, 133.6, 324.0, 133.6, 324.0)
+    layer("<path d='M0 200H105.6L112.6 302H-7Z' fill='#FFD02E'/><rect width='105.6' height='200' fill='#FFD02E'/><path d='M52.8 0H105.6V172L52.8 140Z' fill='#FFEFA8'/><path d='${LEAF}' fill='${doors_leaf(i)}'/><path d='${LEAF_EDGE}' fill='#2A0A18' fill-opacity='.38'/><path d='${doors_win_ajar(i)}' fill='#FFD02E'/>", 0.0 - 14.0, 0.0 - 22.0, 133.6, 324.0, 133.6, 324.0)
 }
 
 /// Dashes along a box, because Blood's SVG has none.
@@ -213,7 +209,7 @@ fn doors_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<P
     for i in 0u64..tiles.len() {
         let t = tiles[i]
         let at = plan.places[i]
-        let shape = doors_shape_at(i)
+        let shape = mark_at(i)
         let x = at.x + g.dx
         let y = at.y - g.top + g.lead
         let empty = t.availability is .Empty
@@ -255,8 +251,8 @@ fn doors_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<P
             let fill = if light { 0xF59DB2u32 } else { 0x4A1C31u32 }
             out.push(.Block { at: ui.Rect.new(x - 6.0, name_y - 5.0, wide, DOORS_LINE * lines + 30.0), fill: .Some(fill), line: .None, width: 0.0, radius: 8.0 })
         } else if open && s < 1.0 {
-            // The light under a short door is too narrow for the name.
-            out.push(.Block { at: ui.Rect.new(x - 6.0, name_y - 5.0, wide, DOORS_LINE * lines + 30.0), fill: .Some(0xFFD02Eu32), line: .None, width: 0.0, radius: 8.0 })
+            // The light under a short door is too narrow for the name, so it is one wide patch from the door down.
+            out.push(.Block { at: ui.Rect.new(x - 6.0, y + DOORS_H * s, wide, DOORS_SPILL * s + 2.0), fill: .Some(0xFFD02Eu32), line: .None, width: 0.0, radius: 0.0 })
         }
         let text = if open { DOORS_INK } else { p.text }
         for k in 0u64..t.lines.len() {
@@ -319,7 +315,7 @@ fn doors_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
     for i in 0u64..tiles.len() {
         let t = tiles[i]
         let at = cells[i]
-        let shape = doors_shape_at(i)
+        let shape = mark_at(i)
         let x = at.x + at.w / 2.0 - DOORS_SMALL_W / 2.0
         let top = at.y + 5.0
         let empty = t.availability is .Empty
@@ -338,6 +334,11 @@ fn doors_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
         if !empty {
             let (lx, ly) = if open { doors_small_letter_ajar_at(shape) } else { doors_small_letter_at(shape) }
             out.push(.Words { at: ui.Rect.new(x + lx - 8.0, top + ly - 6.0, 16.0, 12.0), text: t.letter.clone(), font: Type { pt: 9.0, weight: .Bold }, ink: if open { DOORS_INK } else { doors_ink(shape) }, align: .Center })
+        }
+    }
+    for i in 0u64..tiles.len() {
+        if tiles[i].availability is .Blocked {
+            out.push(.Picture { at: ui.Rect.new(cells[i].x + cells[i].w / 2.0 + 6.0, cells[i].y + 1.0, 15.0, 15.0), picture: DOORS_LOCK })
         }
     }
     // Last, so a neighbour's door does not cover the name.
@@ -377,7 +378,7 @@ priv fn doors_mark_picture(body: str) -> svg.Surface { layer("<g transform='tran
 
 // No letter on it: the panel puts a mark's letter where the name is.
 fn doors_mark(at: Option<u64>) -> u64 {
-    match at { .Some(i) => DOORS_MARKS + doors_shape_at(i), .None => DOORS_MARKS + 6u64 }
+    match at { .Some(i) => DOORS_MARKS + mark_at(i), .None => DOORS_MARKS + 6u64 }
 }
 
 /// Three doors on a wall, the first one ajar.
@@ -386,7 +387,7 @@ fn doors_preview(light: bool) -> svg.Surface {
     for i in 0u64..3u64 {
         let x = 17.0 + 40.0 * i.to_f32()
         if i == 0u64 {
-            doors.push("<g transform='translate(${x} 9) scale(.26)'><path d='M0 200H105.6L116.82 302H-11.22Z' fill='#FFD02E'/><rect width='105.6' height='200' fill='#FFD02E'/><path d='M52.8 0H105.6V172L52.8 140Z' fill='#FFEFA8'/><path d='${LEAF}' fill='${doors_leaf(i)}'/><path d='${LEAF_EDGE}' fill='#2A0A18' fill-opacity='.38'/></g>")
+            doors.push("<g transform='translate(${x} 9) scale(.26)'><path d='M0 200H105.6L112.6 302H-7Z' fill='#FFD02E'/><rect width='105.6' height='200' fill='#FFD02E'/><path d='M52.8 0H105.6V172L52.8 140Z' fill='#FFEFA8'/><path d='${LEAF}' fill='${doors_leaf(i)}'/><path d='${LEAF_EDGE}' fill='#2A0A18' fill-opacity='.38'/></g>")
         } else {
             doors.push("<g transform='translate(${x} 9) scale(.26)'><rect width='105.6' height='200' fill='${doors_leaf(i)}'/><path d='M0 0H105.6V7.4H7.4V200H0Z' fill='#2A0A18' fill-opacity='.3'/></g>")
         }

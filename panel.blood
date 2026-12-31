@@ -888,7 +888,8 @@ pub fn App.panel_size(a: App, mut v: ui.View<Msg>) -> ui.Size {
     for p in a.parts(mut v) {
         h += p.height()
     }
-    ui.Size { w: CARD_W + 2.0 * SIDE, h: h + ABOVE + BELOW }
+    // When even the shortest lists do not fit, the whole panel scrolls.
+    ui.Size { w: CARD_W + 2.0 * SIDE, h: std.num.min(h, a.panel.room) + ABOVE + BELOW }
 }
 
 /// The panel's shadow. It is all blur, so one pixel for each point is enough.
@@ -959,13 +960,30 @@ pub fn draw_panel(a: App, mut v: ui.View<Msg>) {
         place(mut v, "card", ui.Rect.new(SIDE, ABOVE, CARD_W, size.h - ABOVE - BELOW), .Start) { mut v =>
             v.row("fill", ui.Box { w: .Fill, h: .Fill, style: card }) { mut v => v.decorative() }
         }
-        let y = ABOVE + 14.0
         let parts = a.parts(mut v)
-        for i in 0u64..parts.len() {
-            let h = parts[i].height()
-            draw_part(a, mut v, "part-${i}", parts[i], ui.Rect.new(SIDE + IN, y, TEXT_W, h), n)
-            y += h
+        let all: f32 = 2.0 * 14.0
+        for p in parts {
+            all += p.height()
         }
+        let room = size.h - ABOVE - BELOW
+        if all <= room {
+            draw_parts(a, mut v, parts.view_of(), ABOVE + 14.0, n)
+            return
+        }
+        place(mut v, "rest", ui.Rect.new(0.0, ABOVE, size.w, room), .Start) { mut v =>
+            v.scroll("rest", ui.Box.fixed(size.w, room)) { mut v =>
+                v.stack("parts", ui.Box.fixed(size.w, all)) { mut v => draw_parts(a, mut v, parts.view_of(), 14.0, n) }
+            }
+        }
+    }
+}
+
+priv fn draw_parts(a: App, mut v: ui.View<Msg>, parts: [Part], top: f32, n: Pen) {
+    let y = top
+    for i in 0u64..parts.len() {
+        let h = parts[i].height()
+        draw_part(a, mut v, "part-${i}", parts[i], ui.Rect.new(SIDE + IN, y, TEXT_W, h), n)
+        y += h
     }
 }
 
@@ -980,7 +998,10 @@ priv fn App.panel_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .Panel { msg: .Escape })
     v.key(.Char { ch: 118u32 }, cmd, .Panel { msg: .Paste })
     v.key(.Char { ch: 99u32 }, cmd, .Panel { msg: .Copy })
-    v.key(.Char { ch: 122u32 }, cmd, .Panel { msg: .Undo })
+    // While someone types, ⌘Z is about the text.
+    if a.panel.page is .Main && a.panel.typed.is_empty() && a.panel.filter.is_empty() {
+        v.key(.Char { ch: 122u32 }, cmd, .Panel { msg: .Undo })
+    }
     v.key(.Char { ch: 44u32 }, cmd, .Home { msg: .ShowSettings })
     v.key(.Char { ch: 113u32 }, cmd, .Mac { action: .Quit })
 }
