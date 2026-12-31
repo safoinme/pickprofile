@@ -349,6 +349,7 @@ test "a wrong pick is corrected with the rule it made, and older rules stay" {
 
             // A rule sent this one, so only the link moves until the person says otherwise.
             d.receive(from("", "https://figma.com/b"), NOW)
+            assert d.reopen(d.recent[0].link.id, LAB, .None) is .Opened && d.recent[0].why is .Rule { .. }
             assert d.reopen(d.recent[0].link.id, WORK, .None) is .Opened
             assert load_rules(dir)?.target(figma) == .Some(LAB)
             assert d.reopen(d.recent[0].link.id, WORK, .Some(figma.clone())) is .Opened

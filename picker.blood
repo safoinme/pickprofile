@@ -269,6 +269,11 @@ priv fn Above.height(b: Above) -> f32 {
     if h > 0.0 { h + 8.0 } else { 0.0 }
 }
 
+/// How much of `room` the full address gets. It gives way first.
+priv fn Above.address_height(b: Above, room: f32) -> f32 {
+    if b.address.is_empty() { 0.0 } else { LINE * std.num.min(b.address.len(), MOST_LINES).to_f32() - (b.height() - room) }
+}
+
 priv fn App.above(a: App, mut v: ui.View<Msg>, width: f32) -> Above {
     let front = a.front()
     let address: Vec<str> = []
@@ -450,7 +455,7 @@ pub fn draw_picker(a: App, mut v: ui.View<Msg>) {
         }
     }
     // The full address scrolls by itself.
-    let address = if a.picker.full { plan.top } else { ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
+    let address = ui.Rect.new(plan.top.x, plan.top.y, plan.top.w, a.above(mut v, plan.top.w).address_height(plan.top.h))
     v.on_input_masked(ui.InputMask.of(.Wheel), { move e => match e.kind {
         .Wheel { dy, .. } => if address.contains(e.x, e.y + gone) { .Pass } else { .Send(.Scroll { to: std.num.clamp(gone + dy, 0.0, most) }) }
         _ => .Pass
@@ -582,7 +587,7 @@ priv fn draw_above(a: App, mut v: ui.View<Msg>, r: ui.Rect, p: Palette) {
     let plain = ink(mut v, NOTE, p.text)
     let y = r.y
     if !b.address.is_empty() {
-        let h = LINE * std.num.min(b.address.len(), MOST_LINES).to_f32() - (b.height() - r.h)
+        let h = b.address_height(r.h)
         place(mut v, "full", ui.Rect.new(r.x, y, r.w, h), .Start) { mut v =>
             v.scroll("lines", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: h } }) { mut v =>
                 for i in 0u64..b.address.len() {

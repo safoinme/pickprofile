@@ -491,7 +491,7 @@ priv fn App.tab(mut a: App, back: bool) needs { MacSys } {
 
 fn App.press(mut a: App, stop: Stop, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
     match stop {
-        .Address => { a.picker.full = !a.picker.full }
+        .Address => { a.show_address() }
         .LastGood => {
             a.last_good(mut cmds)
             a.ask(mut cmds)
@@ -524,6 +524,12 @@ fn App.press(mut a: App, stop: Stop, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs,
             a.ask(mut cmds)
         }
     }
+}
+
+/// Shows or hides the full address, which is at the top.
+priv fn App.show_address(mut a: App) {
+    a.picker.full = !a.picker.full
+    a.picker.scroll = 0.0
 }
 
 /// Whether the menu beside "Always" has anything to say.
@@ -586,7 +592,7 @@ priv fn App.chose(mut a: App, menu: MenuId, line: u64, mut cmds: ui.Cmds<Msg>) n
         }
         .More => match line {
             0u64 => a.copy_link()
-            1u64 => { a.picker.full = !a.picker.full }
+            1u64 => { a.show_address() }
             2u64 => a.to_panel(mut cmds)
             _ => { a.picker.hidden = !a.picker.hidden }
         }
