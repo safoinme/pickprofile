@@ -120,7 +120,14 @@ static NSWindow *pp_window(const uint8_t *title, size_t len) {
     BOOL real = app.activationPolicy != NSApplicationActivationPolicyProhibited
         && [app.bundleURL.path rangeOfString:@".app/Contents/"].location == NSNotFound;
     BOOL fn = (pickprofile_flags(kCGEventSourceStateCombinedSessionState) & kCGEventFlagMaskSecondaryFn) != 0;
-    [pp_links addObject:[NSString stringWithFormat:@"%d\t%@\t%@", fn, real ? (app.bundleIdentifier ?: @"") : @"", url]];
+    NSString *source = real ? (app.bundleIdentifier ?: @"") : @"";
+    // Another copy of PickProfile passes a link on with what it knew about it.
+    NSString *passed = [event paramDescriptorForKeyword:'PPfr'].stringValue;
+    if (passed && [app.bundleIdentifier isEqual:NSBundle.mainBundle.bundleIdentifier]) {
+        fn = [passed hasPrefix:@"1"];
+        source = [passed substringFromIndex:MIN(passed.length, 2u)];
+    }
+    [pp_links addObject:[NSString stringWithFormat:@"%d\t%@\t%@", fn, source, url]];
     pp_push(HP_LINKS_CAME);
 }
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
@@ -175,6 +182,48 @@ void pickprofile_install(void) {
         [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
             object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; pp_push(HP_LOOK_CHANGED); }];
         [NSApp addObserver:pp_host forKeyPath:@"effectiveAppearance" options:0 context:NULL];
+    }
+}
+
+// macOS sometimes starts a second copy, such as one left on a disk image, and gives that one the link. It passes
+// everything to the copy that runs and answers 1. With no other copy there, it waits a moment and answers 0.
+int32_t pickprofile_hand_over(void) {
+    @autoreleasepool {
+        NSRunningApplication *first = nil;
+        for (NSRunningApplication *a in [NSRunningApplication runningApplicationsWithBundleIdentifier:NSBundle.mainBundle.bundleIdentifier ?: @""])
+            if (a.processIdentifier != getpid() && !a.terminated && (!first || [a.launchDate compare:first.launchDate] == NSOrderedAscending)) first = a;
+        if (!first.bundleURL) { usleep(200000); return 0; }
+        // The link comes once this copy has launched.
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        [NSApp finishLaunching];
+        NSDate *end = [NSDate dateWithTimeIntervalSinceNow:1];
+        while (end.timeIntervalSinceNow > 0) {
+            NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:end inMode:NSDefaultRunLoopMode dequeue:YES];
+            if (e) [NSApp sendEvent:e];
+            if (pp_links.count) end = [end earlierDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+        }
+        __block NSUInteger left = MAX(pp_links.count, 1u);
+        for (NSUInteger i = 0; i < MAX(pp_links.count, 1u); i++) {
+            NSWorkspaceOpenConfiguration *how = [NSWorkspaceOpenConfiguration configuration];
+            how.activates = NO;
+            if (i < pp_links.count) {
+                NSArray<NSString *> *link = [pp_links[i] componentsSeparatedByString:@"\t"];
+                NSAppleEventDescriptor *event = [NSAppleEventDescriptor appleEventWithEventClass:kInternetEventClass eventID:kAEGetURL
+                    targetDescriptor:nil returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+                NSString *url = [[link subarrayWithRange:NSMakeRange(2, link.count - 2)] componentsJoinedByString:@"\t"];
+                [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:url] forKeyword:keyDirectObject];
+                [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:[NSString stringWithFormat:@"%@ %@", link[0], link[1]]] forKeyword:'PPfr'];
+                how.appleEvent = event;
+            }
+            [NSWorkspace.sharedWorkspace openApplicationAtURL:first.bundleURL configuration:how completionHandler:^(NSRunningApplication *a, NSError *no) {
+                (void)a; (void)no;
+                dispatch_async(dispatch_get_main_queue(), ^{ left--; });
+            }];
+        }
+        end = [NSDate dateWithTimeIntervalSinceNow:5];
+        while (left > 0 && end.timeIntervalSinceNow > 0)
+            [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+        return 1;
     }
 }
 

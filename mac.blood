@@ -3,6 +3,7 @@ namespace pickprofile
 extern service MacSys {
     fn install() = "pickprofile_install"
     fn install_menu_bar() = "pickprofile_install_menu_bar"
+    fn hand_over() -> i32 = "pickprofile_hand_over"
     fn take_action() -> i32 = "pickprofile_take_action"
     fn take_link(mut buf: [u8]) -> i64 = "pickprofile_take_link"
     fn own_id(mut buf: [u8]) -> i64 = "pickprofile_own_id"

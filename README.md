@@ -60,6 +60,7 @@ You need [Blood](https://github.com/anomalyco/blood) 0.0.26 and Apple's command 
 ./build-dmg.sh                          # build/PickProfile.dmg
 blood check && blood test               # the logic
 ./build-app.sh e2e && ./e2e/run.sh      # every window, in a test copy that opens no browser
+./e2e/copies.sh                         # real links through macOS, with two copies and after an update
 ```
 
 The website is a Blood program too: `blood run pickprofile_site.main` writes it to `build/site`.

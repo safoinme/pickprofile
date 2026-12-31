@@ -92,14 +92,29 @@ priv fn measured<T>(mut v: ui.View<Msg>, work: |mut ui.View<Msg>| -> T) -> T nee
     out
 }
 
+/// The lock that only one copy can hold. A second copy gets nothing, after it passed its link on to the first.
+/// One that is just quitting lets go within these turns.
+priv fn only_copy(dir: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs, MacSys } {
+    for _turn in 0u64..15u64 {
+        let held = try std.sys.Fs.try_lock_path(std.path.join(dir, "running.lock"))
+        match move held {
+            .Ok(.Some(mine)) => return .Some(move mine)
+            .Ok(.None) => {}
+            .Err(_) => return .None
+        }
+        if MacSys.hand_over() == 1i32 {
+            break
+        }
+    }
+    .None
+}
+
 /// Runs PickProfile until it is asked to quit. `dir` holds its files; the browsers' folders are beside it.
 pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys, ui.WindowHost } {
     MacSys.install()
     // A second copy would overwrite the first one's files.
     make_private_dir(dir) catch { _ => {} }
-    let held = try std.sys.Fs.try_lock_path(std.path.join(dir, "running.lock"))
-    let lock: Option<std.sys.Fs.Lock> = match move held { .Ok(l) => move l, .Err(_) => .None }
-    let .Some(mine) = move lock else { return 1u8 }
+    let .Some(mine) = only_copy(dir) else { return 1u8 }
     defer std.sys.Fs.Lock.release(move mine)
 
     let a = App { desk: Desk.start(dir, now_seconds()) }
