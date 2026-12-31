@@ -44,7 +44,7 @@ fn erase_files(dir: str) -> bool needs { std.sys.Fs } {
     let all = true
     let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return false }
     for e in entries {
-        let ours = e.name == "rules-last-good.json"
+        let ours = e.name == "rules-last-good.json" || e.name == ".running.lock.lock"
         for name in ["rules", "settings", "profiles", "waiting"] {
             ours = ours || e.name == "${name}.json" || damaged_at(e.name, name).is_some()
         }

@@ -110,6 +110,10 @@ pub fn typed_link(text: str) -> Option<WebLink> {
         return WebLink.parse(t)
     }
     let host = t.split("/")[0]
+    // A mail address is not a site.
+    if host.contains("@") {
+        return .None
+    }
     if host.contains(".") || host.starts_with("localhost") { WebLink.parse("https://${t}") } else { .None }
 }
 

@@ -113,6 +113,22 @@ priv fn profile_dir_order(a: str, b: str) -> Ordering {
     if a < b { .Less } else { .Greater }
 }
 
+/// A name on one line, without marks that turn the reading direction around.
+fn plain_name(raw: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < raw.len() {
+        let next = std.text.next_grapheme(raw, at)
+        let c = std.text.decode_char(raw, at).c
+        let hidden = c < 32u32 || (c >= 127u32 && c < 160u32) || c == 0x200Eu32 || c == 0x200Fu32 || (c >= 0x202Au32 && c <= 0x202Eu32) || (c >= 0x2066u32 && c <= 0x2069u32)
+        if !hidden {
+            out.push(raw[at..next].clone())
+        }
+        at = next
+    }
+    out.trim()
+}
+
 pub fn display_names_from_json(raw: str) -> Map<str, str> {
     let names = Map.new<str, str>()
     let doc = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return names }
@@ -125,7 +141,7 @@ pub fn display_names_from_json(raw: str) -> Map<str, str> {
                 let v = std.buf.get(values, i)
                 if v.get_view("name") is .Some(name_val) {
                     if name_val.as_str() is .Some(raw_name) {
-                        let trimmed = raw_name.trim()
+                        let trimmed = plain_name(raw_name)
                         if !trimmed.is_empty() {
                             names.insert(k.clone(), move trimmed)
                         }

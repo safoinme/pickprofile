@@ -607,6 +607,13 @@ test "profiles without names are found, keep their stand-ins, and take the perso
     }
 }
 
+test "every browser gets the address PickProfile shows" {
+    // Safari would read this one as evil.example.
+    let .Some(web) = WebLink.parse("https://trusted.example\\@evil.example/a") else { assert false; return }
+    assert web.host == "trusted.example" && web.url == "https://trusted.example/@evil.example/a"
+    assert WebLink.parse("https://\\evil.example/") is .None && typed_link("mailto:me@evil.example") is .None
+}
+
 test "a new profile in a deleted one's folder gets neither its name nor its links" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("pickprofile")?

@@ -2,6 +2,8 @@ namespace pickprofile
 
 @derive(Eq, Show)
 pub struct WebLink {
+    /// As the web standard writes it, not as it came: Safari reads `https://a.com\@b.com/` as b.com, while
+    /// Chrome and PickProfile read a.com. Written out like this, every browser goes where PickProfile says.
     pub url: str
     pub scheme: str
     pub host: str
@@ -50,7 +52,7 @@ pub fn WebLink.parse(text: str) -> Option<WebLink> {
     } else {
         return .None
     }
-    if text.len() <= auth_start || text.byte(auth_start) == 47u8 {
+    if text.len() <= auth_start || text.byte(auth_start) == 47u8 || text.byte(auth_start) == 92u8 {
         return .None
     }
     let parsed = std.url.parse(text) catch { std.Malformed { .. } => return .None }
@@ -58,11 +60,12 @@ pub fn WebLink.parse(text: str) -> Option<WebLink> {
     if scheme != "http" && scheme != "https" {
         return .None
     }
-    if parsed.host.is_empty() {
+    // No real name is longer, and measuring one would hold up the picker.
+    if parsed.host.is_empty() || parsed.host.len() > 253u64 {
         return .None
     }
     .Some(WebLink {
-        url: text.clone()
+        url: parsed.text.clone()
         scheme: move scheme
         host: parsed.host.clone()
         port: parsed.port

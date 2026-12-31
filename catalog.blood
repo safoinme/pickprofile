@@ -82,7 +82,7 @@ pub fn Catalog.merge(saved: [SavedProfile], installed: [Browser], found: Profile
     for i in 0..saved.len() {
         let s = saved[i]
         let id = saved_ids[i].clone()
-        if holds(slots.view_of(), id) {
+        if holds(slots.view_of(), id) || (!s.directory.is_empty() && !is_profile_directory(s.directory)) {
             continue
         }
         let now: Option<BrowserProfile> = .None

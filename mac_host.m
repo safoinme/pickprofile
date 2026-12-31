@@ -113,7 +113,7 @@ static NSWindow *pp_window(const uint8_t *title, size_t len) {
 - (void)link:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
     (void)reply;
     NSString *url = [event paramDescriptorForKeyword:keyDirectObject].stringValue;
-    if (url.length == 0) return;
+    if (url.length == 0 || ![url canBeConvertedToEncoding:NSUTF8StringEncoding]) return;
     // Only an app with its own windows or icon counts as the source. `open` and helpers are unknown.
     pid_t pid = [event attributeDescriptorForKeyword:keySenderPIDAttr].int32Value;
     NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];

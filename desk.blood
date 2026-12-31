@@ -228,7 +228,7 @@ priv fn Desk.look(d: Desk, saved: [SavedProfile]) -> Catalog needs { std.sys.Fs,
 
 /// Gives a profile the person's own name. An empty one goes back to the browser's, once that can be read.
 pub fn Desk.rename(mut d: Desk, id: str, name: str) needs { std.sys.Fs } {
-    let name = name.trim()
+    let name = plain_name(name)
     for i in 0u64..d.catalog.slots.len() {
         if d.catalog.slots[i].profile.id() == id {
             d.catalog.slots[i].given = !name.is_empty()

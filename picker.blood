@@ -280,7 +280,9 @@ priv fn App.above(a: App, mut v: ui.View<Msg>, width: f32) -> Above {
     let front = a.front()
     let address: Vec<str> = []
     if a.picker.full && front is .Some(w) {
-        address = wrapped(mut v, w.url, font(NOTE), width - 12.0)
+        // Nobody reads further, and every letter of it is measured.
+        let most = w.url.floor_char_boundary(std.num.min(w.url.len(), 4000u64))
+        address = wrapped(mut v, if most < w.url.len() { "${w.url[0u64..most]}…" } else { w.url.clone() }, font(NOTE), width - 12.0)
     }
     let trouble = a.picker.trouble
     let broken = !(a.picker.why is .Forced)
