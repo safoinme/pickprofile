@@ -1,0 +1,77 @@
+namespace pickprofile_site
+
+// Writes the website: `blood run pickprofile_site.main` from the root of the repository fills build/site.
+// Everything is worked out here, so a browser gets one finished page, and pictures it may keep for ever.
+
+pub const SITE: str = "https://pickprofile.pages.dev/"
+pub const REPO: str = "https://github.com/safoinme/pickprofile"
+pub const DMG: str = "https://github.com/safoinme/pickprofile/releases/latest/download/PickProfile.dmg"
+
+priv const FROM: str = "site/static"
+priv const OUT: str = "build/site"
+
+/// The served name of every file, with its contents in the name. A changed picture gets a new one.
+pub struct Files {
+    names: Map<str, str> = Map.new()
+}
+
+/// Where the page finds a file. A name that is not there would be a broken picture, so it stands out.
+pub fn Files.at(f: Files, name: str) -> str { f.names.get(name) ?? "MISSING-${name}" }
+
+priv fn mark_of(bytes: [u8]) -> str {
+    let h: u64 = 7
+    for b in bytes {
+        h = (h * 257u64 + b.to_u64()) % 1099511627689u64
+    }
+    let digits = "0123456789abcdefghijklmnopqrstuv"
+    let out = ""
+    for _k in 0u64..8u64 {
+        let n = h % 32u64
+        out.push(digits[n..n + 1u64])
+        h = h / 32u64
+    }
+    out
+}
+
+priv fn Files.take(mut f: Files, folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list("${FROM}/${folder}")? {
+        let dot = e.name.rfind(".") ?? 0u64
+        if dot == 0u64 {
+            continue
+        }
+        let bytes = std.sys.Fs.read("${FROM}/${folder}/${e.name}")?
+        let to = "a/${e.name[0u64..dot]}-${mark_of(bytes.view_of())}${e.name[dot..e.name.len()]}"
+        f.names.insert("${e.name}", to.clone())
+        std.sys.Fs.write("${OUT}/${to}", bytes)?
+    }
+}
+
+/// Without the line breaks and indents, which only people read.
+priv fn tight(text: str) -> str {
+    let out = ""
+    for line in text.split("\n") {
+        let t = line.trim()
+        if !t.is_empty() && !t.starts_with("//") {
+            out.push(t)
+            out.push("\n")
+        }
+    }
+    out
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        std.sys.Fs.make_dir_all("${OUT}/a")?
+        let files = Files {}
+        files.take("img")?
+        let style = std.sys.Fs.read_text("site/style.css")?.replace("img/echo.svg", files.at("echo.svg"))
+        let script = std.sys.Fs.read_text("site/page.js")?
+        let html = tight(page(files, tight(style), tight(script)))
+        std.sys.write_text("${OUT}/index.html", html)?
+        for name in ["icon.svg", "share.jpg"] {
+            std.sys.Fs.write("${OUT}/${name}", std.sys.Fs.read("${FROM}/${name}")?)?
+        }
+        std.sys.write_text("${OUT}/_headers", "/a/*\n  Cache-Control: public, max-age=31536000, immutable\n/pickprofile.mp4\n  Cache-Control: public, max-age=86400\n")?
+        std.sys.Stdio.eprintln("index.html has ${html.len()} bytes")
+    }
+}

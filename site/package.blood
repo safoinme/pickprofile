@@ -1,0 +1,5 @@
+Package {
+    name: "pickprofile_site"
+    entry: "pickprofile_site.main"
+    caps: [.Fs, .Stdio]
+}

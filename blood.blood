@@ -1,0 +1,283 @@
+namespace pickprofile
+
+// Blood: after blood-lang.org, the language PickProfile is written in. Nearly black, one red, and
+// words that look stamped. The chosen profile is the only stamp.
+
+priv const BLOOD_MARGIN_X: f32 = 90.0
+priv const BLOOD_MARGIN_TOP: f32 = 60.0
+priv const BLOOD_MARGIN_BOTTOM: f32 = 120.0
+priv const BLOOD_PER_ROW: u64 = 6
+priv const BLOOD_W: f32 = 112.0
+priv const BLOOD_H: f32 = 152.0
+priv const BLOOD_GAP: f32 = 8.0
+priv const BLOOD_ROW_GAP: f32 = 12.0
+/// The rough edge of a stamp lies this far outside its place.
+priv const BLOOD_ROUGH: f32 = 3.0
+
+priv const BLOOD_NAME: Type = Type { pt: 15.0, weight: .Semibold }
+
+pub fn blood() -> Theme {
+    Theme {
+        id: "blood"
+        name: "Blood"
+        name_font: BLOOD_NAME
+        name_width: 90.0
+        name_lines: 2
+        dark: Palette { card: 0x0A0A0A, text: 0xF2F2F2, quiet: 0xA2A2A2, soft: 0x262222, mark: 0xEE2F49, on_mark: 0x0A0A0A, tick: 0xEE2F49, on_tick: 0x0A0A0A, accent: 0xEE2F49, on_accent: 0x0A0A0A }
+        light: Palette { card: 0xF6F2EE, text: 0x141010, quiet: 0x5C5452, soft: 0xE4DBD6, mark: 0xC8152F, on_mark: 0xFFFFFF, tick: 0xC8152F, on_tick: 0xFFFFFF, accent: 0xC8152F, on_accent: 0xFFFFFF }
+        plan: blood_plan
+        back: blood_back
+        pictures: blood_pictures
+        paint: blood_paint
+        strip: blood_strip
+        strip_pictures: blood_strip_pictures
+        mark: { at => mark_picture(at, mark_at, BLOOD_ROUND, BLOOD_ROUND_GONE) }
+        preview: blood_preview
+    }
+}
+
+priv fn blood_light(p: Palette) -> bool { p.card == 0xF6F2EE }
+priv fn blood_red(light: bool) -> u32 { if light { 0xC8152F } else { 0xEE2F49 } }
+priv fn blood_ink(light: bool, chosen: bool) -> u32 { if chosen { if light { 0xFFFFFF } else { 0x0A0A0A } } else { if light { 0x141010 } else { 0xF2F2F2 } } }
+priv fn blood_quiet(light: bool, chosen: bool) -> u32 { if chosen { blood_ink(light, true) } else { if light { 0x5C5452 } else { 0xA2A2A2 } } }
+priv fn blood_line(light: bool, hover: bool) -> u32 { if hover { blood_red(light) } else { if light { 0xB9AEA9 } else { 0x5C5C5C } } }
+// Numbers when the picker waits.
+priv fn blood_dim(light: bool, chosen: bool) -> u32 { if chosen { if light { 0xF3B9C1 } else { 0x6B1521 } } else { if light { 0x8D8481 } else { 0x7A7A7A } } }
+
+/// Six to a row, and the rows as even as they can be.
+fn blood_plan(room: Room) -> Plan {
+    let count = room.count
+    let rows = std.num.max(1u64, (count + BLOOD_PER_ROW - 1u64) / BLOOD_PER_ROW)
+    let columns = std.num.max(1u64, (count + rows - 1u64) / rows)
+    let cols = columns.to_f32()
+    let wide = BLOOD_W * cols + BLOOD_GAP * (cols - 1.0)
+    let card_w = std.num.max(520.0, wide + 40.0)
+    let end = 76.0 + room.top + BLOOD_H * rows.to_f32() + BLOOD_ROW_GAP * (rows - 1u64).to_f32()
+    let after = if room.bottom > 0.0 { room.bottom + 10.0 } else { 0.0 }
+    let card = ui.Rect.new(BLOOD_MARGIN_X, BLOOD_MARGIN_TOP, card_w, end + after + 66.0)
+    let left = card.x + (card_w - wide) / 2.0
+    let places: Vec<ui.Rect> = []
+    for i in 0u64..count {
+        places.push(ui.Rect.new(left + (BLOOD_W + BLOOD_GAP) * (i % columns).to_f32(), card.y + 76.0 + room.top + (BLOOD_H + BLOOD_ROW_GAP) * (i / columns).to_f32(), BLOOD_W, BLOOD_H))
+    }
+    Plan {
+        size: ui.Size { w: card.w + 2.0 * BLOOD_MARGIN_X, h: card.h + BLOOD_MARGIN_TOP + BLOOD_MARGIN_BOTTOM }
+        card
+        header: ui.Rect.new(card.x + 22.0, card.y + 20.0, card.w - 44.0, 36.0)
+        footer: ui.Rect.new(card.x + 22.0, card.y + card.h - 56.0, card.w - 44.0, 46.0)
+        top: ui.Rect.new(card.x + 22.0, card.y + 64.0, card.w - 44.0, room.top)
+        bottom: ui.Rect.new(card.x + 22.0, card.y + end + 8.0, card.w - 44.0, room.bottom)
+        places: move places
+        columns
+    }
+}
+
+// Picture numbers. A mark comes plain and then on the stamp.
+priv const BLOOD_MARKS: u64 = 1
+priv const BLOOD_MARKS_ON: u64 = 7
+priv const BLOOD_LOCK: u64 = 13
+priv const BLOOD_STAMP: u64 = 14
+priv const BLOOD_ROUND: u64 = 15
+priv const BLOOD_ROUND_GONE: u64 = 21
+
+fn blood_pictures(light: bool) -> Vec<svg.Surface> {
+    let out: Vec<svg.Surface> = []
+    for chosen in [false, true] {
+        for i in 0u64..6u64 {
+            out.push(layer(blood_mark(i, 20.0, 23.0, 14.0, svg_colour(blood_ink(light, chosen))), 0.0, 0.0, 40.0, 40.0, 40.0, 40.0))
+        }
+    }
+    out.push(lock_picture("#141010", "#F6F2EE", if light { "#141010" } else { "#F2F2F2" }, 22.0))
+    let w = BLOOD_W + 2.0 * BLOOD_ROUGH
+    let h = BLOOD_H + 2.0 * BLOOD_ROUGH
+    out.push(layer("<path d='${blood_rough(BLOOD_ROUGH, BLOOD_ROUGH, BLOOD_W, BLOOD_H, 1.0)}' fill='${svg_colour(blood_red(light))}'/>", 0.0, 0.0, w, h, w, h))
+    out
+}
+
+/// A drop whose round part has the middle `x`, `y` and the radius `r`.
+priv fn blood_drop(x: f32, y: f32, r: f32) -> str {
+    "M${x} ${y - r * 1.62}C${x + r * 0.3} ${y - r * 1.05} ${x + r} ${y - r * 0.6} ${x + r} ${y}A${r} ${r} 0 1 1 ${x - r} ${y}C${x - r} ${y - r * 0.6} ${x - r * 0.3} ${y - r * 1.05} ${x} ${y - r * 1.62}Z"
+}
+
+/// Six drops that differ in shape, not only in colour.
+priv fn blood_mark(shape: u64, x: f32, y: f32, r: f32, c: str) -> str {
+    let thin = r * 0.17
+    let hollow = "<path d='${blood_drop(x, y, r - thin / 2.0)}' fill='none' stroke='${c}' stroke-width='${thin}'/>"
+    match shape {
+        0u64 => "<path d='${blood_drop(x, y, r)}' fill='${c}'/>"
+        // Half full.
+        1u64 => "${hollow}<path d='M${x - r} ${y}A${r} ${r} 0 0 0 ${x + r} ${y}Z' fill='${c}'/>"
+        // Two.
+        2u64 => "<path d='${blood_drop(x - r * 0.38, y + r * 0.26, r * 0.74)}' fill='${c}'/><path d='${blood_drop(x + r * 0.7, y - r * 0.52, r * 0.42)}' fill='${c}'/>"
+        // A ring in it.
+        3u64 => "<path fill-rule='evenodd' d='${blood_drop(x, y, r)}M${x - r * 0.52} ${y}A${r * 0.52} ${r * 0.52} 0 1 0 ${x + r * 0.52} ${y}A${r * 0.52} ${r * 0.52} 0 1 0 ${x - r * 0.52} ${y}Z' fill='${c}'/>"
+        // In stripes, as the printed bars are.
+        4u64 => {
+            let out = ""
+            for k in 0u64..5u64 {
+                let at = y - r * 0.95 + r * 0.42 * k.to_f32()
+                let d = at + r * 0.12 - y
+                let half = if d < 0.0 { r * (1.0 + d / r * 0.62) } else { std.f32.sqrt(std.num.max(0.0, r * r - d * d)) }
+                out.push("<rect x='${x - half}' y='${at}' width='${2.0 * half}' height='${r * 0.25}' fill='${c}'/>")
+            }
+            out.push("<path d='${blood_drop(x, y - r * 1.02, r * 0.3)}' fill='${c}'/>")
+            out
+        }
+        _ => hollow
+    }
+}
+
+/// A box with the uneven edge of a stamp. Always the same one, so nothing flickers.
+priv fn blood_rough(x: f32, y: f32, w: f32, h: f32, k: f32) -> str {
+    let bumps: [f32; 11] = [0.0, 1.6, 0.4, 2.2, 0.9, -0.6, 1.2, 0.2, 2.6, -0.4, 0.7]
+    let out = "M${x} ${y}"
+    let n: u64 = 14
+    for i in 1u64..n {
+        out.push("L${x + w * i.to_f32() / n.to_f32()} ${y - k * bumps[i * 3u64 % 11u64]}")
+    }
+    for i in 1u64..n {
+        out.push("L${x + w + k * bumps[i * 5u64 % 11u64]} ${y + h * i.to_f32() / n.to_f32()}")
+    }
+    for i in 1u64..n {
+        out.push("L${x + w - w * i.to_f32() / n.to_f32()} ${y + h + k * bumps[i * 7u64 % 11u64]}")
+    }
+    for i in 1u64..n {
+        out.push("L${x - k * bumps[i * 4u64 % 11u64]} ${y + h - h * i.to_f32() / n.to_f32()}")
+    }
+    out.push("Z")
+    out
+}
+
+priv fn blood_words(mut out: Vec<Paint>, at: ui.Rect, text: str, font: Type, ink: u32, align: Align) {
+    out.push(.Words { at, text: text.clone(), font, ink, align })
+}
+
+fn blood_paint(plan: Plan, tiles: [TileView], paused: bool, p: Palette) -> Vec<Paint> {
+    let light = blood_light(p)
+    let out: Vec<Paint> = [.Picture { at: ui.Rect.new(0.0, 0.0, plan.size.w, plan.size.h), picture: 0u64 }]
+    for i in 0u64..tiles.len() {
+        let t = tiles[i]
+        let at = plan.places[i]
+        let on = t.highlighted
+        let number = ui.Rect.new(at.x + 54.0, at.y + 13.0, 47.0, 30.0)
+        let ink = blood_ink(light, on)
+        if t.availability is .Empty {
+            let quiet = blood_quiet(light, false)
+            out.push(.Block { at, fill: .None, line: .Some(blood_line(light, false)), width: 1.0, radius: 0.0 })
+            if t.number is .Some(n) {
+                blood_words(mut out, number, "${n}", Type { pt: 26.0 }, if paused { blood_dim(light, false) } else { quiet }, .End)
+            }
+            blood_words(mut out, ui.Rect.new(at.x + 11.0, at.y + 98.0, 90.0, 18.0), "Empty", BLOOD_NAME, quiet, .Start)
+            continue
+        }
+        if on {
+            out.push(.Picture { at: ui.Rect.new(at.x - BLOOD_ROUGH, at.y - BLOOD_ROUGH, at.w + 2.0 * BLOOD_ROUGH, at.h + 2.0 * BLOOD_ROUGH), picture: BLOOD_STAMP })
+        } else {
+            let thick = if t.hovered { 3.0 } else { 1.0 }
+            out.push(.Block { at: ui.Rect.new(at.x, at.y + at.h - thick, at.w, thick), fill: .Some(blood_line(light, t.hovered)), line: .None, width: 0.0, radius: 0.0 })
+        }
+        out.push(.Picture { at: ui.Rect.new(at.x + 7.0, at.y + 12.0, 40.0, 40.0), picture: (if on { BLOOD_MARKS_ON } else { BLOOD_MARKS }) + mark_at(i) })
+        if t.number is .Some(n) {
+            blood_words(mut out, number, "${n}", Type { pt: 26.0 }, if paused { blood_dim(light, on) } else { ink }, .End)
+        }
+        if t.availability is .Blocked {
+            out.push(.Picture { at: ui.Rect.new(at.x + 48.0, at.y + 34.0, 18.0, 18.0), picture: BLOOD_LOCK })
+        }
+        let lines = t.lines.len()
+        for k in 0u64..lines {
+            blood_words(mut out, ui.Rect.new(at.x + 11.0, at.y + 98.0 - 18.0 * (lines - 1u64 - k).to_f32(), 90.0, 18.0), t.lines[k], BLOOD_NAME, ink, .Start)
+        }
+        if !t.browser.is_empty() {
+            blood_words(mut out, ui.Rect.new(at.x + 11.0, at.y + 120.0, 90.0, 16.0), t.browser, Type { pt: 12.0 }, blood_quiet(light, on), .Start)
+        }
+    }
+    out
+}
+
+/// Printed dots that grow towards the bottom of a box.
+priv fn blood_dots(w: f32, h: f32, rows: u64) -> str {
+    let out = ""
+    let step: f32 = 7.0
+    for r in 0u64..rows {
+        let s = 0.7 + 2.5 * (r + 1u64).to_f32() / rows.to_f32()
+        let y = h - step * (rows - r).to_f32() + 2.0
+        let x = 11.0 + (if r % 2u64 == 0u64 { 0.0 } else { step / 2.0 })
+        while x < w - 11.0 {
+            out.push("M${x} ${y}h${s}v${s}h-${s}z")
+            x += step
+        }
+    }
+    out
+}
+
+fn blood_back(plan: Plan, light: bool) -> svg.Surface {
+    let out = card_back(plan, light, if light { "#F6F2EE" } else { "#0A0A0A" }, 12.0)
+    over(mut out, on_card(plan, "<path d='${blood_dots(plan.card.w, plan.card.h, 7u64)}' fill='${if light { "#EBE3DE" } else { "#1D1112" }}'/>"), 1.0)
+    out
+}
+
+// The strip: a drop and its number on a line, and the chosen one on a small stamp.
+fn blood_strip(cells: [ui.Rect], tiles: [TileView], p: Palette) -> Vec<Paint> {
+    let light = blood_light(p)
+    let out: Vec<Paint> = []
+    for i in 0u64..cells.len() {
+        let t = tiles[i]
+        let c = cells[i]
+        let w = std.num.min(68.0, c.w - 6.0)
+        let at = ui.Rect.new(c.x + (c.w - w) / 2.0, c.y + 6.0, w, 48.0)
+        let on = t.highlighted
+        let number = ui.Rect.new(at.x + at.w - 31.0, at.y + 14.0, 24.0, 20.0)
+        if t.availability is .Empty {
+            out.push(.Block { at, fill: .None, line: .Some(blood_line(light, false)), width: 1.0, radius: 0.0 })
+            if t.number is .Some(k) {
+                blood_words(mut out, number, "${k}", Type { pt: 15.0 }, blood_quiet(light, false), .End)
+            }
+            continue
+        }
+        if on {
+            out.push(.Picture { at: ui.Rect.new(at.x - 2.0, at.y - 2.0, at.w + 4.0, at.h + 4.0), picture: BLOOD_STAMP })
+        } else {
+            let thick = if t.hovered { 3.0 } else { 1.0 }
+            out.push(.Block { at: ui.Rect.new(at.x, at.y + at.h - thick, at.w, thick), fill: .Some(blood_line(light, t.hovered)), line: .None, width: 0.0, radius: 0.0 })
+        }
+        let mark = ui.Rect.new(at.x + 5.0, at.y + 9.0, 28.0, 28.0)
+        out.push(.Picture { at: mark, picture: (if on { BLOOD_MARKS_ON } else { BLOOD_MARKS }) + mark_at(i) })
+        if t.availability is .Blocked {
+            out.push(.Picture { at: ui.Rect.new(mark.x + 17.0, mark.y + 15.0, 15.0, 15.0), picture: BLOOD_LOCK })
+        }
+        if t.number is .Some(k) {
+            blood_words(mut out, number, "${k}", Type { pt: 15.0 }, blood_ink(light, on), .End)
+        }
+    }
+    strip_names(mut out, cells, tiles, 40.0, 44.0, 20.0, p.on_accent, p.accent)
+    out
+}
+
+fn blood_strip_pictures(light: bool) -> Vec<svg.Surface> {
+    let out: Vec<svg.Surface> = []
+    for i in 0u64..6u64 {
+        out.push(layer(blood_mark(i, 19.0, 20.5, 10.5, svg_colour(blood_red(light))), 0.0, 0.0, 38.0, 34.6, 38.0, 34.6))
+    }
+    // A profile that is gone.
+    out.push(layer(blood_mark(5u64, 19.0, 20.0, 7.0, svg_colour(blood_quiet(light, false))), 0.0, 0.0, 38.0, 34.6, 38.0, 34.6))
+    out
+}
+
+fn blood_preview(light: bool) -> svg.Surface {
+    let card = if light { "#F6F2EE" } else { "#0A0A0A" }
+    let red = svg_colour(blood_red(light))
+    let line = svg_colour(blood_line(light, false))
+    let body = ""
+    for i in 0u64..3u64 {
+        let x = 16.0 + 41.0 * i.to_f32()
+        let ink = svg_colour(blood_ink(light, i == 0u64))
+        if i == 0u64 {
+            body.push("<path d='${blood_rough(x, 22.0, 36.0, 50.0, 0.5)}' fill='${red}'/>")
+        } else {
+            body.push("<rect x='${x}' y='71' width='36' height='1' fill='${line}'/>")
+        }
+        body.push(blood_mark(i, x + 18.0, 42.0, 9.0, ink))
+        body.push("<rect x='${x + 7.0}' y='59' width='22' height='3' fill='${ink}'/>")
+    }
+    layer("<rect width='150' height='94' rx='12' fill='${if light { "#8D8481" } else { "#7A7A7A" }}'/><rect x='1' y='1' width='148' height='92' rx='11' fill='${card}'/>${body}", 0.0, 0.0, PREVIEW.w, PREVIEW.h, PREVIEW.w, PREVIEW.h)
+}

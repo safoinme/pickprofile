@@ -1,0 +1,354 @@
+namespace pickprofile_site
+
+// The words of the page. What repeats comes from lists: a new look is one line in `LOOKS`.
+
+priv struct Look { file: str, name: str }
+priv struct Rule { button: str, picture: str, why: str, next: str }
+priv struct Question { id: str, asks: str, says: str }
+
+priv fn looks() -> Vec<Look> {
+    [
+        Look { file: "look-pegs", name: "Pegs" }
+        Look { file: "look-aperture", name: "Aperture" }
+        Look { file: "look-signs", name: "Signs" }
+        Look { file: "look-hop", name: "Hop" }
+        Look { file: "look-rings", name: "Rings" }
+        Look { file: "look-doors", name: "Doors" }
+        Look { file: "look-keys", name: "Keys" }
+        Look { file: "look-print", name: "Print" }
+        Look { file: "look-field", name: "Field" }
+        Look { file: "look-blood", name: "Blood" }
+    ]
+}
+
+priv fn number_word(n: u64) -> str { match n { 8u64 => "Eight", 9u64 => "Nine", 10u64 => "Ten", 11u64 => "Eleven", 12u64 => "Twelve", _ => "Many" } }
+
+priv fn rules() -> Vec<Rule> {
+    [
+        Rule { button: "Google Docs", picture: "panel-docs", why: "Google Docs opens in <b>Work</b>. A link to <b>docs.google.com</b> uses your work profile.", next: "" }
+        Rule { button: "School", picture: "panel-classroom", why: "School links open in <b>Family</b>. Homework from <b>classroom.google.com</b> stays out of Work.", next: "" }
+        Rule { button: "Slack", picture: "panel-slack", why: "Choose <b>Everything from Slack</b>. Every link from Slack goes to <b>Work</b>, whatever the site.", next: "" }
+        Rule { button: "Change a rule", picture: "move-before", why: "A video just opened in <b>Personal</b>. Click the menu bar icon and choose the blue hat to open it in <b>Family</b>.", next: "Move the last link to Family" }
+    ]
+}
+
+/// What follows the last rule, one click after another.
+priv fn steps() -> Vec<Rule> {
+    [
+        Rule { button: "", picture: "move-after", why: "The video opened in <b>Family</b>. One more click changes the rule for YouTube.", next: "Change the rule" }
+        Rule { button: "", picture: "move-changed", why: "Now YouTube opens in <b>Family</b>.", next: "Try again" }
+    ]
+}
+
+priv fn questions() -> Vec<Question> {
+    [
+        Question { id: "", asks: "What does it know about me?", says: r##"<p>PickProfile sees which profiles exist and when you last used each one. It reads their names where macOS allows it. It never reads your history, passwords or pages.</p> <p>It has no code that uses the network. Your browser gets the link. Rules and settings stay on your Mac.</p>"## }
+        Question { id: "", asks: "What happens to my links?", says: r##"<p>Each link is saved on your Mac until your browser receives it. Close the picker and the unopened link waits in the menu bar for a day. If the app is closed when that day ends, it deletes the link the next time it starts.</p> <p>Only the last ten opened links stay in memory. They disappear when you quit.</p>"## }
+        Question { id: "", asks: "Which browsers work?", says: r##"<p>Pick profiles in Chrome, Edge, Brave, Vivaldi, Comet, Helium and Chromium. So far, testing has used made-up profiles. Each real browser still needs checking.</p> <p>Links clicked inside a browser stay there. Safari, Firefox and other browsers open as a whole. You can’t choose a profile inside them. Arc isn’t offered. PickProfile can’t tell two Slack workspaces apart.</p>"## }
+        Question { id: "", asks: "Can I change my mind?", says: r##"<p>Hold <kbd>Fn</kbd> as you click a link until the picker appears. Or press <kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>L</kbd> to open the panel. Click a different profile to open the last link there too. One more click can change the rule.</p>"## }
+        Question { id: "install", asks: "What should I know before installing?", says: r##"<p>It needs Apple silicon and macOS 15 or later. So far it has only run on macOS 27.</p> <p>Apple hasn’t checked this early release, so macOS blocks it the first time. Open PickProfile once and choose <strong>Done</strong>. Then go to System Settings, <strong>Privacy &amp; Security</strong>, scroll down and choose <strong>Open Anyway</strong>.</p> <p>The code is open, and you can <a href="https://github.com/safoinme/pickprofile#build-it">build it yourself</a> instead.</p>"## }
+        Question { id: "", asks: "How do I stop using it?", says: r##"<p>In the menu bar, open PickProfile, then <strong>Settings…</strong> and <strong>Stop using PickProfile…</strong>. Choose your browser. Tick <strong>Also delete</strong> to remove rules, settings and saved links. Quit PickProfile and move it to the Trash.</p> <p>Already deleted it? In System Settings, open Desktop &amp; Dock and choose your default web browser.</p>"## }
+    ]
+}
+
+/// Both versions of a picture, for a button whose click shows it.
+priv fn both(f: Files, name: str) -> str { "data-l='${f.at("${name}-light.avif")}' data-d='${f.at("${name}-dark.avif")}'" }
+
+priv fn picture(f: Files, name: str, id: str, size: str, alt: str, more: str) -> str {
+    "<picture><source media='(prefers-color-scheme:dark)' srcset='${f.at("${name}-dark.avif")}'><img id='${id}' src='${f.at("${name}-light.avif")}' ${size} alt='${alt}' ${more}></picture>"
+}
+
+priv fn icon(name: str) -> str { "<svg aria-hidden='true'><use href='#${name}'/></svg>" }
+
+pub fn page(f: Files, style: str, script: str) -> str {
+    let out = ""
+    out.push(head(f, style))
+    out.push(cover(f))
+    out.push("<main>")
+    out.push(story(f))
+    out.push(film(f))
+    out.push(rule_part(f))
+    out.push(look_part(f))
+    out.push(speed())
+    out.push(answers())
+    out.push("</main>")
+    out.push(foot())
+    out.push("<script>${script}</script></body></html>")
+    out
+}
+
+priv fn head(f: Files, style: str) -> str {
+    let out = ""
+    out.push(r##"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>PickProfile — Choose where links open on Mac</title>
+<meta name="description" content="Choose which browser profile opens a link from Messages or Mail. PickProfile is a free, open source menu bar app for Mac.">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="canonical" href=""##)
+    out.push(SITE)
+    out.push(r##"">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PickProfile">
+<meta property="og:url" content=""##)
+    out.push(SITE)
+    out.push(r##"">
+<meta property="og:title" content="PickProfile — Choose where links open on Mac">
+<meta property="og:description" content="Choose a profile with one key. Let PickProfile remember next time. Free and open source for Mac.">
+<meta property="og:image" content=""##)
+    out.push(SITE)
+    out.push(r##"share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="PickProfile for Mac, showing a YouTube link from Messages with Personal selected.">
+<meta name="theme-color" content="#f4f4fa" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#1a1927" media="(prefers-color-scheme:dark)">
+<meta name="twitter:card" content="summary_large_image">
+"##)
+    // The first picture is asked for before the browser has read the rest.
+    out.push("<link rel='preload' as='image' type='image/avif' fetchpriority='high' media='(prefers-color-scheme:light)' href='${f.at("youtube-1-light.avif")}'><link rel='preload' as='image' type='image/avif' fetchpriority='high' media='(prefers-color-scheme:dark)' href='${f.at("youtube-1-dark.avif")}'>")
+    out.push(r##"<style>"##)
+    out.push(style)
+    out.push(r##"</style>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+ <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+ <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+ <symbol id="play" viewBox="0 0 26 26"><circle cx="13" cy="13" r="11.7"/><path d="M11 8.8v8.4l6.7-4.2Z" fill="currentColor" stroke="none"/></symbol>
+ <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+</svg>"##)
+    out
+}
+
+priv fn cover(f: Files) -> str {
+    let out = ""
+    out.push(r##"<a class="skip" href="#main">Skip to content</a>
+<div class="cover" id="top">
+ <header class="wrap">
+  <a class="brand" href="#top"><img width="44" height="44" src="icon.svg" alt="">PickProfile</a>
+  <nav aria-label="Main">
+   <a href="#profiles">Profiles</a><a href="#rules">Rules</a><a href="#looks">Looks</a><a href="#details">Privacy</a>
+   <a href=""##)
+    out.push(REPO)
+    out.push(r##"">GitHub <svg aria-hidden="true"><use href="#external"/></svg></a>
+  </nav>
+ </header>
+ <div id="main" class="lead wrap">
+  <div class="intro">
+   <h1>Pick where<br><em>links open.</em></h1>
+   <p>PickProfile lets you open a friend’s YouTube link in your Personal profile, even if you last used Work.</p>
+   <div class="actions">
+    <a class="button" href=""##)
+    out.push(DMG)
+    out.push(r##""><svg aria-hidden="true"><use href="#download"/></svg> Download for Mac</a>
+    <a class="watch" href="#film"><svg aria-hidden="true"><use href="#play"/></svg> Watch 51 seconds</a>
+   </div>
+   <p class="fine">Free for Mac · Apple silicon · macOS 15 or later</p>
+   <a class="early" href="#install">Early release · One extra step to open it</a>
+  </div>
+  <div class="hands">
+   <div class="picker" role="group" aria-label="Try a YouTube link. Pick a hat or press a number between 1 and 4.">
+    <div id="options">"##)
+    out.push(picture(f, "youtube-1", "pick", "width='1480' height='1034'", "PickProfile asks where to open a YouTube link from Messages. Personal is selected.", "fetchpriority='high'"))
+    out.push(r##"
+    <div id="hats">"##)
+    let names = ["Personal", "Work", "Family", "Safari"]
+    for i in 0u64..names.len() {
+        // Safari has no picture of its own.
+        let pictures = if i < 3u64 { both(f, "youtube-${i + 1u64}") } else { "" }
+        out.push("<button type='button' data-name='${names[i]}' ${pictures} aria-label='${i + 1u64} — ${names[i]}' aria-pressed='${i == 0u64}' style='left:${23.48 + 17.7 * i.to_f64()}%'></button>")
+    }
+    out.push(r##"</div>
+    <img class="cursor" src=""##)
+    out.push(f.at("pointer.svg"))
+    out.push(r##"" width="64" height="64" alt=""></div>
+    <div id="opened" hidden>
+     <div class="videoHead"><b>YouTube</b><span id="choice">Personal</span></div>
+     <img src=""##)
+    out.push(f.at("hike.svg"))
+    out.push(r##"" width="880" height="424" alt="Mountain peaks at sunset">
+     <div class="movieFoot"><strong>Weekend hike</strong><button type="button" id="reset">Try again</button></div>
+    </div>
+   </div>
+   <div class="keyrow" id="keyrow" role="group" aria-label="Choose a destination by number">"##)
+    for i in 0u64..names.len() {
+        out.push("<button type='button' aria-label='${i + 1u64} — ${names[i]}' aria-pressed='${i == 0u64}'>${i + 1u64}</button>")
+    }
+    out.push(r##"</div>
+   <div class="response" id="result" role="status"><strong>Try it</strong> · <span class="desktop">Press 1 for Personal or click a hat.</span><span class="mobile">Tap a hat or a number.</span></div>
+  </div>
+ </div>
+</div>"##)
+    out
+}
+
+priv fn story(f: Files) -> str {
+    let out = ""
+    out.push(r##"<section class="wrap section profiles" id="profiles" aria-labelledby="what">
+ <div>
+  <h2 id="what">What is a<br><em>browser profile?</em></h2>
+  <p class="bodyCopy">A profile is a separate space in your browser. In Chrome, Edge or Brave, you can have one for Personal, one for Work and one for Family. Each has its own accounts, bookmarks and history.</p>
+ </div>
+ <img src=""##)
+    out.push(f.at("profiles.svg"))
+    out.push(r##"" width="840" height="446" loading="lazy" alt="One browser with three separate profiles. Personal holds videos, Work holds team files and Family holds schoolwork.">
+ <div class="problem">
+  <h3>Why do links go to the wrong one?</h3>
+  <p>A link from Messages or Mail can open in the profile you used last. A friend’s video ends up in your Work history. A work document opens in Personal and says “You need access.”</p>
+ </div>
+</section>
+<section class="how" aria-labelledby="how-title">
+ <div class="wrap section">
+  <div class="howCopy">
+   <h2 id="how-title">PickProfile<br><em>remembers.</em></h2>
+   <p class="bodyCopy">Click a link in Messages. PickProfile asks which profile to use. Press <kbd>1</kbd> for Personal.</p>
+   <p class="bodyCopy">Hold Command <kbd>⌘</kbd> as you choose to save a rule. Now YouTube always opens in Personal.</p>
+  </div>
+  <div class="nextDemo">
+   <div class="example">
+    <div id="remember">"##)
+    out.push(picture(f, "youtube-always", "always", "width='1480' height='1034'", "Personal is selected and Always open youtube.com here is checked.", "loading='lazy' decoding='async'"))
+    out.push(r##"</div>
+    <div id="sailing" hidden><div class="videoHead"><b>YouTube</b><span>Personal</span></div><img src=""##)
+    out.push(f.at("sea.svg"))
+    out.push(r##"" loading="lazy" alt="A sailboat on a sunny day" width="880" height="424"><strong>Sailing</strong></div>
+   </div>
+   <button type="button" class="textlink" id="second">Try the next YouTube link <svg aria-hidden="true"><use href="#arrow"/></svg></button>
+   <p id="payoff" role="status">The next video goes straight there.</p>
+  </div>
+ </div>
+</section>"##)
+    out
+}
+
+priv fn film(f: Files) -> str {
+    let out = ""
+    out.push(r##"<section class="cinema" id="film" aria-labelledby="filmTitle">
+ <div class="wrap">
+  <div class="capline"><h2 id="filmTitle">Watch <em>PickProfile.</em></h2><span class="label">00:51 · No narration</span></div>
+  <div class="player"><video controls playsinline preload="none" width="1920" height="1080" poster=""##)
+    out.push(f.at("poster.avif"))
+    out.push(r##"" aria-label="How PickProfile works. All instructions appear on screen."><source src="pickprofile.mp4" type="video/mp4"></video><button type="button" id="start" aria-label="Play PickProfile film" hidden><svg aria-hidden="true" viewBox="0 0 32 32"><path d="M10 5 28 16 10 27Z" fill="currentColor" stroke-linejoin="round" stroke-width="2"/></svg></button></div>
+  <details><summary>Read the film transcript</summary>
+   <p>One browser. Three profiles. Personal, Work and Family each have separate accounts, bookmarks and history.</p>
+   <p>Links follow the profile you used last. A friend’s YouTube video from Messages ends up in Work history. A work document from Mail opens in Personal and says “You need access.”</p>
+   <p>PickProfile asks which profile to use. Press 1 for Personal. Hold Command to save your choice. YouTube always opens in Personal. The next video goes straight there, without asking again.</p>
+   <p>Google Docs opens in Work. School links open in Family. Every link from Slack goes to Work.</p>
+   <p>Click the menu bar icon. Move the last link to Family. One more click changes the rule. Ten looks. Light and dark.</p>
+   <p>PickProfile. Free and open source for Mac. Visit pickprofile.pages.dev.</p>
+  </details>
+ </div>
+</section>"##)
+    out
+}
+
+priv fn rule_part(f: Files) -> str {
+    let out = ""
+    out.push(r##"<section class="wrap section rules" id="rules" aria-labelledby="ruleTitle">
+ <div class="ruleCopy">
+  <p class="label">Rules</p>
+  <h2 id="ruleTitle">A profile for<br><em>each link.</em></h2>
+  <p class="bodyCopy">A rule can cover a site, part of a site or every link from one app. Try these examples.</p>
+  <div id="examples" role="group" aria-label="Examples of rules">"##)
+    let all = rules()
+    for i in 0u64..all.len() {
+        out.push("<button type='button' ${both(f, all[i].picture)} data-why='${all[i].why}' data-next='${all[i].next}' aria-pressed='${i == 0u64}'>${all[i].button}</button>")
+    }
+    out.push(r##"</div>
+  <template id="steps">"##)
+    for s in steps() {
+        out.push("<i ${both(f, s.picture)} data-why='${s.why}' data-next='${s.next}'></i>")
+    }
+    out.push(r##"</template>
+  <div class="explain" aria-live="polite" aria-atomic="true">
+   <p id="reason">Google Docs opens in <b>Work</b>. A link to <b>docs.google.com</b> uses your work profile.</p>
+   <button type="button" id="compare" hidden></button>
+  </div>
+  <p class="restore">Changed your mind? Click the menu bar icon to move the last link to another profile. One more click changes the rule.</p>
+ </div>
+ <div class="demo">
+  "##)
+    out.push(picture(f, "panel-docs", "ruleImage", "width='1120' height='1262'", "The menu bar panel shows docs.google.com opened in Work.", "loading='lazy' decoding='async'"))
+    out.push(r##"
+ </div>
+</section>"##)
+    out
+}
+
+priv fn look_part(f: Files) -> str {
+    let out = ""
+    out.push(r##"<section class="looks section" id="looks" aria-labelledby="lookTitle">
+ <div class="wrap">
+  <div class="capline">
+   <h2 id="lookTitle">"##)
+    out.push(number_word(looks().len()))
+    out.push(r##" <em>looks.</em></h2>
+   <div class="switch" role="group" aria-label="Picker appearance"><button type="button" aria-pressed="true">Light</button><button type="button" aria-pressed="false">Dark</button></div>
+  </div>
+  <div class="gallery">
+   <button type="button" aria-label="Previous look" id="prev"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+   <div class="sample" aria-live="polite"><img id="look" src=""##)
+    out.push(f.at("look-blood-light.avif"))
+    out.push(r##"" loading="lazy" alt="Blood in light mode" width="1400" height="1024"></div>
+   <button type="button" aria-label="Next look" id="next"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+  </div>
+  <div class="index" role="group" aria-label="Choose a look" id="choices">"##)
+    for l in looks() {
+        out.push("<button type='button' ${both(f, l.file)} aria-pressed='${l.name == "Blood"}'>${l.name}</button>")
+    }
+    out.push(r##"</div>
+ </div>
+</section>"##)
+    out
+}
+
+/// Measured with the app itself on an M1 Max. Change them only together with a new measurement.
+priv fn speed() -> str {
+    let out = "<section class='wrap section speed' id='speed' aria-labelledby='speedTitle'><h2 id='speedTitle'>Faster than<br><em>you can look.</em></h2><dl>"
+    for (n, unit, what) in [("34", "ms", "from the link to a finished picker"), ("0.1", "%", "of one processor core while it waits"), ("2.8", "MB", "to download")] {
+        out.push("<div><dt>${n}<small>${unit}</small></dt><dd>${what}</dd></div>")
+    }
+    out.push("</dl><p class='fine'>The middle of 30 links on an M1 Max. PickProfile and this page are written in <a href='https://blood-lang.org/'>Blood</a>.</p></section>")
+    out
+}
+
+priv fn answers() -> str {
+    let out = ""
+    out.push(r##"<section class="wrap info section" id="details" aria-labelledby="infoTitle">
+ <div>
+  <p class="label">Good to know</p>
+  <h2 id="infoTitle">Your links.<br><em>Your Mac.</em></h2><p class="bodyCopy">PickProfile is free and open source. Read the <a href=""##)
+    out.push(REPO)
+    out.push(r##"">code on GitHub</a>.</p>
+ </div>
+ <div class="faq">"##)
+    let all = questions()
+    for i in 0u64..all.len() {
+        let q = all[i]
+        let id = if q.id.is_empty() { "" } else { " id='${q.id}'" }
+        out.push("<details${id}${if i == 0u64 { " open" } else { "" }}><summary>${q.asks}</summary>${q.says}</details>")
+    }
+    out.push(r##"</div>
+</section>"##)
+    out
+}
+
+priv fn foot() -> str {
+    let out = ""
+    out.push(r##"<footer>
+ <div class="wrap">
+  <a class="brand" href="#top"><img src="icon.svg" width="44" height="44" alt="">PickProfile</a>
+  <a href=""##)
+    out.push(REPO)
+    out.push(r##"">Source on GitHub <svg aria-hidden="true"><use href="#external"/></svg></a>
+  <a class="button" href=""##)
+    out.push(DMG)
+    out.push(r##""><svg aria-hidden="true"><use href="#download"/></svg> Download for Mac</a>
+ </div>
+</footer>"##)
+    out
+}

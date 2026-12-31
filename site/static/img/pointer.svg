@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-51 -51 597 597">
+<defs>
+<linearGradient id="apricot" x2=".73" y2=".88"><stop stop-color="#ff9a5a"/><stop offset="1" stop-color="#ff3d77"/></linearGradient>
+<linearGradient id="violet" x2=".73" y2=".88"><stop stop-color="#b57bff"/><stop offset="1" stop-color="#6a35ff"/></linearGradient>
+<linearGradient id="ice" x2=".73" y2=".88"><stop stop-color="#fff"/><stop offset="1" stop-color="#cfe3ff"/></linearGradient>
+<path id="p" d="M0 0L306 118L196 170Q178 178 170 196L118 306Z" stroke-linejoin="round" stroke-width="70"/>
+</defs>
+<use href="#p" x="174" y="174" stroke="url(#apricot)" fill="url(#apricot)"/>
+<use href="#p" x="87" y="87" stroke="url(#violet)" fill="url(#violet)"/>
+<use href="#p" stroke="url(#ice)" fill="url(#ice)"/>
+</svg>

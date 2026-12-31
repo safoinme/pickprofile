@@ -14,9 +14,10 @@ A free browser profile picker for the Mac menu bar, written in [Blood](https://g
 - **Asks again when you want.** Hold Fn while you click a link, until the picker shows.
 - **Loses nothing.** Close the picker and the link waits in the menu bar for a day.
 - **Fixes mistakes.** Open the panel (⌃⌘L) and send the last link to another profile. One more click changes its rule.
-- **Nine looks**, each in light and dark.
+- **Fast.** About 34 ms from the link to a finished picker, and about 0.1% of one processor core while it waits (measured on an M1 Max).
+- **Ten looks**, each in light and dark.
 
-![All nine looks](docs/looks.png)
+![All ten looks](docs/looks.png)
 
 ## What it needs
 
@@ -61,6 +62,8 @@ You need [Blood](https://github.com/anomalyco/blood) 0.0.26 and Apple's command 
 blood check && blood test               # the logic
 ./build-app.sh e2e && ./e2e/run.sh      # every window, in a test copy that opens no browser
 ```
+
+The website is a Blood program too: `blood run pickprofile_site.main` writes it to `build/site`.
 
 Most of it is Blood. `mac_host.m` is Objective-C, for the few things only macOS can do.
 

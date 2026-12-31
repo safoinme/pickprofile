@@ -1,0 +1,32 @@
+<svg viewBox="0 0 840 446" xmlns="http://www.w3.org/2000/svg">
+<style>@media(prefers-color-scheme:dark){
+ .base{fill:#201f30;stroke:#38354f}.chrome{stroke:#37354a}.dots{fill:#77748d}.title{fill:#f1edff}
+ .green{fill:#163b35}.amber{fill:#403421}.blue{fill:#1e3056}.legend{fill:#d2d3e3}
+}</style><defs>
+ <linearGradient id="mint" x2=".35" y2="1"><stop stop-color="#48bd8f"/><stop offset="1" stop-color="#167955"/></linearGradient>
+ <linearGradient id="gold" x2=".24" y2="1"><stop stop-color="#ffcf5e"/><stop offset="1" stop-color="#f2a717"/></linearGradient>
+ <linearGradient id="sky" x2=".24" y2="1"><stop stop-color="#79a8ff"/><stop offset="1" stop-color="#356ae1"/></linearGradient>
+ <symbol id="personal" viewBox="0 0 140 110">
+ <path d="M24 75Q27 13 68 13T116 75Z" fill="url(#mint)"/><path d="M25 62Q66 76 114 61L116 78H24Z" fill="#135f48"/>
+ <path d="M10 67Q69 89 130 67Q139 64 137 77C133 108 16 109 5 78Q1 64 10 67" fill="#18815a"/>
+ <path d="M7 74Q62 95 134 74" stroke="#32a273" stroke-width="5" fill="none"/>
+ </symbol>
+ <symbol id="work" viewBox="0 0 140 110">
+ <path d="M29 17Q28 7 40 7H100Q111 7 110 17L105 84H34Z" fill="url(#gold)"/>
+ <path d="M32 61H107V82H33Z" fill="#c78419"/><rect x="7" y="80" width="126" height="23" rx="11" fill="#df9714"/><rect x="7" y="78" width="126" height="19" rx="10" fill="#ffbd30"/>
+ </symbol>
+ <symbol id="family" viewBox="0 0 140 110">
+ <circle cx="70" cy="15" r="15" fill="#5886e8"/><path d="M20 81Q24 21 70 21T120 81Z" fill="url(#sky)"/><rect x="13" y="74" width="114" height="31" rx="9" fill="#305ebf"/>
+ <path d="M30 83v13m16-13v13m16-13v13m16-13v13m16-13v13m16-13v13" fill="none" stroke="#5687ec" stroke-width="6" stroke-linecap="round"/>
+ </symbol>
+</defs>
+<rect class="base" x="1" y="1" width="838" height="444" rx="30" fill="#fff" stroke="#e5e3ef" stroke-width="2"/>
+<circle cx="36" cy="37" r="6" fill="#cfcedc"/><circle cx="56" cy="37" r="6" fill="#d7d6e4"/><circle cx="76" cy="37" r="6" fill="#e3e2ec"/>
+<path class="chrome" d="M1 72H839M285 108V410M555 108V410" stroke="#ecebf6" stroke-width="2"/>
+<g class="title" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,sans-serif" font-size="24" font-weight="500" fill="#17162a">
+<text x="420" y="46">One browser</text>
+<rect class="green" x="26" y="94" width="244" height="326" rx="22" fill="#eef8f3"/><rect class="amber" x="298" y="94" width="244" height="326" rx="22" fill="#fff6e1"/><rect class="blue" x="570" y="94" width="244" height="326" rx="22" fill="#eef3ff"/>
+<use href="#personal" x="74" y="123" width="148" height="116"/><use href="#work" x="346" y="123" width="148" height="116"/><use href="#family" x="618" y="123" width="148" height="116"/>
+<g font-weight="640" font-size="34" letter-spacing="-1.1"><text x="148" y="292">Personal</text><text x="420" y="292">Work</text><text x="692" y="292">Family</text></g>
+<g class="legend" font-size="25" fill="#49495c" letter-spacing="-.6"><text x="148" y="353">My videos</text><text x="420" y="353">Team files</text><text x="692" y="353">Schoolwork</text></g>
+</g></svg>

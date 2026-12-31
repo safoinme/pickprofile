@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1330 1150" fill="none" stroke="#735bc7">
+<defs><path id="p" d="M118 10 Q-23 -44 18 90 L312 939 Q344 1044 409 909 L548 611 Q576 549 640 522 L936 391 Q1049 339 938 299 Z"/></defs>
+<g stroke-width="2"><use href="#p" x="24" y="20"/><use href="#p" x="155" y="151"/><use href="#p" x="286" y="282"/></g>
+</svg>

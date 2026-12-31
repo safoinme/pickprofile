@@ -699,11 +699,10 @@ drag Move Fernhill 90
 wait 0.4
 click Show Tidewater
 shot $SHOTS/settings-changed-dark.png
-scroll 900
-wait 0.4
 click Open the panel with
 wait 0.5
 menu ⌃⌘J
+scroll 900
 wait 0.4
 click Privacy
 scroll 900

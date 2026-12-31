@@ -128,7 +128,7 @@ pub enum Paint {
 
 /// The themes. The state keeps this, not the `Theme`, because Blood's window loop cannot store functions.
 @derive(Copy, Eq, Show)
-pub enum ThemeId { Pegs, Signs, Hop, Aperture, Rings, Doors, Keys, Print, Field }
+pub enum ThemeId { Pegs, Signs, Hop, Aperture, Rings, Doors, Keys, Print, Field, Blood }
 
 pub fn ThemeId.theme(id: ThemeId) -> Theme {
     match id {
@@ -141,11 +141,12 @@ pub fn ThemeId.theme(id: ThemeId) -> Theme {
         .Keys => keys()
         .Print => print()
         .Field => field()
+        .Blood => blood()
     }
 }
 
 /// In the order Settings shows them.
-pub fn all_themes() -> Vec<ThemeId> { [.Pegs, .Signs, .Hop, .Aperture, .Rings, .Doors, .Keys, .Print, .Field] }
+pub fn all_themes() -> Vec<ThemeId> { [.Pegs, .Signs, .Hop, .Aperture, .Rings, .Doors, .Keys, .Print, .Field, .Blood] }
 
 /// What the settings file says, or Pegs.
 pub fn theme_named(id: str) -> ThemeId {

@@ -487,6 +487,8 @@ void pickprofile_on_top(const uint8_t *title, size_t len) {
     @autoreleasepool {
         NSWindow *window = pp_window(title, len);
         window.level = NSStatusWindowLevel + ([window.title isEqualToString:@"PickProfile notice"] ? 1 : 0);
+        // macOS would let it grow into view for a quarter of a second.
+        window.animationBehavior = NSWindowAnimationBehaviorNone;
     }
 }
 

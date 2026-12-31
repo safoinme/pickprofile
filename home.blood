@@ -4,11 +4,12 @@ namespace pickprofile
 
 pub const SETUP_TITLE: str = "Welcome to PickProfile"
 pub const SETTINGS_TITLE: str = "PickProfile Settings"
-pub const VERSION: str = "0.2.2"
-pub const SETTINGS_SIZE: ui.Size = ui.Size { w: 560.0, h: 620.0 }
+pub const VERSION: str = "0.2.3"
+pub const SETTINGS_SIZE: ui.Size = ui.Size { w: 560.0, h: 680.0 }
 priv const SETUP_W: f32 = 784.0
 priv const SETUP_EDGE: f32 = 47.0
 priv const LINE_ROW: f32 = 44.0
+priv const PROFILE_ROW: f32 = 54.0
 /// More would not fit on a small screen.
 priv const MOST_SHOWN: u64 = 12
 
@@ -598,12 +599,19 @@ priv fn switch_picture(mut v: ui.View<Msg>, on: bool, p: Palette) {
 // ---- Settings ----
 
 priv const ROOM: f32 = 480.0
+priv const GROUP_PAD: f32 = 14.0
+/// What a group leaves for its lines.
+priv const INNER: f32 = ROOM - 2.0 * GROUP_PAD
 priv const TITLE_BAR: f32 = 34.0
 
 /// Puts lines of text in the flow of a page.
 priv fn said(mut v: ui.View<Msg>, key: str, text: str, st: ui.StyleId) {
     let lines = paragraph(mut v, text, font(Type { pt: 14.0 }), ROOM)
-    v.col(key, ui.Box { w: .Fixed { pt: ROOM }, h: .Hug }) { mut v =>
+    said_lines(mut v, key, lines.view_of(), st)
+}
+
+priv fn said_lines(mut v: ui.View<Msg>, key: str, lines: [str], st: ui.StyleId) {
+    v.col(key, ui.Box { w: .Hug, h: .Hug }) { mut v =>
         for i in 0u64..lines.len() {
             v.row("line-${i}", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center }) { mut v => v.text("t", lines[i], st) }
         }
@@ -612,7 +620,19 @@ priv fn said(mut v: ui.View<Msg>, key: str, text: str, st: ui.StyleId) {
 
 priv fn heading(mut v: ui.View<Msg>, key: str, text: str, st: ui.StyleId) {
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 46.0 }, align: .End }) { mut v => v.text("t", text, st) }
-    v.row("${key}-gap", ui.Box { w: .Hug, h: .Fixed { pt: 6.0 } }) { mut v => v.decorative() }
+    v.row("${key}-gap", ui.Box { w: .Hug, h: .Fixed { pt: 8.0 } }) { mut v => v.decorative() }
+}
+
+/// Lines that belong together, with one edge around them.
+priv fn group(mut v: ui.View<Msg>, key: str, n: Pen, body: |mut ui.View<Msg>| -> ()) {
+    let edge = v.style(ui.Style { border: .Some(rgb(n.p.soft)), border_w: 1.0, corners: .Squircle, radius: 14.0, pad: ui.Insets.xy(GROUP_PAD, 0.0) })
+    v.col(key, ui.Box { w: .Fixed { pt: ROOM }, h: .Hug, style: edge }) { mut v => body(mut v) }
+}
+
+/// Between two lines of a group.
+priv fn rule_off(mut v: ui.View<Msg>, key: str, n: Pen) {
+    let st = v.style(ui.Style { bg: .Some(rgb(n.p.soft)) })
+    v.row(key, ui.Box { w: .Fixed { pt: INNER }, h: .Fixed { pt: 1.0 }, style: st }) { mut v => v.decorative() }
 }
 
 priv fn low_gap(mut v: ui.View<Msg>, key: str, h: f32) {
@@ -647,16 +667,29 @@ priv fn settings_page(a: App, mut v: ui.View<Msg>, n: Pen) {
         .None => a.desk.catalog.clone()
     }
     heading(mut v, "profiles", "Profiles", big)
-    said(mut v, "how", "Drag to change the order, or click a name to change it. The number is the key you press.", n.quiet)
-    low_gap(mut v, "g1", 8.0)
+    said(mut v, "how", "The number is the key you press. Drag ≡ to change the order.", n.quiet)
+    low_gap(mut v, "g1", 10.0)
+    let hidden = (shown.slots.any { s => s.hidden })
     let number: u64 = 0
-    for s in shown.slots {
-        if !s.hidden {
-            number += 1u64
-            profile_row(a, mut v, s, number, n)
+    group(mut v, "people", n) { mut v =>
+        for s in shown.slots {
+            if !s.hidden {
+                number += 1u64
+                profile_row(a, mut v, s, number, number > 1u64, n)
+            }
+        }
+        if hidden {
+            if number > 0u64 { rule_off(mut v, "hidden-line", n) }
+            v.row("hidden", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .End }) { mut v => v.text("t", "Hidden", n.bold) }
+            for s in shown.slots {
+                if s.hidden {
+                    profile_row(a, mut v, s, 0u64, false, n)
+                }
+            }
         }
     }
     if number > 9u64 {
+        low_gap(mut v, "many-gap", 8.0)
         said(mut v, "many", "Only the first nine have a key. Hide the ones you do not use.", n.quiet)
     }
     for id in a.blocked() {
@@ -664,66 +697,70 @@ priv fn settings_page(a: App, mut v: ui.View<Msg>, n: Pen) {
             v.text("t", "macOS hides new ${a.short_name(id)} profiles from other apps.", n.quiet)
         }
     }
-    if (shown.slots.any { s => s.hidden }) {
-        v.row("hidden", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .End }) { mut v => v.text("t", "Hidden", n.bold) }
-        for s in shown.slots {
-            if s.hidden {
-                profile_row(a, mut v, s, 0u64, n)
-            }
-        }
-    }
     if !a.prefs.note.is_empty() {
-        low_gap(mut v, "g2", 6.0)
+        low_gap(mut v, "g2", 8.0)
         said(mut v, "note", a.prefs.note, n.plain)
+    }
+
+    heading(mut v, "general", "General", big)
+    group(mut v, "general-lines", n) { mut v =>
+        if !a.role {
+            setting(mut v, "links", if a.some_role { "Only some links open here" } else { "Links open in ${a.holder_name}" }, "", n) { mut v => text_button(mut v, "take", "Open my links here", n, .Main, .Home { msg: .TakeLinks }) }
+            rule_off(mut v, "l0", n)
+        }
+        setting(mut v, "login", "Start PickProfile when I log in", "So it is ready for your first link.", n) { mut v => bare_switch(mut v, "Start PickProfile when I log in", a.login, n, .Home { msg: .Login }) }
+        rule_off(mut v, "l1", n)
+        let letter = a.shortcut.clone()
+        let keys = if letter == "off" { "No shortcut" } else { "⌃⌘${letter}" }
+        setting(mut v, "shortcut", "Open the panel with", "From any app, without the mouse.", n) { mut v =>
+            menu_button(mut v, "Open the panel with: ${keys}", keys, n, .Home { msg: .Shortcut })
+            space(mut v, "edge", 6.0)
+        }
+        rule_off(mut v, "l2", n)
+        setting(mut v, "fn", "Choose, even when a rule decides", "Hold Fn while you click a link, until PickProfile asks.", n) { mut v =>
+            v.text("key", "Fn", n.bold)
+            space(mut v, "edge", 8.0)
+        }
     }
 
     heading(mut v, "look", "Look", big)
     draw_looks(a, mut v, n)
 
-    heading(mut v, "general", "General", big)
-    setting(mut v, "login", "Start PickProfile when I log in", n) { mut v => bare_switch(mut v, "Start PickProfile when I log in", a.login, n, .Home { msg: .Login }) }
-    let letter = a.shortcut.clone()
-    let keys = if letter == "off" { "No shortcut" } else { "⌃⌘${letter}" }
-    menu_setting(mut v, "shortcut", "Open the panel with", keys, n, .Home { msg: .Shortcut })
-    low_gap(mut v, "g3", 6.0)
-    said(mut v, "fn", "Hold Fn while you click a link, until PickProfile asks where to open it.", n.quiet)
-
-    heading(mut v, "leaving", "Leaving", big)
-    v.row("leave", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: LINE_ROW }, align: .Center }) { mut v =>
-        if !a.role {
-            text_button(mut v, "take", "Open my links here", n, .Main, .Home { msg: .TakeLinks })
-            space(mut v, "s", 10.0)
+    heading(mut v, "about", "About", big)
+    group(mut v, "about-lines", n) { mut v =>
+        setting(mut v, "version", "PickProfile ${VERSION}", "", n) { mut v => text_button(mut v, "privacy", "Privacy", n, .Soft, .Home { msg: .Privacy }) }
+        if a.prefs.privacy {
+            said_lines(mut v, "private", PRIVACY, n.quiet)
+            low_gap(mut v, "private-gap", 12.0)
         }
         if a.some_role {
-            text_button(mut v, "stop", "Stop using PickProfile…", n, .Soft, .Home { msg: .Leave })
+            rule_off(mut v, "l3", n)
+            setting(mut v, "leave", "Give my links to another browser", "", n) { mut v => text_button(mut v, "stop", "Stop using PickProfile…", n, .Soft, .Home { msg: .Leave }) }
         }
-    }
-
-    heading(mut v, "about", "About", big)
-    v.row("version", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: LINE_ROW }, align: .Center }) { mut v =>
-        v.text("t", "PickProfile ${VERSION}", n.plain)
-        v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
-        text_button(mut v, "privacy", "Privacy", n, .Text, .Home { msg: .Privacy })
-    }
-    if a.prefs.privacy {
-        said(mut v, "private", "PickProfile has no code that uses the network. Rules and settings are files on this Mac, and so is a link until it opens. Links you do not open are deleted after a day, or at the next start if PickProfile was not running then. The last 10 opened links are held in memory and forgotten when you quit.", n.quiet)
     }
 }
 
-priv fn setting(mut v: ui.View<Msg>, key: str, text: str, n: Pen, control: |mut ui.View<Msg>| -> ()) {
-    v.row(key, ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: LINE_ROW }, align: .Center }) { mut v =>
-        quiet_text(mut v, "t", text, n.plain)
+/// A line with its control at the end, and under it what it is good for.
+priv fn setting(mut v: ui.View<Msg>, key: str, text: str, about: str, n: Pen, control: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { w: .Fixed { pt: INNER }, h: .Fixed { pt: if about.is_empty() { 50.0 } else { 60.0 } }, align: .Center }) { mut v =>
+        v.col("words", ui.Box { w: .Hug, h: .Hug, gap: 3.0 }) { mut v =>
+            v.text("t", text, n.plain)
+            if !about.is_empty() { v.text("about", about, ink(mut v, Type { pt: 12.0 }, n.p.quiet)) }
+        }
         v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
         control(mut v)
     }
 }
 
-/// Every theme as it is drawn, three to a row. Choosing one changes all windows at once.
+/// A theme's `PREVIEW`, made small enough for five.
+priv const THUMB: ui.Size = ui.Size { w: 88.0, h: 55.0 }
+
+/// Every theme as it is drawn, five to a row. Choosing one changes all windows at once.
 priv fn draw_looks(a: App, mut v: ui.View<Msg>, n: Pen) {
     let all = all_themes()
-    for row in 0u64..(all.len() + 2u64) / 3u64 {
-        v.row("looks-${row}", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: PREVIEW.h + 40.0 }, gap: 9.0 }) { mut v =>
-            for k in row * 3u64..std.num.min(all.len(), row * 3u64 + 3u64) {
+    for row in 0u64..(all.len() + 4u64) / 5u64 {
+        v.row("looks-${row}", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: THUMB.h + 36.0 }, gap: 5.0 }) { mut v =>
+            for k in row * 5u64..std.num.min(all.len(), row * 5u64 + 5u64) {
                 draw_look(a, mut v, all[k], k, n)
             }
         }
@@ -732,18 +769,18 @@ priv fn draw_looks(a: App, mut v: ui.View<Msg>, n: Pen) {
 
 priv fn draw_look(a: App, mut v: ui.View<Msg>, id: ThemeId, k: u64, n: Pen) {
     let on = id == a.theme
-    let edge = v.style(ui.Style { corners: .Squircle, radius: 15.0, border_w: 2.0, border: .Some(rgb(if on { n.p.text } else { n.p.card })), hover_border: .Some(rgb(if on { n.p.text } else { n.p.quiet })), pressed_border: .Some(rgb(n.p.text)) })
-    v.col("look-${k}", ui.Box { w: .Fixed { pt: PREVIEW.w + 4.0 }, h: .Hug, gap: 2.0 }) { mut v =>
+    let edge = v.style(ui.Style { corners: .Squircle, radius: 10.0, border_w: 2.0, border: .Some(rgb(if on { n.p.text } else { n.p.card })), hover_border: .Some(rgb(if on { n.p.text } else { n.p.quiet })), pressed_border: .Some(rgb(n.p.text)) })
+    v.col("look-${k}", ui.Box { w: .Fixed { pt: THUMB.w + 4.0 }, h: .Hug, gap: 2.0 }) { mut v =>
         v.on_click(.Home { msg: .Look { theme: id } })
         v.describe_label("${id.theme().name} look")
         v.describe(if on { ui.SELECTED } else { 0u8 }, "")
-        v.row("picture", ui.Box { w: .Fixed { pt: PREVIEW.w + 4.0 }, h: .Fixed { pt: PREVIEW.h + 4.0 }, align: .Center, justify: .Center, style: edge }) { mut v =>
+        v.row("picture", ui.Box { w: .Fixed { pt: THUMB.w + 4.0 }, h: .Fixed { pt: THUMB.h + 4.0 }, align: .Center, justify: .Center, style: edge }) { mut v =>
             v.decorative()
             if k < a.prefs.previews.len() {
-                v.image("i", PREVIEW, a.prefs.previews[k])
+                v.image("i", THUMB, a.prefs.previews[k])
             }
         }
-        v.row("name", ui.Box { w: .Fixed { pt: PREVIEW.w + 4.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center }) { mut v => quiet_text(mut v, "t", id.theme().name, if on { n.bold } else { n.plain }) }
+        v.row("name", ui.Box { w: .Fixed { pt: THUMB.w + 4.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center }) { mut v => quiet_text(mut v, "t", id.theme().name, if on { n.bold } else { n.plain }) }
     }
 }
 
@@ -773,68 +810,70 @@ priv fn menu_button(mut v: ui.View<Msg>, label: str, text: str, n: Pen, move msg
 }
 
 /// Where `profile_row` puts the field, so that the keyboard can go there.
-priv fn name_field(id: str) -> ui.Id { ui.Id.root().child("settings").child("page").child("row-${id}").child("name-field") }
+priv fn name_field(id: str) -> ui.Id { ui.Id.root().child("settings").child("page").child("people").child("row-${id}").child("line").child("name-field") }
 
-priv fn profile_row(a: App, mut v: ui.View<Msg>, s: Slot, number: u64, n: Pen) {
+priv fn profile_row(a: App, mut v: ui.View<Msg>, s: Slot, number: u64, line: bool, n: Pen) {
     let id = s.profile.id()
     let held = a.prefs.drag is .Some(d) && d.id == id
-    let back = v.style(ui.Style { bg: .Some(rgb(if held { n.p.soft } else { n.p.card })), corners: .Squircle, radius: 10.0 })
-    v.row("row-${id}", ui.Box { w: .Fixed { pt: ROOM }, h: .Fixed { pt: LINE_ROW }, align: .Center, style: back }) { mut v =>
-        if number > 0u64 && s.opens() {
-            let grip = v.style(ui.Style { corners: .Squircle, radius: 8.0, border_w: 2.0, border: .Some(rgb(if held { n.p.soft } else { n.p.card })), pressed_border: .Some(rgb(n.p.text)), hover_bg: .Some(rgb(n.p.soft)) })
-            v.row("grip", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, style: grip }) { mut v =>
-                v.on_click(.Home { msg: .Place { id: id.clone() } })
-                v.on_drag { e =>
-                    let by = (e.dy / LINE_ROW + (if e.dy < 0.0 { 0.0 - 0.5 } else { 0.5 })).to_i64()
-                    match e.kind {
-                        .Start => .None
-                        .Move => .Some(.Home { msg: .Drag { id: id.clone(), by, done: false } })
-                        .End => .Some(.Home { msg: .Drag { id: id.clone(), by, done: true } })
-                        .Cancel => .Some(.Home { msg: .Drag { id: id.clone(), by: 0i64, done: true } })
+    let back = v.style(ui.Style { bg: if held { .Some(rgb(n.p.soft)) } else { .None }, corners: .Squircle, radius: 10.0 })
+    v.col("row-${id}", ui.Box { w: .Fixed { pt: INNER }, h: .Fixed { pt: PROFILE_ROW } }) { mut v =>
+        if line { rule_off(mut v, "above", n) } else { low_gap(mut v, "above", 1.0) }
+        v.row("line", ui.Box { w: .Fixed { pt: INNER }, h: .Fixed { pt: PROFILE_ROW - 1.0 }, align: .Center, style: back }) { mut v =>
+            if number > 0u64 && s.opens() {
+                let grip = v.style(ui.Style { corners: .Squircle, radius: 8.0, border_w: 2.0, border: .Some(rgb(if held { n.p.soft } else { n.p.card })), pressed_border: .Some(rgb(n.p.text)), hover_bg: .Some(rgb(n.p.soft)) })
+                v.row("grip", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, style: grip }) { mut v =>
+                    v.on_click(.Home { msg: .Place { id: id.clone() } })
+                    v.on_drag { e =>
+                        let by = (e.dy / PROFILE_ROW + (if e.dy < 0.0 { 0.0 - 0.5 } else { 0.5 })).to_i64()
+                        match e.kind {
+                            .Start => .None
+                            .Move => .Some(.Home { msg: .Drag { id: id.clone(), by, done: false } })
+                            .End => .Some(.Home { msg: .Drag { id: id.clone(), by, done: true } })
+                            .Cancel => .Some(.Home { msg: .Drag { id: id.clone(), by: 0i64, done: true } })
+                        }
                     }
+                    v.describe_label("Move ${s.profile.name}${if number < 10u64 { ", key ${number}" } else { "" }}")
+                    quiet_text(mut v, "t", "≡", ink(mut v, Type { pt: 18.0 }, n.p.quiet))
                 }
-                v.describe_label("Move ${s.profile.name}${if number < 10u64 { ", key ${number}" } else { "" }}")
-                quiet_text(mut v, "t", "≡", ink(mut v, Type { pt: 18.0 }, n.p.quiet))
+            } else {
+                space(mut v, "grip", 28.0)
             }
-        } else {
-            space(mut v, "grip", 28.0)
-        }
-        v.row("number", ui.Box { w: .Fixed { pt: 30.0 }, h: .Hug, justify: .Center }) { mut v => quiet_text(mut v, "t", if number > 0u64 && number < 10u64 { "${number}" } else { "" }, n.bold) }
-        draw_mark(a, mut v, a.prefs.pictures.view_of(), if number > 0u64 && s.opens() { .Some(number - 1u64) } else { .None })
-        space(mut v, "s", 2.0)
-        if a.prefs.naming == id {
-            let st = v.style(ui.Style { bg: .Some(rgb(n.p.soft)), color: .Some(rgb(if a.prefs.draft.is_empty() { n.p.quiet } else { n.p.text })), corners: .Squircle, radius: 8.0, font: font(Type { pt: 14.0 }), pad: ui.Insets.xy(8.0, 0.0) })
-            v.field("name-field", "What do you call ${s.profile.name}?", a.prefs.draft, ui.FieldSpec { w: .Fixed { pt: 226.0 }, h: .Fixed { pt: 32.0 }, style: st }) { move t => .Home { msg: .Draft { text: t } } }
-            v.on_key(.Enter, ui.Mods {}, .Home { msg: .SaveName })
-            v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
-            text_button(mut v, "save", "Save", n, .Main, .Home { msg: .SaveName })
-            space(mut v, "s4", 6.0)
-            text_button(mut v, "keep", "Cancel", n, .Text, .Home { msg: .KeepName })
-            return
-        }
-        let gone = !s.opens()
-        let name = fit(mut v, s.profile.name, font(Type { pt: 14.0 }), 170.0, false)
-        if gone || s.profile.browser.kind is .App {
+            v.row("number", ui.Box { w: .Fixed { pt: 30.0 }, h: .Hug, justify: .Center }) { mut v => quiet_text(mut v, "t", if number > 0u64 && number < 10u64 { "${number}" } else { "" }, n.bold) }
+            draw_mark(a, mut v, a.prefs.pictures.view_of(), if number > 0u64 && s.opens() { .Some(number - 1u64) } else { .None })
+            space(mut v, "s", 2.0)
+            if a.prefs.naming == id {
+                let st = v.style(ui.Style { bg: .Some(rgb(n.p.soft)), color: .Some(rgb(if a.prefs.draft.is_empty() { n.p.quiet } else { n.p.text })), corners: .Squircle, radius: 8.0, font: font(Type { pt: 14.0 }), pad: ui.Insets.xy(8.0, 0.0) })
+                v.field("name-field", "Name for ${s.profile.name}", a.prefs.draft, ui.FieldSpec { w: .Fixed { pt: 196.0 }, h: .Fixed { pt: 32.0 }, style: st }) { move t => .Home { msg: .Draft { text: t } } }
+                v.on_key(.Enter, ui.Mods {}, .Home { msg: .SaveName })
+                v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+                text_button(mut v, "save", "Save", n, .Main, .Home { msg: .SaveName })
+                space(mut v, "s4", 6.0)
+                text_button(mut v, "keep", "Cancel", n, .Text, .Home { msg: .KeepName })
+                return
+            }
+            let gone = !s.opens()
+            let whole = s.profile.browser.kind is .App
+            let about = if gone { "Deleted, its number stays free" } else if whole { "Opens its last used profile" } else { slot_line(s, a.now) }
+            // What the grip, number, picture, "New", "Rename" and switch leave.
+            let room = INNER - 250.0 - (if s.fresh { 50.0 } else { 0.0 })
             space(mut v, "s1", 8.0)
-            v.text("name", name, if gone { n.quiet } else { n.plain })
-            space(mut v, "s2", 10.0)
-        } else {
-            press(mut v, "name", "Rename ${s.profile.name}", n, .Text, ui.Box { w: .Hug, h: .Fixed { pt: 32.0 } }, .Home { msg: .Rename { id: id.clone() } }) { mut v => quiet_text(mut v, "t", name, n.plain) }
-            space(mut v, "s2", 2.0)
-        }
-        let about = if gone { "Deleted, its number stays free" } else if s.profile.browser.kind is .App { "opens its last used profile" } else { slot_line(s, a.now) }
-        // What the grip, number, picture, name, "New" and switch leave.
-        let room = ROOM - 180.0 - v.measure_text(name, font(Type { pt: 14.0 })) - (if s.fresh { 50.0 } else { 0.0 })
-        let what = fit(mut v, about, font(Type { pt: 12.0 }), room, false)
-        v.text("browser", what, ink(mut v, Type { pt: 12.0 }, n.p.quiet))
-        if s.fresh {
-            space(mut v, "s3", 10.0)
-            let st = v.style(ui.Style { bg: .Some(rgb(n.p.tick)), corners: .Squircle, radius: 6.0, pad: ui.Insets.xy(6.0, 0.0) })
-            v.row("new", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center, style: st }) { mut v => v.text("t", "New", ink(mut v, Type { pt: 12.0, weight: .Semibold }, n.p.on_tick)) }
-        }
-        v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
-        if !gone {
-            bare_switch(mut v, "Show ${s.profile.name}", !s.hidden, n, .Home { msg: .Show { id: id.clone() } })
+            v.col("words", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                v.text("name", fit(mut v, s.profile.name, font(Type { pt: 14.0, weight: .Semibold }), room, false), if gone { n.quiet } else { n.bold })
+                v.text("browser", fit(mut v, about, font(Type { pt: 12.0 }), room, false), ink(mut v, Type { pt: 12.0 }, n.p.quiet))
+            }
+            if s.fresh {
+                space(mut v, "s3", 10.0)
+                let st = v.style(ui.Style { bg: .Some(rgb(n.p.tick)), corners: .Squircle, radius: 6.0, pad: ui.Insets.xy(6.0, 0.0) })
+                v.row("new", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center, style: st }) { mut v => v.text("t", "New", ink(mut v, Type { pt: 12.0, weight: .Semibold }, n.p.on_tick)) }
+            }
+            v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+            if !gone && !whole {
+                press(mut v, "rename", "Rename ${s.profile.name}", n, .Soft, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 } }, .Home { msg: .Rename { id: id.clone() } }) { mut v => quiet_text(mut v, "t", "Rename", ink(mut v, Type { pt: 12.0 }, n.p.text)) }
+                space(mut v, "s4", 8.0)
+            }
+            if !gone {
+                bare_switch(mut v, "Show ${s.profile.name}", !s.hidden, n, .Home { msg: .Show { id: id.clone() } })
+            }
         }
     }
 }
@@ -890,5 +929,14 @@ priv fn App.heir_name(a: App) -> str {
     }
     "Safari"
 }
+
+/// Cut by hand, because a window only guesses widths the first time it draws a text.
+priv const PRIVACY: [str; 5] = [
+    "PickProfile has no code that uses the network."
+    "Rules, settings and waiting links are files on this Mac."
+    "A link you do not open is deleted after a day, or at the next"
+    "start if PickProfile was not running then."
+    "The last 10 opened links stay in memory only, until you quit."
+]
 
 priv const UNSAVED: str = "Not saved. Disk full or settings file damaged."
