@@ -166,6 +166,10 @@ static void click_icon(void) {
     say(@"no icon");
 }
 
+// The app a link comes from, for pictures. Otherwise it is this one.
+static NSString *source;
+static NSString *source_id(id app, SEL cmd) { (void)app; (void)cmd; return source; }
+
 static void send_link(NSString *url) {
     NSAppleEventDescriptor *event = [NSAppleEventDescriptor appleEventWithEventClass:kInternetEventClass eventID:kAEGetURL
         targetDescriptor:NSAppleEventDescriptor.currentProcessDescriptor returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
@@ -217,6 +221,10 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
         NSRect r = [window() convertRectFromScreen:[find(window().contentView, arg, 0) accessibilityFrame]];
         over = NSMakePoint(NSMidX(r), NSMidY(r));
         mouse(NSEventTypeMouseMoved, NSMidX(r), window().contentView.bounds.size.height - NSMidY(r), 0);
+    }
+    else if ([op isEqual:@"from"]) {
+        source = arg;
+        method_setImplementation(class_getInstanceMethod(object_getClass(NSRunningApplication.currentApplication), @selector(bundleIdentifier)), (IMP)source_id);
     }
     else if ([op isEqual:@"crash"]) kill(getpid(), SIGKILL);
     // A link and the end of the app at once, as when someone logs out.

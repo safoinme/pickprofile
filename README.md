@@ -54,7 +54,7 @@ If you already deleted it: System Settings > Desktop & Dock > Default web browse
 
 It looks for which browser profiles exist and when each was last used, and reads their names where macOS allows it. It does not read your history, passwords or pages. It has no code that uses the network; your browser gets the link, and nobody else.
 
-Rules and settings are files in `~/Library/Application Support/PickProfile`, which other accounts on the Mac cannot open. A link is saved there when you click it, so a crash cannot lose it, and removed once your browser has it. Links you do not open are deleted after a day, or when PickProfile next starts. The last ten opened links are only kept in memory.
+Rules and settings are files in `~/Library/Application Support/PickProfile`, which other accounts on the Mac cannot open. A link is saved there when you click it, so a crash cannot lose it, and removed once your browser has it. Links you do not open are deleted after a day, or at the next start if PickProfile was not running then. The last ten opened links are only kept in memory.
 
 ## Build it
 

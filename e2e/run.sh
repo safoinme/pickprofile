@@ -157,8 +157,8 @@ end
 }
 
 rules() { mkdir -p "$BASE/PickProfile"; echo "{\"rules\":[$1]}" > "$BASE/PickProfile/rules.json"; }
-file_has() { tr -d " \n" < "$BASE/PickProfile/$1" | grep -qF -- "${2// /}" || { echo "FAIL $NAME: no \"$2\" in $1"; cat "$BASE/PickProfile/$1"; touch "$LOGS/failed"; }; }
-file_lacks() { ! grep -qF -- "$2" "$BASE/PickProfile/$1" || { echo "FAIL $NAME: \"$2\" still in $1"; touch "$LOGS/failed"; }; }
+file_has() { tr -d " \n" < "$BASE/PickProfile/$1" | grep -qF -- "${2// /}" || { echo "FAIL $NAME: no \"$2\" in $1"; cat "$BASE/PickProfile/$1"; BAD=1; touch "$LOGS/failed"; }; }
+file_lacks() { ! grep -qF -- "$2" "$BASE/PickProfile/$1" || { echo "FAIL $NAME: \"$2\" still in $1"; BAD=1; touch "$LOGS/failed"; }; }
 
 scene_8() {
 begin "holding Command ticks the box, Command and a number make the rule, and Undo removes it"; six

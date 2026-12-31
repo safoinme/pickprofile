@@ -4,7 +4,7 @@ namespace pickprofile
 
 pub const SETUP_TITLE: str = "Welcome to PickProfile"
 pub const SETTINGS_TITLE: str = "PickProfile Settings"
-pub const VERSION: str = "0.1.1"
+pub const VERSION: str = "0.2.0"
 pub const SETTINGS_SIZE: ui.Size = ui.Size { w: 560.0, h: 620.0 }
 priv const SETUP_W: f32 = 784.0
 priv const SETUP_EDGE: f32 = 47.0
@@ -706,7 +706,7 @@ priv fn settings_page(a: App, mut v: ui.View<Msg>, n: Pen) {
         text_button(mut v, "privacy", "Privacy", n, .Text, .Home { msg: .Privacy })
     }
     if a.prefs.privacy {
-        said(mut v, "private", "PickProfile has no code that uses the network. Rules and settings are files on this Mac, and so is a link until it opens. Links you do not open are deleted after a day, or when PickProfile next starts. The last 10 opened links are held in memory and forgotten when you quit.", n.quiet)
+        said(mut v, "private", "PickProfile has no code that uses the network. Rules and settings are files on this Mac, and so is a link until it opens. Links you do not open are deleted after a day, or at the next start if PickProfile was not running then. The last 10 opened links are held in memory and forgotten when you quit.", n.quiet)
     }
 }
 

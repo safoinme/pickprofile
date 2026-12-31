@@ -493,7 +493,9 @@ void pickprofile_on_top(const uint8_t *title, size_t len) {
 // Whether ⌘ was down at the click that is being handled, even if it was let go since. A button pressed with
 // the keyboard makes no click, so an old one must not count.
 int32_t pickprofile_click_command(void) {
-    return pp_command_click >= 0 && NSProcessInfo.processInfo.systemUptime - pp_command_click < 1 ? 1 : 0;
+    bool now = pp_command_click >= 0 && NSProcessInfo.processInfo.systemUptime - pp_command_click < 1;
+    pp_command_click = -1;
+    return now ? 1 : 0;
 }
 
 // Sleeps until macOS has something for PickProfile, and leaves it for Blood to take.

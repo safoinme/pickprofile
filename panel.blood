@@ -109,7 +109,7 @@ pub fn typed_link(text: str) -> Option<WebLink> {
     if t.contains("://") {
         return WebLink.parse(t)
     }
-    let host = t.split("/")[0]
+    let host = before_any(t, "/?#")
     // A mail address is not a site.
     if host.contains("@") {
         return .None

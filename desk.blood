@@ -115,6 +115,8 @@ pub struct Desk {
     keep_file: bool = false
     /// The same for the profile order.
     keep_order: bool = false
+    /// The profile order was read once, so what is in memory is at least as new.
+    order_read: bool = false
 }
 
 priv fn Desk.report(mut d: Desk, move p: Problem) {
@@ -170,9 +172,10 @@ pub fn Desk.refresh_profiles(mut d: Desk, now: i64) needs { std.sys.Fs, BrowserH
             return
         }
     }
-    // What could not be written is newer than the file, unless the file was never read.
-    let newer = !d.keep_order && d.problems.contains(.OrderNotSaved)
+    // What could not be written is newer than the file.
+    let newer = d.order_read && d.problems.contains(.OrderNotSaved)
     d.keep_order = false
+    d.order_read = true
     if file.damaged {
         d.report(.MovedAside { name: "profiles" })
     }
@@ -356,11 +359,13 @@ priv fn Desk.save_waiting(mut d: Desk) needs { std.sys.Fs } {
 
 /// Forgets every link not opened within a day, because links can hold sign-in secrets.
 pub fn Desk.expire(mut d: Desk, now: i64) needs { std.sys.Fs } {
+    let changed = false
     if d.keep_file {
         d.read_waiting(now)
+        // Links that came meanwhile are only in memory.
+        changed = !d.keep_file
     }
     forget_damaged(d.dir, now - KEEP_SECONDS)
-    let changed = false
     for i in 0..d.waiting.len() {
         // A clock that was ahead must not keep a link for longer.
         if d.waiting[i].arrived > now {

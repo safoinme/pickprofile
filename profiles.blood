@@ -223,7 +223,7 @@ priv fn look_for(browser: Browser, saved: [SavedProfile]) -> Vec<BrowserProfile>
     }
     for s in saved {
         let seen = !(found.filter { p => p.directory == s.directory }).is_empty()
-        if s.browser_id == browser.id && !s.directory.is_empty() && !s.deleted && !seen {
+        if s.browser_id == browser.id && is_profile_directory(s.directory) && !s.deleted && !seen {
             if (try std.sys.Fs.exists(std.path.join(std.path.join(browser.root, s.directory), "Preferences"))) != .Ok(false) {
                 found.push(BrowserProfile { browser: browser.clone(), directory: s.directory.clone(), name: "" })
             }
