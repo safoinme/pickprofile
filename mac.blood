@@ -26,6 +26,7 @@ extern service MacSys {
     fn click_command() -> i32 = "pickprofile_click_command"
     fn has_keys(title: [u8]) -> i32 = "pickprofile_has_keys"
     fn fit_window(title: [u8], w: f32, h: f32) = "pickprofile_fit_window"
+    fn keep_place(title: [u8]) = "pickprofile_keep_place"
     fn panel_place(width: f32, mut x: f32, mut y: f32, mut room: f32) = "pickprofile_panel_place"
     fn choose_app(title: [u8], mut buf: [u8]) -> i64 = "pickprofile_choose_app"
     fn pasted_text(mut buf: [u8]) -> i64 = "pickprofile_pasted_text"
@@ -225,6 +226,12 @@ pub fn has_keys(title: str) -> bool needs { MacSys } {
 pub fn fit_window(title: str, size: ui.Size) needs { MacSys } {
     let window = std.bytes.of_str(title)
     MacSys.fit_window(window.view_of(), size.w, size.h)
+}
+
+/// Puts a window that was closed back where the person had it.
+pub fn keep_place(title: str) needs { MacSys } {
+    let window = std.bytes.of_str(title)
+    MacSys.keep_place(window.view_of())
 }
 
 /// Lets the person choose an app. Gives its bundle ID, or nothing.

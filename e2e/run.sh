@@ -1415,6 +1415,42 @@ com.google.Chrome/Profile 2 https://else.example.com/"
 end
 }
 
+# Settings has a window only while it shows.
+scene_50() {
+begin "Settings closes, a link comes, and it opens again where it was"; six
+again <<S
+icon
+wait 0.5
+menu Settings…
+wait 0.8
+use Settings
+info first
+move 300 800
+wait 0.3
+close
+wait 0.5
+info closed
+use picker
+link https://a.example.com/
+wait 0.5
+info asks
+key 2
+wait 0.3
+icon
+wait 0.5
+menu Settings…
+wait 0.8
+use Settings
+info second
+corner second
+shot $SHOTS/settings-again.png
+ax
+S
+says "first: visible=1"; says "closed: visible=0"; says "asks: visible=1"; says "second: visible=1 key=1"; says "second: corner 300 800"
+opened "com.google.Chrome/Profile 1 https://a.example.com/"
+end
+}
+
 # Not a check: "ONLY=speed e2e/run.sh" prints how long 30 pickers took to appear, fastest first.
 speed() {
 begin "speed"; six

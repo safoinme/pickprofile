@@ -318,6 +318,9 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
     }
     else if ([op isEqual:@"wait"]) wait = arg.doubleValue;
     else if ([op isEqual:@"look"]) NSApp.appearance = [NSAppearance appearanceNamed:[arg isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    else if ([op isEqual:@"move"]) [window() setFrameTopLeftPoint:NSMakePoint(xy[0].doubleValue, xy[1].doubleValue)];
+    else if ([op isEqual:@"close"]) [window() performClose:nil];
+    else if ([op isEqual:@"corner"]) say([NSString stringWithFormat:@"%@: corner %.0f %.0f", arg, NSMinX(window().frame), NSMaxY(window().frame)]);
     else if ([op isEqual:@"info"]) {
         // Over other apps' full screens and always-on-top windows, on whichever desktop is showing.
         const NSWindowCollectionBehavior all = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;

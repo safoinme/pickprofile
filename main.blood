@@ -33,9 +33,9 @@ priv fn panel_spec(a: App, size: ui.Size) -> ui.app.WindowSpec {
     }
 }
 
-priv fn home_spec(a: App, size: ui.Size, visible: bool) -> ui.app.WindowSpec {
+priv fn home_spec(a: App, size: ui.Size) -> ui.app.WindowSpec {
     ui.app.WindowSpec {
-        kind: ui.app.WindowKind.Standard { initial_size: size, close: .Hide, visible }
+        kind: ui.app.WindowKind.Standard { initial_size: size, close: .Hide }
         theme: if a.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
         capacity: 2048u64
     }
@@ -126,16 +126,12 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
     let plan = a.plan(mut measure)
     r.sh.window_with(0u64, PICKER_TITLE, picker_spec(a, plan))
     r.sh.window_with(1u64, NOTICE_TITLE, notice_spec(a))
-    r.sh.window_with(2u64, PANEL_TITLE, panel_spec(a, a.panel_size(mut measure)))
-    r.sh.window_with(3u64, SETUP_TITLE, home_spec(a, a.setup_plan(mut measure).size, false))
-    r.sh.window_with(4u64, SETTINGS_TITLE, home_spec(a, SETTINGS_SIZE, false))
     r.reconcile_windows()
     if !r.is_open(0u64) {
         return 2u8
     }
     let _ = r.with_window(0u64) { mut w => measure.sync_measure_host(w.host_text()) }
     MacSys.install_menu_bar()
-    fit_window(SETTINGS_TITLE, SETTINGS_SIZE)
     a.check_role()
     let _ = set_shortcut(a.shortcut_letter())
     if a.role {
@@ -149,12 +145,10 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
     a.contrast = MacSys.more_contrast() == 1i32
     let title = std.bytes.of_str(PICKER_TITLE)
     MacSys.no_shadow(title.view_of())
-    for w in [PICKER_TITLE, PANEL_TITLE, NOTICE_TITLE] {
+    for w in [PICKER_TITLE, NOTICE_TITLE] {
         let name = std.bytes.of_str(w)
         MacSys.on_top(name.view_of())
     }
-    let small = std.bytes.of_str(PANEL_TITLE)
-    MacSys.no_shadow(small.view_of())
 
     let drawn: Option<(Plan, ThemeId, bool)> = .None
     let look: Option<(ThemeId, bool, Vec<str>)> = .None
@@ -190,6 +184,37 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
             a.pictures = move ids
             drawn = .Some((plan.clone(), a.theme, a.dark))
             r.invalidate(0u64)
+        }
+        // Every window costs 10 MB, seen or not. These are seldom needed, so they exist only while they show.
+        let home = measured(mut measure) { mut v => a.setup_plan(mut v) }
+        let size = measured(mut measure) { mut v => a.panel_size(mut v) }
+        if a.panel.visible && !r.is_open(2u64) {
+            r.sh.window_with(2u64, PANEL_TITLE, panel_spec(a, size))
+            r.reconcile_windows()
+            let name = std.bytes.of_str(PANEL_TITLE)
+            MacSys.on_top(name.view_of())
+            MacSys.no_shadow(name.view_of())
+            a.panel.pictures = []
+            shaded = .None
+            look = .None
+        }
+        if a.setup.visible && !r.is_open(3u64) {
+            r.sh.window_with(3u64, SETUP_TITLE, home_spec(a, home.size))
+            r.reconcile_windows()
+            keep_place(SETUP_TITLE)
+            a.setup.pictures = []
+            set_up = .None
+            shelved = .None
+        }
+        if a.prefs.visible && !r.is_open(4u64) {
+            r.sh.window_with(4u64, SETTINGS_TITLE, home_spec(a, SETTINGS_SIZE))
+            r.reconcile_windows()
+            fit_window(SETTINGS_TITLE, SETTINGS_SIZE)
+            keep_place(SETTINGS_TITLE)
+            a.prefs.pictures = []
+            a.prefs.previews = []
+            previewed = .None
+            look = .None
         }
         let browsers = a.logo_ids()
         if icons_of != browsers {
@@ -243,7 +268,6 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
             previewed = .Some((a.dark, browsers.clone()))
             r.invalidate(4u64)
         }
-        let home = measured(mut measure) { mut v => a.setup_plan(mut v) }
         if a.setup.visible && shelved != .Some((home.clone(), a.dark)) {
             let shelf: Vec<svg.Surface> = [layer("", 0.0, 0.0, 1.0, 1.0, 1.0, 1.0)]
             let ids = a.setup.pictures.clone()
@@ -275,7 +299,6 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
             a.menu = .None
             continue
         }
-        let size = measured(mut measure) { mut v => a.panel_size(mut v) }
         if a.panel.visible && shaded != .Some((size, a.dark)) {
             let shade: Vec<svg.Surface> = [panel_shadow(size, !a.dark)]
             let ids = a.panel.pictures.clone()
@@ -292,16 +315,26 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
         if quiet > 5u64 {
             MacSys.rest(30.0)
         }
+        // One asked for during this turn is opened above, in the next.
+        let panel_open = r.is_open(2u64)
+        let setup_open = r.is_open(3u64)
+        let prefs_open = r.is_open(4u64)
         let more = r.next(
             mut a,
             { a, mut sh =>
                 sh.window_with(0u64, PICKER_TITLE, picker_spec(a, plan))
                 sh.window_with(1u64, NOTICE_TITLE, notice_spec(a))
-                sh.window_with(2u64, PANEL_TITLE, panel)
-                sh.window_with(3u64, SETUP_TITLE, home_spec(a, home.size, a.setup.visible))
-                sh.on_close(.Home { msg: .CloseSetup })
-                sh.window_with(4u64, SETTINGS_TITLE, home_spec(a, SETTINGS_SIZE, a.prefs.visible))
-                sh.on_close(.Home { msg: .CloseSettings })
+                if a.panel.visible && panel_open {
+                    sh.window_with(2u64, PANEL_TITLE, panel)
+                }
+                if a.setup.visible && setup_open {
+                    sh.window_with(3u64, SETUP_TITLE, home_spec(a, home.size))
+                    sh.on_close(.Home { msg: .CloseSetup })
+                }
+                if a.prefs.visible && prefs_open {
+                    sh.window_with(4u64, SETTINGS_TITLE, home_spec(a, SETTINGS_SIZE))
+                    sh.on_close(.Home { msg: .CloseSettings })
+                }
                 sh.on_quit(.Ending)
             },
             { id, a, mut v => match id { 0u64 => draw_picker(a, mut v), 1u64 => draw_notice(a, mut v), 2u64 => draw_panel(a, mut v), 3u64 => draw_setup(a, mut v), _ => draw_settings(a, mut v) } },
@@ -310,7 +343,8 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
         if !more {
             break
         }
-        if !a.raise.is_empty() {
+        // One that was only just asked for has no window before the next turn.
+        if !a.raise.is_empty() && r.is_open(if a.raise == SETTINGS_TITLE { 4u64 } else { 3u64 }) {
             bring_forward(a.raise)
             let settings = a.raise == SETTINGS_TITLE
             a.raise = ""

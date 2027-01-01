@@ -4,7 +4,7 @@ namespace pickprofile
 
 pub const SETUP_TITLE: str = "Welcome to PickProfile"
 pub const SETTINGS_TITLE: str = "PickProfile Settings"
-pub const VERSION: str = "0.3.2"
+pub const VERSION: str = "0.3.3"
 pub const SETTINGS_SIZE: ui.Size = ui.Size { w: 560.0, h: 680.0 }
 priv const SETUP_W: f32 = 784.0
 priv const SETUP_EDGE: f32 = 47.0

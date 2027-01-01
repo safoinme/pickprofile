@@ -607,6 +607,28 @@ void pickprofile_fit_window(const uint8_t *title, size_t len, float w, float h) 
     }
 }
 
+// A window opens anew each time. It goes where the one before it was last moved to, if a screen is still there.
+void pickprofile_keep_place(const uint8_t *title, size_t len) {
+    @autoreleasepool {
+        static NSMutableDictionary<NSString *, NSValue *> *places;
+        static NSHashTable<NSWindow *> *placed; // A new window moves before it gets here.
+        if (!places) {
+            places = [NSMutableDictionary new];
+            placed = [NSHashTable weakObjectsHashTable];
+            [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidMoveNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+                NSWindow *moved = n.object;
+                if ([placed containsObject:moved]) places[moved.title] = @(NSMakePoint(NSMinX(moved.frame), NSMaxY(moved.frame)));
+            }];
+        }
+        NSWindow *window = pp_window(title, len);
+        if (!window) return;
+        NSValue *place = places[window.title];
+        if (place) [window setFrameTopLeftPoint:place.pointValue];
+        if (!window.screen) [window center];
+        [placed addObject:window];
+    }
+}
+
 int32_t pickprofile_has_keys(const uint8_t *title, size_t len) {
     @autoreleasepool { return pickprofile_is_key(pp_window(title, len)) ? 1 : 0; }
 }

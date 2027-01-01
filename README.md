@@ -14,7 +14,7 @@ A free Mac app, written in [Blood](https://github.com/anomalyco/blood). It is th
 - **Asks again when you want.** Hold Fn while you click a link, until the picker shows.
 - **Loses nothing.** Close the picker and the link waits in the menu bar for a day.
 - **Fixes mistakes.** Click the menu bar icon, choose the link under **Recent Links** and pick another profile.
-- **Fast.** About 35 ms from the link to a finished picker, and about 0.1% of one processor core while it waits (measured on an M1 Max).
+- **Fast.** About 15 ms from the link to the picker, and about 0.1% of one processor core while it waits (measured on an M1 Max).
 - **Shows your browsers' own icons.** Ten more looks are in Settings, each in light and dark.
 
 ![The ten other looks](docs/looks.png)

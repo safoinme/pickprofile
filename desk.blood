@@ -350,7 +350,7 @@ pub fn Desk.hide(mut d: Desk, id: str, hidden: bool) needs { std.sys.Fs } {
 
 priv fn Desk.save_waiting(mut d: Desk) needs { std.sys.Fs } {
     let body = std.json.encode(SavedWaiting { links: d.waiting.clone() })
-    if d.keep_file || (try save_file(std.path.join(d.dir, "waiting.json"), body)).is_err() {
+    if d.keep_file || (try save_quickly(std.path.join(d.dir, "waiting.json"), body)).is_err() {
         d.report(.WaitingNotSaved)
         return
     }
