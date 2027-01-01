@@ -1,11 +1,12 @@
 Package {
     name: "pickprofile"
     version: "0.3.3"
+    src: "src"
     entry: "pickprofile.main"
     ffi: Ffi {
         symbols: ["pickprofile_*"]
         macos: Link {
-            c_sources: ["mac_host.m"]
+            c_sources: ["src/mac/mac_host.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
             frameworks: ["AppKit", "Foundation", "Carbon", "UniformTypeIdentifiers", "ServiceManagement"]
         }

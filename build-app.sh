@@ -17,7 +17,7 @@ APP="build/$NAME.app"
 case "${SIGN:--}" in -) STAMP=--timestamp=none ;; *) STAMP=--timestamp ;; esac
 SIGN="${SIGN:-$(security find-identity -v -p codesigning | awk '/^ *1\)/ {print $2}')}"
 V="$(plutil -extract CFBundleShortVersionString raw Info.plist)"
-grep -qF "version: \"$V\"" package.blood && grep -qF "VERSION: str = \"$V\"" home.blood || { echo "Info.plist, package.blood and home.blood give different versions" >&2; exit 1; }
+grep -qF "version: \"$V\"" package.blood && grep -qF "VERSION: str = \"$V\"" src/windows/home.blood || { echo "Info.plist, package.blood and home.blood give different versions" >&2; exit 1; }
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 cp Info.plist "$APP/Contents/Info.plist"

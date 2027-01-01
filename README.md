@@ -65,7 +65,18 @@ blood check && blood test               # the logic
 
 The website is a Blood program too: `blood run pickprofile_site.main` writes it to `build/site`.
 
-Most of it is Blood. `mac_host.m` is Objective-C, for the few things only macOS can do.
+Most of it is Blood. `src/mac/mac_host.m` is Objective-C, for the few things only macOS can do.
+
+| Folder | What is in it |
+| --- | --- |
+| `src/` | where the app starts, and its state |
+| `src/links/` | reading links, your rules, and the links waiting to be opened |
+| `src/browsers/` | finding browsers and profiles, and opening them |
+| `src/windows/` | the picker, settings, the notice and the menu bar menu |
+| `src/themes/` | the 11 looks |
+| `src/mac/` | the macOS part |
+| `e2e/` | the window tests |
+| `site/` | the website |
 
 ## Report a problem
 
