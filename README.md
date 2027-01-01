@@ -36,6 +36,12 @@ A free Mac app, written in [Blood](https://github.com/anomalyco/blood). It is th
 1. Download [PickProfile.dmg](https://github.com/safoinme/pickprofile/releases/latest/download/PickProfile.dmg), open it and drag PickProfile onto Applications.
 2. Open PickProfile. macOS asks because it came from the internet. Choose **Open**. It is notarized by Apple.
 
+Or with [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask safoinme/tap/pickprofile
+```
+
 To check the download first, compare `shasum -a 256 PickProfile.dmg` with `PickProfile.dmg.sha256` on the [release page](https://github.com/safoinme/pickprofile/releases/latest). You can also [build it yourself](#build-it).
 
 To update later, open **Settings…** and choose **Look for updates**. Your rules and settings stay. Version 0.3.3 and older cannot do that yet: quit PickProfile and install the new one over it.

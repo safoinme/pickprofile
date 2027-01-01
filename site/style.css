@@ -52,6 +52,7 @@ nav a:hover,.watch:hover,.textlink:hover,footer a:not(.brand,.button):hover{text
 .button svg{width:21px;height:21px}
 .watch svg{width:25px;height:25px;stroke-width:1.5}
 .fine{font-size:14px;color:var(--body);text-wrap:pretty}
+.fine code{font:13px/1.5 ui-monospace,Menlo,monospace;color:var(--ink);overflow-wrap:anywhere}
 .fine b{font-weight:620;color:var(--ink)}
 
 .hands{display:flex;flex-direction:column;align-items:center}

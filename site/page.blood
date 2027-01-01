@@ -254,7 +254,7 @@ priv fn install() -> str {
     ] {
         out.push("<li><h3>${what}</h3><p>${how}</p></li>")
     }
-    out.push("</ol><p class='fine'>You can go back to your old browser in Settings at any time. You need Apple silicon and macOS 15 or later. So far it has only run on macOS 27. The code is open, so you can also <a href='${REPO}#build-it'>build it yourself</a>.</p><a class='button' href='${DMG}'><svg aria-hidden='true'><use href='#download'/></svg> Download for Mac</a></div></section>")
+    out.push("</ol><p class='fine'>With Homebrew: <code>brew install --cask safoinme/tap/pickprofile</code></p><p class='fine'>You can go back to your old browser in Settings at any time. You need Apple silicon and macOS 15 or later. So far it has only run on macOS 27. The code is open, so you can also <a href='${REPO}#build-it'>build it yourself</a>.</p><a class='button' href='${DMG}'><svg aria-hidden='true'><use href='#download'/></svg> Download for Mac</a></div></section>")
     out
 }
 
