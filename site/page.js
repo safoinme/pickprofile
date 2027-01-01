@@ -41,7 +41,7 @@ const again = byId('again'), panel = byId('panel'), ask = again.textContent
 again.onclick = () => {
   const sent = again.textContent !== ask
   show(panel, sent ? panel : again)
-  panel.alt = sent ? 'The hiking plan opened in Personal.' : 'The hiking plan also opened in Family. The first tab is still open in Personal.'
+  panel.alt = sent ? 'The PickProfile menu, with each profile and the sites that open in it.' : 'PickProfile asks again where to open the hiking plan from Messages.'
   again.textContent = sent ? ask : again.dataset.back
   lift(panel)
 }

@@ -334,7 +334,7 @@ void drive_start(void) {
     pickprofile_login = get_login; pickprofile_change_login = set_login; pickprofile_set_key = set_key; pickprofile_reveal = reveal;
     NSString *script = NSProcessInfo.processInfo.environment[@"PICKPROFILE_SCRIPT"];
     if (!script) return;
-    [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { menu = n.object; }];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { menu = n.object; menu.appearance = NSApp.appearance; }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; menu = nil; }];
     pickprofile_since = since; pickprofile_key_down = key_down; pickprofile_flags = flags; pickprofile_is_key = is_key;
     // Copies that run at once take the keyboard and the pointer from each other. Here a window that shows has
