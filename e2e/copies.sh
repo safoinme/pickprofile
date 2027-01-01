@@ -16,10 +16,12 @@ opened() { # opened <name>: within 10 seconds
 send A cold; opened cold
 send A warm; opened warm
 send B second-copy; opened second-copy
-send B; sleep 2
-# The first copy shows its panel then: a window about 400 to 700 points wide.
-osascript -l JavaScript -e "ObjC.import('CoreGraphics'); ObjC.deepUnwrap(ObjC.castRefToObject(\$.CGWindowListCopyWindowInfo(1, 0))).filter(w => w.kCGWindowOwnerPID == $(pgrep -f "$T/A/") && w.kCGWindowBounds.Width > 300).length" | grep -q '^[1-9]' \
-  && echo "ok   opening a second copy shows the panel" || { echo "FAIL opening a second copy shows nothing"; BAD=1; }
+send B
+# The first copy shows its panel then, and closes it when someone clicks elsewhere: a window more than 300 points wide.
+shows() { osascript -l JavaScript -e "ObjC.import('CoreGraphics'); ObjC.deepUnwrap(ObjC.castRefToObject(\$.CGWindowListCopyWindowInfo(1, 0))).filter(w => w.kCGWindowOwnerPID == $(pgrep -f "$T/A/") && w.kCGWindowBounds.Width > 300).length" | grep -q '^[1-9]'; }
+for _ in $(seq 15); do shows && { SEEN=1; break; }; sleep 0.1; done
+[ -n "$SEEN" ] && echo "ok   opening a second copy shows the panel" || { echo "FAIL opening a second copy shows nothing"; BAD=1; }
+sleep 1
 [ "$(pgrep -f "$T/" | wc -l)" -eq 1 ] && echo "ok   one copy runs" || { echo "FAIL more than one copy runs"; BAD=1; }
 rm -rf "$T/A/$NAME"; ditto "$SRC" "$T/A/$NAME"; send A replaced-while-running; opened replaced-while-running
 send B second-after-that; opened second-after-that
