@@ -1,0 +1,54 @@
+namespace pickprofile
+
+// Slack is one app with several workspaces. Which one a link came from is only in the title of its window.
+
+pub const SLACK_ID: str = "com.tinyspeck.slackmacgap"
+
+/// From the title `general (Channel) - Acme - 2 new items - Slack`. Empty for any other window, and when more than
+/// one reading is possible: no workspace is better than the wrong one.
+priv fn slack_workspace(title: str) -> str {
+    let parts = title.split(" - ")
+    if parts.len() < 3u64 || parts[parts.len() - 1u64] != "Slack" {
+        return ""
+    }
+    let last = parts.len() - 2u64
+    // The count comes in the person's language, but always starts with its number. `7 Seas` is a name.
+    let words = parts[last].split(" ")
+    let count: Option<u64> = try std.num.parse_u64(words[0])
+    if last >= 2u64 && words.len() > 2u64 && count.is_some() {
+        last -= 1u64
+    }
+    // The name of a conversation or of a workspace can have a dash too. The kind, in brackets, is between them.
+    let from: u64 = 0
+    for i in 0u64..last {
+        if parts[i].ends_with(")") {
+            from = i + 1u64
+            break
+        }
+    }
+    if from == 0u64 {
+        return if last == 1u64 { plain_name(parts[1]) } else { "" }
+    }
+    let name = ""
+    for i in from..last + 1u64 {
+        name.push("${if name.is_empty() { "" } else { " - " }}${parts[i]}")
+    }
+    plain_name(name)
+}
+
+/// The app a link came from, and for Slack its workspace: `com.tinyspeck.slackmacgap/Acme`. `said` has the
+/// title of the window in that place.
+fn link_source(said: str) -> str {
+    let at = said.find("/") catch { std.NotFound { .. } => return said.clone() }
+    let workspace = slack_workspace(said[at + 1u64..].clone())
+    if workspace.is_empty() { said[0u64..at].clone() } else { "${said[0u64..at]}/${workspace}" }
+}
+
+/// The app without its workspace, and the workspace.
+fn app_and_workspace(source: str) -> (str, str) {
+    let at = source.find("/") catch { std.NotFound { .. } => return (source.clone(), "") }
+    (source[0u64..at].clone(), source[at + 1u64..].clone())
+}
+
+/// Whether a rule for `app` is for links from `source` too. Slack's rules cover each of its workspaces.
+fn app_covers(app: str, source: str) -> bool { source == app || (!app.contains("/") && source.starts_with("${app}/")) }

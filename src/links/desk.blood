@@ -99,6 +99,18 @@ pub enum PickResult {
     DidNotOpen
 }
 
+/// The same profile, chosen by hand again and again for links a rule could cover.
+priv struct Habit {
+    key: RuleKey
+    target: str
+    times: u64
+}
+
+priv const HABIT: u64 = 3
+priv const MOST_HABITS: u64 = 50
+/// More choices than anyone makes, for a rule that was offered already.
+priv const OFFERED: u64 = 1_000_000
+
 /// The links, rules and profiles behind every window. Windows show it and call it; they decide
 /// nothing themselves.
 pub struct Desk {
@@ -108,6 +120,8 @@ pub struct Desk {
     /// Newest first, forgotten on quit.
     pub recent: Vec<Opened> = []
     pub problems: Vec<Problem> = []
+    /// Choices made by hand, oldest first. They are forgotten on quit: no list of visited sites is ever saved.
+    habits: Vec<Habit> = []
     /// What "Undo" takes back.
     pub last_change: Option<Change> = .None
     next_id: u64 = 1u64
@@ -310,11 +324,11 @@ pub fn Desk.kept(mut d: Desk) -> bool needs { std.sys.Fs } {
 }
 
 /// The folder that holds every app's data, including the browsers' and PickProfile's own.
-priv fn Desk.support_dir(d: Desk) -> str {
+fn Desk.support_dir(d: Desk) -> str {
     std.path.parent(d.dir) catch { std.NotFound { .. } => "/" }
 }
 
-priv fn Desk.save_catalog(mut d: Desk) needs { std.sys.Fs } {
+fn Desk.save_catalog(mut d: Desk) needs { std.sys.Fs } {
     if d.keep_order || (try save_file(std.path.join(d.dir, "profiles.json"), std.json.encode(d.catalog.saved()))).is_err() {
         d.report(.OrderNotSaved)
         return
@@ -500,6 +514,12 @@ pub fn Desk.decide_waiting(d: Desk, w: WaitingLink) -> Decision needs { std.sys.
     }
 }
 
+/// Every link goes to its browser here. What PickProfile keeps is the link as it came.
+priv fn Desk.launch(d: Desk, profile: BrowserProfile, link: WebLink) needs { std.sys.Fs, BrowserHost } fails { LaunchError } {
+    let clean = match load_settings(d.dir) { .Some(s) => s.clean_links, .None => false }
+    BrowserHost.launch(profile, if clean { link.without_trackers() } else { link.clone() })?
+}
+
 priv fn Desk.remember(mut d: Desk, move opened: Opened) {
     let recent: Vec<Opened> = [move opened]
     for old in d.recent {
@@ -521,7 +541,7 @@ priv fn Desk.open(mut d: Desk, id: u64, profile: BrowserProfile, move why: Why) 
     }
     let .Some(i) = at else { return false }
     let .Some(link) = WebLink.parse(d.waiting[i].url) else { return false }
-    if (try BrowserHost.launch(profile, link)).is_err() {
+    if (try d.launch(profile, link)).is_err() {
         d.waiting[i].failed = profile.browser.name.clone()
         d.save_waiting()
         return false
@@ -545,7 +565,7 @@ pub fn Desk.pick(mut d: Desk, id: u64, target: str, always: Option<RuleKey>) -> 
 /// Opens a link that never waited, such as a pasted one.
 pub fn Desk.open_now(mut d: Desk, link: WebLink, target: str, always: Option<RuleKey>, now: i64) -> PickResult needs { std.sys.Fs, BrowserHost } {
     let .Ok(profile) = target_of(d.catalog, target) else { return .DidNotOpen }
-    if (try BrowserHost.launch(profile, link)).is_err() {
+    if (try d.launch(profile, link)).is_err() {
         return .DidNotOpen
     }
     let id = d.next_id
@@ -560,7 +580,7 @@ pub fn Desk.reopen(mut d: Desk, id: u64, target: str, always: Option<RuleKey>) -
     let .Ok(profile) = target_of(d.catalog, target) else { return .DidNotOpen }
     let .Some(i) = d.recent_at(id) else { return .DidNotOpen }
     let .Some(link) = WebLink.parse(d.recent[i].link.url) else { return .DidNotOpen }
-    if (try BrowserHost.launch(profile, link)).is_err() {
+    if (try d.launch(profile, link)).is_err() {
         return .DidNotOpen
     }
     let old = d.recent[i].clone()
@@ -722,6 +742,37 @@ pub fn Desk.undo(mut d: Desk) needs { std.sys.Fs } fails { RulesUnreadable, std.
         }
     }
     d.last_change = .None
+}
+
+/// Counts a choice made by hand.
+pub fn Desk.count_choice(mut d: Desk, key: RuleKey, target: str) {
+    let times: u64 = 1
+    if d.habits.find({ h => h.key == key }) is .Some(h) {
+        if h.target == target { times = h.times + 1u64 }
+    }
+    d.habits = d.habits.filter { h => h.key != key }
+    if d.habits.len() >= MOST_HABITS {
+        d.habits = d.habits[1u64..].to_vec()
+    }
+    d.habits.push(Habit { key: key.clone(), target: target.clone(), times })
+}
+
+/// Whether to offer a rule for this choice: once it was made three times in a row. True once.
+pub fn Desk.offers_rule(mut d: Desk, key: RuleKey, target: str) -> bool {
+    for i in 0u64..d.habits.len() {
+        let h = d.habits[i].clone()
+        if h.key == key && h.target == target && h.times >= HABIT && h.times < OFFERED {
+            d.habits[i].times = OFFERED
+            return true
+        }
+    }
+    false
+}
+
+/// "Clear" under the recent links: forgets them, and what was counted from them.
+pub fn Desk.clear_recent(mut d: Desk) {
+    d.recent = []
+    d.habits = []
 }
 
 /// "Not now": every link being asked is kept for later.

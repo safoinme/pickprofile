@@ -1,0 +1,47 @@
+namespace pickprofile
+
+// Advertisers add parts to an address to follow the person who clicks it. The page opens the same without them.
+
+priv const TRACKERS: [str; 19] = [
+    "fbclid", "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "msclkid", "yclid", "ttclid", "twclid", "li_fat_id",
+    "igshid", "mc_cid", "mc_eid", "_hsenc", "_hsmi", "vero_id", "oly_anon_id", "oly_enc_id",
+]
+
+priv fn part_name(part: str) -> str {
+    let end = part.find("=") catch { std.NotFound { .. } => part.len() }
+    ascii_lower(part[0u64..end].clone())
+}
+
+/// A signed address stops working when any part of it is missing. A name with `%` could be anything, so it counts too.
+priv fn is_signature(name: str) -> bool {
+    name.contains("%") || ["sig", "hmac", "hash", "token", "checksum", "md5"].any({ s => name.contains(s) })
+}
+
+/// The link without its trackers. Everything else stays as it was, letter by letter.
+pub fn WebLink.without_trackers(link: WebLink) -> WebLink {
+    let url = link.url
+    let hash = url.find("#") catch { std.NotFound { .. } => url.len() }
+    let ask = url.find("?") catch { std.NotFound { .. } => return link.clone() }
+    if ask > hash {
+        return link.clone()
+    }
+    let kept: Vec<str> = []
+    let parts = url[ask + 1u64..hash].clone().split("&")
+    for part in parts {
+        let name = part_name(part)
+        if is_signature(name) || part.contains("hmac=") {
+            return link.clone()
+        }
+        if !name.starts_with("utm_") && !(TRACKERS.any { t => t == name }) {
+            kept.push(part.clone())
+        }
+    }
+    if kept.len() == parts.len() {
+        return link.clone()
+    }
+    let query = ""
+    for part in kept {
+        query.push("${if query.is_empty() { "?" } else { "&" }}${part}")
+    }
+    WebLink.parse("${url[0u64..ask]}${query}${url[hash..]}") ?? link.clone()
+}

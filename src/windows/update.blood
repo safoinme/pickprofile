@@ -1,0 +1,173 @@
+namespace pickprofile
+
+// New versions: looking for one, and putting it in the place of this one. `update.sh` does the work meanwhile.
+
+pub const RELEASES: str = "https://github.com/safoinme/pickprofile/releases/latest"
+priv const DAY: i64 = 86_400
+priv const HOUR: i64 = 3600
+
+@derive(Copy, Eq, Show)
+pub enum UpdateStep {
+    Unknown
+    Looking
+    /// This is the newest version.
+    Newest
+    /// `Update.version` is newer.
+    Out
+    Getting
+    /// It takes the place of this one as soon as nobody is in the middle of something.
+    Ready
+    NoAnswer
+    Failed
+}
+
+pub struct Update {
+    pub step: UpdateStep = .Unknown
+    /// A newer version, or empty.
+    pub version: str = ""
+    /// The person asked, so they want to hear the answer, whatever it is.
+    asked: bool = false
+    /// Not before this, in seconds since 1970. 0 until the first look at the clock.
+    wait_until: i64 = 0i64
+    /// The version that was announced. Once is enough.
+    told: str = ""
+}
+
+/// `0.4.0` as numbers. Nothing for anything else, because this text comes from outside.
+priv fn version_numbers(text: str) -> Option<Vec<u64>> {
+    let out: Vec<u64> = []
+    for part in text.split(".") {
+        let n: Option<u64> = try std.num.parse_u64(part)
+        // Only digits: `+1` and `01` are numbers too, but not as a version is written.
+        if n is .Some(v) && "${v}" == part { out.push(v) } else { return .None }
+    }
+    if out.len() == 3u64 { .Some(move out) } else { .None }
+}
+
+fn is_newer(version: str, than: str) -> bool {
+    let (.Some(a), .Some(b)) = (version_numbers(version), version_numbers(than)) else { return false }
+    for i in 0u64..3u64 {
+        if a[i] != b[i] {
+            return a[i] > b[i]
+        }
+    }
+    false
+}
+
+priv fn App.updating(a: App) -> bool { a.update.step is .Looking | .Getting | .Ready }
+
+pub fn App.look_for_update(mut a: App, asked: bool) needs { MacSys } {
+    if a.updating() {
+        return
+    }
+    a.update.step = .Looking
+    a.update.asked = asked
+    MacSys.look_for_update()
+}
+
+/// The daily look, if the person wants it. It never holds up the start of PickProfile or a link.
+pub fn App.maybe_look(mut a: App, now: i64) needs { std.sys.Fs, MacSys } {
+    if a.update.wait_until == 0i64 {
+        a.update.wait_until = now + 30i64
+    }
+    // A clock that was ahead must not put it off for years.
+    if now < a.update.wait_until && a.update.wait_until - now <= DAY {
+        return
+    }
+    a.update.wait_until = now + HOUR
+    let .Some(s) = load_settings(a.desk.dir) else { return }
+    if s.updates && !(s.looked <= now && now - s.looked < DAY) && !a.picker.visible {
+        // Counted even when nobody answers, so it is never more than once a day.
+        let _ = a.desk.change_settings({ mut s => s.looked = now })
+        a.look_for_update(false)
+    }
+}
+
+/// `update.sh` is done.
+pub fn App.update_said(mut a: App, said: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } {
+    if a.update.step is .Getting {
+        if said == "ready" { a.update.step = .Ready } else { a.update_failed(mut cmds) }
+        return
+    }
+    if !(a.update.step is .Looking) {
+        return
+    }
+    if version_numbers(said).is_none() {
+        a.update.step = if a.update.asked { .NoAnswer } else if a.update.version.is_empty() { .Unknown } else { .Out }
+        return
+    }
+    if !is_newer(said, VERSION) {
+        a.update.step = .Newest
+        a.update.version = ""
+        return
+    }
+    a.update.step = .Out
+    a.update.version = said.clone()
+    if !a.update.asked && a.update.told != said && a.notice.text.is_empty() && !a.picker.visible {
+        a.update.told = said.clone()
+        a.notify("PickProfile ${said} is out.", "Update", .Update, mut cmds)
+        a.notice.left_ms = OFFER_MS
+    }
+}
+
+pub fn App.get_update(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, BrowserHost, MacSys } {
+    if a.updating() || a.update.version.is_empty() {
+        return
+    }
+    let version = std.bytes.of_str(a.update.version)
+    if MacSys.get_update(version.view_of()) == 0i32 {
+        // Built by the person, or in a folder PickProfile may not change.
+        a.update.step = .Failed
+        a.notify("PickProfile cannot replace itself here.", "Get it by hand", .GetByHand, mut cmds)
+        return
+    }
+    a.update.step = .Getting
+    a.notify("Getting ${a.update.version}. PickProfile then starts again by itself.", "", .Update, mut cmds)
+}
+
+/// Puts the new version in place and starts it, once nothing is being asked or typed and every link is saved.
+pub fn App.finish_update(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } {
+    let busy = a.picker.visible || a.panel.visible || a.menu.is_some() || !a.prefs.naming.is_empty() || a.quit_pending || !a.asking().is_empty()
+    if !(a.update.step is .Ready) || busy || a.leaving || !a.desk.kept() {
+        return
+    }
+    let version = a.update.version.clone()
+    let _ = a.desk.change_settings({ mut s => s.updated = version.clone() })
+    if MacSys.put_update() == 1i32 {
+        a.leave(mut cmds)
+        return
+    }
+    let _ = a.desk.change_settings({ mut s => s.updated = "" })
+    a.update_failed(mut cmds)
+}
+
+priv fn App.update_failed(mut a: App, mut cmds: ui.Cmds<Msg>) needs { MacSys } {
+    a.update.step = .Failed
+    a.notify("The update did not work. Nothing changed.", "Get it by hand", .GetByHand, mut cmds)
+}
+
+/// The first thing a new version says.
+pub fn App.welcome_update(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, MacSys } {
+    let .Some(s) = load_settings(a.desk.dir) else { return }
+    if s.updated.is_empty() {
+        return
+    }
+    let done = s.updated == VERSION
+    let _ = a.desk.change_settings({ mut s => s.updated = "" })
+    if done && !a.picker.visible {
+        a.notify("PickProfile is now ${VERSION}.", "", .Update, mut cmds)
+    }
+}
+
+/// What settings say under the version.
+pub fn App.update_words(a: App) -> str {
+    match a.update.step {
+        .Unknown => "Your rules and settings stay when you update."
+        .Looking => "Looking for a new version…"
+        .Newest => "This is the newest version."
+        .Out => "Version ${a.update.version} is out. Your rules and settings stay."
+        .Getting | .Ready => "Getting ${a.update.version}. PickProfile then starts again by itself."
+        .NoAnswer => "GitHub did not answer. Try again later."
+        .Failed => "The update did not work. Nothing changed."
+    }
+}

@@ -180,7 +180,9 @@ pub fn App.load_panel(mut a: App) needs { std.sys.Fs, MacSys } {
 
 pub fn App.learn_app(mut a: App, id: str) needs { MacSys } {
     if !id.is_empty() && !a.apps.contains(id) {
-        a.apps.insert(id.clone(), app_name(id))
+        let (app, workspace) = app_and_workspace(id)
+        let name = app_name(app)
+        a.apps.insert(id.clone(), if workspace.is_empty() || name.is_empty() { name } else { "${workspace} in ${name}" })
     }
 }
 
@@ -452,7 +454,7 @@ pub fn App.panel_update(mut a: App, msg: PanelMsg, mut cmds: ui.Cmds<Msg>) needs
             a.panel.page = .Main
         }
         .ClearRecent => {
-            a.desk.recent = []
+            a.desk.clear_recent()
             a.panel.page = .Main
         }
         .Go { page } => {

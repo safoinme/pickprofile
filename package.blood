@@ -1,6 +1,6 @@
 Package {
     name: "pickprofile"
-    version: "0.3.3"
+    version: "0.4.0"
     src: "src"
     entry: "pickprofile.main"
     ffi: Ffi {
@@ -8,7 +8,8 @@ Package {
         macos: Link {
             c_sources: ["src/mac/mac_host.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "Foundation", "Carbon", "UniformTypeIdentifiers", "ServiceManagement"]
+            libs: ["sqlite3"]
+            frameworks: ["AppKit", "Foundation", "Carbon", "UniformTypeIdentifiers", "ServiceManagement", "Security"]
         }
     }
     deps: [

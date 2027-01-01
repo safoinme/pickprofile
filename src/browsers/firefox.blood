@@ -1,0 +1,174 @@
+namespace pickprofile
+
+// Firefox's profiles. The older kind is named in `profiles.ini`. The newer kind, made in Firefox's own menu,
+// is a group: one of them is in that file, and a small database holds the names of all.
+
+fn firefox_in(support_dir: str) -> Browser {
+    Browser { id: FIREFOX_ID, name: "Firefox", root: std.path.join(support_dir, "Firefox"), kind: .Firefox }
+}
+
+/// A browser as one choice, which opens its last used profile.
+fn whole(browser: Browser) -> BrowserProfile {
+    BrowserProfile { browser: Browser.app(browser.id, browser.name), directory: "", name: browser.name.clone() }
+}
+
+/// `Profiles/x1y2.Work`, or a full path for one that is kept elsewhere.
+fn is_firefox_folder(directory: str) -> bool {
+    if directory.contains("/../") || directory.ends_with("/..") || plain_name(directory) != directory {
+        return false
+    }
+    directory.starts_with("/") || (directory.starts_with("Profiles/") && directory.split("/").len() == 2u64 && directory.len() > 9u64)
+}
+
+pub fn firefox_path(browser: Browser, directory: str) -> str {
+    if directory.starts_with("/") { directory.clone() } else { std.path.join(browser.root, directory) }
+}
+
+/// What someone called it when it was made, which Firefox puts after a dot: `x1y2.Work`.
+fn firefox_folder_name(directory: str) -> str {
+    let parts = directory.split("/")
+    let folder = parts[parts.len() - 1u64].clone()
+    let at = folder.find(".") catch { std.NotFound { .. } => return folder }
+    firefox_name(folder[at + 1u64..].clone())
+}
+
+priv fn firefox_name(raw: str) -> str {
+    let name = plain_name(raw)
+    if name == "default-release" || name == "default" { "Default" } else { name }
+}
+
+/// A profile that was never opened has no such file. Firefox makes an empty one on the first day.
+priv fn firefox_used(browser: Browser, directory: str) -> Option<bool> needs { std.sys.Fs } {
+    try std.sys.Fs.exists(std.path.join(firefox_path(browser, directory), "prefs.js"))
+}
+
+priv struct IniProfile {
+    name: str = ""
+    path: str = ""
+    /// The database of its group.
+    store: str = ""
+}
+
+priv fn read_profiles_ini(raw: str) -> Vec<IniProfile> {
+    let out: Vec<IniProfile> = []
+    let inside = false
+    for l in raw.lines() {
+        let line = l.trim()
+        if line.starts_with("[") {
+            inside = line.starts_with("[Profile")
+            if inside {
+                out.push(IniProfile {})
+            }
+            continue
+        }
+        let at = line.find("=") catch { std.NotFound { .. } => continue }
+        if !inside {
+            continue
+        }
+        let value = line[at + 1u64..].clone()
+        let last = out.len() - 1u64
+        match line[0u64..at].clone() {
+            "Name" => { out[last].name = move value }
+            "Path" => { out[last].path = move value }
+            "StoreID" => { out[last].store = move value }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Every profile Firefox lists, by folder and name. The name is empty while its group cannot be read. None when its files cannot be read.
+priv fn firefox_list(browser: Browser) -> Option<Vec<(str, str)>> needs { std.sys.Fs, BrowserHost } {
+    let raw = std.sys.Fs.read_text(std.path.join(browser.root, "profiles.ini")) catch { _ => return .None }
+    let out: Vec<(str, str)> = []
+    for p in read_profiles_ini(raw) {
+        let all: Vec<(str, str)> = []
+        if !p.store.is_empty() && !p.store.contains("/") {
+            for g in BrowserHost.firefox_group(std.path.join(browser.root, "Profile Groups/${p.store}.sqlite")) {
+                all.push((g.0.clone(), plain_name(g.1)))
+            }
+        }
+        // The group has a better name for the one in both. Without the group, the file is enough.
+        if !(all.any { g => g.0 == p.path }) {
+            all.push((p.path.clone(), if p.store.is_empty() { firefox_name(p.name) } else { "" }))
+        }
+        for g in all {
+            if is_firefox_folder(g.0) && !(out.any { o => o.0 == g.0 }) {
+                out.push((g.0.clone(), g.1.clone()))
+            }
+        }
+    }
+    .Some(move out)
+}
+
+/// The name it had last, so that it stays while Firefox is busy with its files.
+priv fn last_name(saved: [SavedProfile], browser: Browser, directory: str) -> str {
+    for s in saved {
+        if s.browser_id == browser.id && s.directory == directory && !s.deleted && !s.name.is_empty() {
+            return s.name.clone()
+        }
+    }
+    firefox_folder_name(directory)
+}
+
+/// Its profiles, when there is more than one to choose from. macOS 27 lets no other app read which there are; then
+/// only those the person showed PickProfile are looked for.
+fn firefox_profiles(browser: Browser, saved: [SavedProfile]) -> Vec<BrowserProfile> needs { std.sys.Fs, BrowserHost } {
+    let found: Vec<BrowserProfile> = []
+    for p in firefox_list(browser) ?? [] {
+        // The developer edition and Nightly would make these unusable for themselves.
+        let other = p.0.ends_with(".dev-edition-default") || p.0.ends_with(".default-nightly")
+        if !other && firefox_used(browser, p.0) != .Some(false) {
+            found.push(BrowserProfile { browser: browser.clone(), directory: p.0.clone(), name: if p.1.is_empty() { last_name(saved, browser, p.0) } else { p.1.clone() } })
+        }
+    }
+    let known = false
+    for s in saved {
+        if s.browser_id != browser.id || s.directory.is_empty() || s.deleted || !is_firefox_folder(s.directory) {
+            continue
+        }
+        known = true
+        // An error must not make one look deleted.
+        if !(found.any { p => p.directory == s.directory }) && firefox_used(browser, s.directory) != .Some(false) {
+            found.push(BrowserProfile { browser: browser.clone(), directory: s.directory.clone(), name: last_name(saved, browser, s.directory) })
+        }
+    }
+    if found.len() < 2u64 && !known { [] } else { found }
+}
+
+/// Whether Firefox is here but macOS keeps its list of profiles from PickProfile.
+pub fn Desk.firefox_hidden(d: Desk) -> bool needs { std.sys.Fs, BrowserHost } {
+    if !(d.catalog.slots.any { s => s.profile.id() == FIREFOX_ID && s.opens() }) {
+        return false
+    }
+    firefox_list(firefox_in(d.support_dir())).is_none()
+}
+
+/// Adds the profiles in these folders. False when none of them is one.
+pub fn Desk.add_firefox(mut d: Desk, paths: [str], now: i64) -> bool needs { std.sys.Fs, BrowserHost } {
+    let browser = firefox_in(d.support_dir())
+    let added = false
+    for path in paths {
+        let inside = "${browser.root}/"
+        let directory = if path.starts_with(inside) { path[inside.len()..].clone() } else { path.clone() }
+        if !is_firefox_folder(directory) || firefox_used(browser, directory) != .Some(true) {
+            continue
+        }
+        added = true
+        let id = profile_id(browser.id, directory)
+        if d.catalog.find(id) is .Some(s) {
+            if s.opens() {
+                continue
+            }
+            // A deleted one had this folder. Its links are not the new one's.
+            if !d.catalog.reused.contains(id) { d.catalog.reused.push(id.clone()) }
+        }
+        d.catalog.slots = d.catalog.slots.filter { s => s.profile.id() != id }
+        d.catalog.slots.push(Slot { profile: BrowserProfile { browser: browser.clone(), directory: directory.clone(), name: firefox_folder_name(directory) } })
+    }
+    if added {
+        d.save_catalog()
+        d.refresh_profiles(now)
+    }
+    added
+}

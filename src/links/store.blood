@@ -110,6 +110,14 @@ pub struct Settings {
     pub quit_quietly: bool = false
     /// `Theme.id`. Empty means Logos.
     pub theme: str = ""
+    /// Takes trackers off a link before it opens.
+    pub clean_links: bool = false
+    /// Looks for a new version once a day.
+    pub updates: bool = false
+    /// When that was done last, in seconds since 1970.
+    pub looked: i64 = 0i64
+    /// The version this one is being replaced with, until the new one has started.
+    pub updated: str = ""
 }
 
 @derive(Eq, Show, std.Json)
@@ -134,6 +142,11 @@ pub struct SavedProfile {
 /// The same text as `BrowserProfile.id`.
 fn SavedProfile.id(s: SavedProfile) -> str {
     profile_id(s.browser_id, s.directory)
+}
+
+/// Whether the folder has the form its browser gives them. The file may have been edited.
+fn SavedProfile.names_a_folder(s: SavedProfile) -> bool {
+    if s.browser_id == FIREFOX_ID { is_firefox_folder(s.directory) } else { is_profile_directory(s.directory) }
 }
 
 @derive(Eq, Show, std.Json)

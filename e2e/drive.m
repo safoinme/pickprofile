@@ -51,6 +51,24 @@ static bool get_login(void) { return login; }
 static bool set_login(bool on) { login = on; return true; }
 static bool set_key(uint32_t code) { say([NSString stringWithFormat:@"shortcut key %d", (int)code]); return code != 40; }
 
+// Slack is installed here, and its front window has this title.
+extern bool (*pickprofile_title_access)(bool);
+extern NSString *(*pickprofile_title)(pid_t);
+extern NSArray<NSURL *> *(*pickprofile_choose)(NSOpenPanel *);
+static NSString *slack_title;
+static bool title_access(bool ask) { if (ask) { say(@"macOS is asked for Accessibility"); slack_title = slack_title ?: @""; } return slack_title != nil; }
+static NSString *title_of(pid_t pid) { (void)pid; return slack_title; }
+static NSURL *(*app_url)(id, SEL, NSString *);
+static NSURL *with_slack(id space, SEL cmd, NSString *app) {
+    return [app isEqual:@"com.tinyspeck.slackmacgap"] ? [NSURL fileURLWithPath:@"/Applications/Slack.app"] : app_url(space, cmd, app);
+}
+static NSArray<NSURL *> *folders;
+static NSArray<NSURL *> *choose_folders(NSOpenPanel *open) { say([@"asks for folders in " stringByAppendingString:open.directoryURL.lastPathComponent]); return folders; }
+
+// Where new versions come from.
+extern NSString *pickprofile_releases;
+extern NSURL *pickprofile_update_dir;
+
 static NSButton *button(NSView *v, NSString *title) {
     if ([v isKindOfClass:NSButton.class] && [((NSButton *)v).title isEqual:title]) return (NSButton *)v;
     for (NSView *s in v.subviews) { NSButton *b = button(s, title); if (b) return b; }
@@ -118,7 +136,7 @@ static void choose(NSString *path) {
 static void key(NSString *name, NSEventModifierFlags flags) {
     NSDictionary *codes = @{ @"left": @[@123, @"\uF702"], @"right": @[@124, @"\uF703"],
         @"esc": @[@53, @"\x1b"], @"space": @[@49, @" "], @"enter": @[@36, @"\r"], @"tab": @[@48, @"\t"], @"delete": @[@51, @"\x7f"],
-        @"1": @[@18, @"1"], @"2": @[@19, @"2"], @"3": @[@20, @"3"], @"4": @[@21, @"4"], @"9": @[@25, @"9"], @"c": @[@8, @"c"], @"v": @[@9, @"v"], @"q": @[@12, @"q"], @"z": @[@6, @"z"] };
+        @"1": @[@18, @"1"], @"2": @[@19, @"2"], @"3": @[@20, @"3"], @"4": @[@21, @"4"], @"9": @[@25, @"9"], @"c": @[@8, @"c"], @"v": @[@9, @"v"], @"q": @[@12, @"q"], @"z": @[@6, @"z"], @",": @[@43, @","] };
     NSArray *k = codes[name] ?: @[@0, name];
     for (NSNumber *t in @[ @(NSEventTypeKeyDown), @(NSEventTypeKeyUp) ])
         [NSApp postEvent:[NSEvent keyEventWithType:t.unsignedIntegerValue location:NSZeroPoint modifierFlags:flags
@@ -246,6 +264,29 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
         source = arg;
         method_setImplementation(class_getInstanceMethod(object_getClass(NSRunningApplication.currentApplication), @selector(bundleIdentifier)), (IMP)source_id);
     }
+    else if ([op isEqual:@"slack"]) {
+        Method m = class_getInstanceMethod(NSWorkspace.class, @selector(URLForApplicationWithBundleIdentifier:));
+        if (!app_url) app_url = (NSURL *(*)(id, SEL, NSString *))method_setImplementation(m, (IMP)with_slack);
+        if (arg.length) slack_title = arg;
+    }
+    else if ([op isEqual:@"releases"]) pickprofile_releases = arg;
+    else if ([op isEqual:@"folders"]) {
+        NSMutableArray *all = [NSMutableArray new];
+        for (NSString *path in [arg componentsSeparatedByString:@"|"]) if (path.length) [all addObject:[NSURL fileURLWithPath:path]];
+        folders = all;
+    }
+    // A link every 20 ms from now on, to hit every moment of an update.
+    else if ([op isEqual:@"stream"]) {
+        __block int n = 0;
+        [NSTimer scheduledTimerWithTimeInterval:0.02 repeats:YES block:^(NSTimer *t) { (void)t; send_link([NSString stringWithFormat:@"%@%d", arg, ++n]); }];
+    }
+    // Whether the folder of the last download is on the disk.
+    else if ([op isEqual:@"left"]) {
+        static NSString *seen;
+        seen = pickprofile_update_dir.path ?: seen;
+        say([NSString stringWithFormat:@"%@: left=%d", arg, seen && [NSFileManager.defaultManager fileExistsAtPath:seen]]);
+        say([@"folder " stringByAppendingString:seen ?: @"?"]);
+    }
     else if ([op isEqual:@"crash"]) kill(getpid(), SIGKILL);
     // A link and the end of the app at once, as when someone logs out.
     else if ([op isEqual:@"last"]) { send_link(arg); [NSApp terminate:nil]; }
@@ -333,6 +374,7 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
 
 void drive_start(void) {
     holder = NSProcessInfo.processInfo.environment[@"PICKPROFILE_AWAY"] ? [NSURL fileURLWithPath:@"/Applications/Safari.app"] : NSBundle.mainBundle.bundleURL;
+    pickprofile_title_access = title_access; pickprofile_title = title_of; pickprofile_choose = choose_folders;
     pickprofile_handler = handler; pickprofile_set_handler = set_handler;
     pickprofile_login = get_login; pickprofile_change_login = set_login; pickprofile_set_key = set_key; pickprofile_reveal = reveal;
     NSString *script = NSProcessInfo.processInfo.environment[@"PICKPROFILE_SCRIPT"];

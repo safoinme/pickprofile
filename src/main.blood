@@ -163,6 +163,7 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
     // Turns in a row with nothing on screen and nothing to do.
     let quiet: u64 = 0
     let _ = r.send(mut a, 0u64, .Tick, { mut a, move m, mut c => a.update(move m, mut c) })
+    let _ = r.send(mut a, 0u64, .Started, { mut a, move m, mut c => a.update(move m, mut c) })
     loop {
         loop {
             let .Some(action) = take_action() else { break }
@@ -355,10 +356,24 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
             }
         }
     }
-    if a.erase && !erase_files(dir) {
-        // The person asked for these to go, so show what is left.
-        show_file(dir)
+    MacSys.drop_update()
+    if a.erase {
+        if !erase_files(dir) {
+            // The person asked for these to go, so show what is left.
+            show_file(dir)
+        }
+        return 0u8
     }
+    // One that came in the very last moment waits for the next start.
+    loop {
+        MacSys.last_links()
+        let late = take_links()
+        if late.is_empty() {
+            break
+        }
+        a.desk.receive(move late, now_seconds(), true)
+    }
+    MacSys.end()
     0u8
 }
 

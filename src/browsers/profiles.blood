@@ -1,13 +1,17 @@
 namespace pickprofile
 
 pub const CHROME_ID: str = "com.google.Chrome"
+/// Also the ID of its beta. The developer edition and Nightly keep away from these profiles.
+pub const FIREFOX_ID: str = "org.mozilla.firefox"
 
 /// How a browser accepts a destination from outside.
 @derive(Copy, Eq, Show)
 pub enum BrowserKind {
     /// Has `Default` / `Profile N` folders under `root` and honors `--profile-directory`.
     Chromium
-    /// Opens the link itself and picks its own profile (Safari, Firefox, and others).
+    /// Has profile folders with names of their own, listed in `profiles.ini` under `root`.
+    Firefox
+    /// Opens the link itself and picks its own profile (Safari and others).
     App
 }
 
@@ -23,7 +27,7 @@ pub fn Browser.app(id: str, name: str) -> Browser {
     Browser { id: id.clone(), name: name.clone(), root: "", kind: .App }
 }
 
-/// Known Chromium-based browsers sharing `Default` / `Profile N`, `Local State`,
+/// Browsers whose profiles PickProfile can choose: Firefox, and Chromium-based ones sharing `Default` / `Profile N`, `Local State`,
 /// and `--profile-directory` semantics under a given Application Support directory.
 pub fn Browser.known_in(support_dir: str) -> Vec<Browser> {
     [
@@ -42,6 +46,7 @@ pub fn Browser.known_in(support_dir: str) -> Vec<Browser> {
         Browser { id: "com.vivaldi.Vivaldi", name: "Vivaldi", root: std.path.join(support_dir, "Vivaldi") }
         Browser { id: "ai.perplexity.comet", name: "Comet", root: std.path.join(support_dir, "Comet") }
         Browser { id: "net.imput.helium", name: "Helium", root: std.path.join(support_dir, "net.imput.helium") }
+        firefox_in(support_dir)
     ]
 }
 
@@ -238,12 +243,18 @@ fn last_browsed(p: BrowserProfile) -> i64 needs { std.sys.Fs } {
     match history { .Some(st) => st.modified.ns / 1_000_000_000i64, .None => 0i64 }
 }
 
-pub fn ProfileDiscovery.scan(browsers: [Browser], saved: [SavedProfile]) -> ProfileDiscovery needs { std.sys.Fs } {
+pub fn ProfileDiscovery.scan(browsers: [Browser], saved: [SavedProfile]) -> ProfileDiscovery needs { std.sys.Fs, BrowserHost } {
     let profiles: Vec<BrowserProfile> = []
     let denied: Vec<Browser> = []
     for browser in browsers {
         if browser.kind is .App {
-            profiles.push(BrowserProfile { browser: browser.clone(), directory: "", name: browser.name.clone() })
+            profiles.push(whole(browser))
+            continue
+        }
+        if browser.kind is .Firefox {
+            // Stays when its profiles are found, because rules may name it.
+            profiles.push(whole(browser))
+            profiles.append_move(firefox_profiles(browser, saved))
             continue
         }
         let res = try scan_browser(browser)

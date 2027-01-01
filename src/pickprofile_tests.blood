@@ -36,6 +36,8 @@ priv layer BrowserHost.Stand(dir: str): BrowserHost, Stand needs { std.sys.Fs } 
         with_other_browsers(move found, chromium, OWN, "${SAFARI}\tSafari\n${OWN}\tPickProfile\ncompany.thebrowser.Browser\tArc\n")
     }
 
+    fn firefox_group(path: str) -> Vec<(str, str)> { [] }
+
     fn launch(profile: BrowserProfile, link: WebLink) fails { LaunchError } {
         let saved = std.sys.Fs.read_text(std.path.join(dir, "waiting.json")) catch { _ => "nothing saved" }
         disk.with { mut all => all.push(saved.clone()) }

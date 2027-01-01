@@ -142,7 +142,7 @@ pub struct Rule {
     /// Site, as `LinkPattern.text` writes it. Empty covers every site, and then `app` is needed.
     @std.Json(omit_empty)
     pub pattern: str = ""
-    /// Bundle ID of the app the link was clicked in. Empty means any app.
+    /// Bundle ID of the app the link was clicked in, for Slack perhaps with `/` and a workspace. Empty means any app.
     @std.Json(omit_empty)
     pub app: str = ""
     /// `BrowserProfile.id` of where matching links open.
@@ -166,7 +166,7 @@ pub fn Rule.key(rule: Rule) -> Option<RuleKey> {
 
 /// Whether the link fits. An unknown app never fits a rule that names one.
 pub fn RuleKey.covers(key: RuleKey, link: WebLink, app: Option<str>) -> bool {
-    if !key.app.is_empty() && app != .Some(key.app.clone()) {
+    if !key.app.is_empty() && !app_covers(key.app, app ?? "") {
         return false
     }
     match key.site {
@@ -175,12 +175,13 @@ pub fn RuleKey.covers(key: RuleKey, link: WebLink, app: Option<str>) -> bool {
     }
 }
 
-/// The most exact site wins; for the same site, the rule that also names an app.
+/// The most exact site wins; for the same site, the rule that also names an app, and then the one with a workspace.
 priv fn beats(a: RuleKey, b: RuleKey) -> bool {
     match (a.site.clone(), b.site.clone()) {
-        (.Some(x), .Some(y)) => more_specific(x, y) || (!more_specific(y, x) && !a.app.is_empty() && b.app.is_empty())
+        (.Some(x), .Some(y)) => more_specific(x, y) || (!more_specific(y, x) && a.app.len() > b.app.len())
         (.Some(_), .None) => true
-        _ => false
+        (.None, .Some(_)) => false
+        (.None, .None) => a.app.len() > b.app.len()
     }
 }
 
@@ -307,6 +308,10 @@ pub fn suggested_rules(link: WebLink, source: Option<str>) -> Vec<RuleKey> {
     }
     if app is .Some(id) {
         out.push(RuleKey { app: id.clone() })
+        let (whole_app, workspace) = app_and_workspace(id)
+        if !workspace.is_empty() {
+            out.push(RuleKey { app: whole_app })
+        }
     }
     out
 }

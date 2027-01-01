@@ -29,6 +29,9 @@ extern service MacSys {
     fn keep_place(title: [u8]) = "pickprofile_keep_place"
     fn panel_place(width: f32, mut x: f32, mut y: f32, mut room: f32) = "pickprofile_panel_place"
     fn choose_app(title: [u8], mut buf: [u8]) -> i64 = "pickprofile_choose_app"
+    fn choose_folders(title: [u8], start: [u8], message: [u8], mut buf: [u8]) -> i64 = "pickprofile_choose_folders"
+    fn firefox_group(path: [u8], mut buf: [u8]) -> i64 = "pickprofile_firefox_group"
+    fn reads_titles(ask: i32) -> i32 = "pickprofile_reads_titles"
     fn pasted_text(mut buf: [u8]) -> i64 = "pickprofile_pasted_text"
     fn has_role() -> i32 = "pickprofile_has_role"
     fn link_holder(mut buf: [u8]) -> i64 = "pickprofile_link_holder"
@@ -43,6 +46,13 @@ extern service MacSys {
     fn bring_forward(title: [u8]) = "pickprofile_bring_forward"
     fn own_path(mut buf: [u8]) -> i64 = "pickprofile_own_path"
     fn set_icon(state: i32) = "pickprofile_set_icon"
+    fn look_for_update() = "pickprofile_look_for_update"
+    fn get_update(version: [u8]) -> i32 = "pickprofile_get_update"
+    fn update_answer(mut buf: [u8]) -> i64 = "pickprofile_update_answer"
+    fn put_update() -> i32 = "pickprofile_put_update"
+    fn drop_update() = "pickprofile_drop_update"
+    fn last_links() = "pickprofile_last_links"
+    fn end() = "pickprofile_end"
     fn rest(seconds: f64) = "pickprofile_rest"
 }
 
@@ -59,6 +69,7 @@ pub enum MacAction {
     RoleAnswered
     LinksCame
     IconClicked
+    UpdateSaid
 }
 
 @derive(Eq, Show)
@@ -100,6 +111,7 @@ pub fn take_action() -> Option<MacAction> needs { MacSys } {
         8i32 => .Some(.RoleAnswered)
         9i32 => .Some(.LinksCame)
         10i32 => .Some(.IconClicked)
+        11i32 => .Some(.UpdateSaid)
         _ => .None
     }
 }
@@ -140,7 +152,7 @@ pub fn take_links() -> Vec<Arrival> needs { MacSys } {
             continue
         }
         if WebLink.parse(cells[2]) is .Some(link) {
-            out.push(Arrival { link: link.clone(), app: cells[1].clone(), ask: cells[0] == "1" })
+            out.push(Arrival { link: link.clone(), app: link_source(cells[1]), ask: cells[0] == "1" })
         }
     }
     out
@@ -240,6 +252,14 @@ pub fn choose_app(title: str) -> str needs { MacSys } {
     native_text({ mut buf => MacSys.choose_app(window.view_of(), mut buf) })
 }
 
+/// Lets the person choose folders, beginning in `start`.
+pub fn choose_folders(title: str, start: str, message: str) -> Vec<str> needs { MacSys } {
+    let window = std.bytes.of_str(title)
+    let from = std.bytes.of_str(start)
+    let words = std.bytes.of_str(message)
+    native_text({ mut buf => MacSys.choose_folders(window.view_of(), from.view_of(), words.view_of(), mut buf) }).lines()
+}
+
 /// Who opens web links now: bundle ID and name.
 pub fn link_holder() -> (str, str) needs { MacSys } {
     let cells = native_text({ mut buf => MacSys.link_holder(mut buf) }).split("\t")
@@ -271,8 +291,23 @@ pub fn bring_forward(title: str) needs { MacSys } {
 
 pub fn own_path() -> str needs { MacSys } { native_text({ mut buf => MacSys.own_path(mut buf) }) }
 
+/// What `update.sh` printed, or empty when it failed.
+pub fn update_answer() -> str needs { MacSys } { native_text({ mut buf => MacSys.update_answer(mut buf) }) }
+
 pub fn pasted_text() -> str needs { MacSys } {
     native_text({ mut buf => MacSys.pasted_text(mut buf) })
+}
+
+pub fn firefox_group(path: str) -> Vec<(str, str)> needs { MacSys } {
+    let file = std.bytes.of_str(path)
+    let out: Vec<(str, str)> = []
+    for line in native_text({ mut buf => MacSys.firefox_group(file.view_of(), mut buf) }).lines() {
+        let cells = line.split("\t")
+        if cells.len() == 2u64 {
+            out.push((cells[0].clone(), cells[1].clone()))
+        }
+    }
+    out
 }
 
 pub layer BrowserHost.Macos: BrowserHost needs { std.sys.Process, MacSys } {
@@ -288,6 +323,8 @@ pub layer BrowserHost.Macos: BrowserHost needs { std.sys.Process, MacSys } {
         let listed = native_text({ mut buf => MacSys.list_browsers(mut buf) })
         with_other_browsers(move found, chromium, own, listed)
     }
+
+    fn firefox_group(path: str) -> Vec<(str, str)> { firefox_group(path) }
 
     fn launch(profile: BrowserProfile, link: WebLink) fails { LaunchError } {
         let cmd = open_command(profile, link)

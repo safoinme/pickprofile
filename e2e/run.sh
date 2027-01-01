@@ -1451,6 +1451,243 @@ opened "com.google.Chrome/Profile 1 https://a.example.com/"
 end
 }
 
+# Firefox as it writes its files: Work and the empty first profile in the older list, and a group of two.
+firefox() {
+  local root="$BASE/Firefox" p; mkdir -p "$root/Profile Groups"
+  for p in a1.default-release b2.Work c3.side; do mkdir -p "$root/Profiles/$p"; touch "$root/Profiles/$p/prefs.js"; done
+  mkdir "$root/Profiles/d4.default"
+  printf '[Install0]\nDefault=Profiles/a1.default-release\n\n[Profile0]\nName=Work\nIsRelative=1\nPath=Profiles/b2.Work\n\n[Profile1]\nName=default\nIsRelative=1\nPath=Profiles/d4.default\n\n[Profile2]\nName=default-release\nIsRelative=1\nPath=Profiles/a1.default-release\nStoreID=95579334\n\n[General]\nStartWithLastProfile=1\nVersion=2\n' > "$root/profiles.ini"
+  sqlite3 "$root/Profile Groups/95579334.sqlite" "PRAGMA journal_mode=WAL; CREATE TABLE \"Profiles\" (id INTEGER NOT NULL, path TEXT NOT NULL UNIQUE, name TEXT NOT NULL, avatar TEXT NOT NULL, themeId TEXT NOT NULL, themeFg TEXT NOT NULL, themeBg TEXT NOT NULL, PRIMARY KEY(id)); INSERT INTO Profiles VALUES (1,'Profiles/a1.default-release','Home','a','t','f','b'),(2,'Profiles/c3.side','Side job','a','t','f','b');" > /dev/null
+}
+scene_51() {
+begin "Firefox profiles of both kinds are found, by their own names, and a rule opens one"; firefox
+again <<S
+look light
+link https://one.example.com/
+shot $SHOTS/firefox-light.png
+ax
+key 4
+wait 0.3
+link https://two.example.com/
+wait 0.3
+cmd 2
+wait 0.3
+link https://two.example.com/again
+wait 0.3
+S
+says "Firefox"; says "Work"; says "Home"; says "Side job"
+opened "org.mozilla.firefox/Profiles/c3.side https://one.example.com/
+org.mozilla.firefox/Profiles/b2.Work https://two.example.com/
+org.mozilla.firefox/Profiles/b2.Work https://two.example.com/again"
+end
+}
+
+scene_52() {
+begin "macOS hides the Firefox profiles, so the person adds them, and a deleted one is noticed"; firefox
+local F="$BASE/Firefox"; chmod 000 "$F/profiles.ini" "$F/Profile Groups"; chmod 311 "$F" "$F/Profiles"
+again <<S
+look light
+icon
+wait 0.5
+menu Settings…
+wait 0.8
+use Settings
+shot $SHOTS/firefox-hidden.png
+folders $F/Profile Groups
+click Add Firefox profiles
+wait 0.4
+ax
+folders $F/Profiles/b2.Work|$F/Profiles/a1.default-release
+click Add Firefox profiles
+wait 0.5
+shot $SHOTS/firefox-added.png
+ax
+use picker
+link https://one.example.com/
+wait 0.4
+key 3
+S
+says "asks for folders in Profiles"; says "That folder is not a Firefox profile"; says "Rename Work"; says "Rename Default"
+opened "org.mozilla.firefox/Profiles/b2.Work https://one.example.com/"
+chmod 700 "$F" "$F/Profiles"; rm -r "$F/Profiles/b2.Work"; chmod 311 "$F" "$F/Profiles"
+again <<S
+icon
+wait 0.5
+menu Settings…
+wait 0.8
+use Settings
+ax
+S
+says "Deleted, its number stays free"; says "Rename Default"
+# Another profile in the folder of the deleted one does not get its links.
+rules '{"pattern":"work.example","target":"org.mozilla.firefox/Profiles/b2.Work"}'
+chmod 700 "$F" "$F/Profiles"; mkdir "$F/Profiles/b2.Work"; echo > "$F/Profiles/b2.Work/prefs.js"; chmod 311 "$F" "$F/Profiles"
+again <<S
+icon
+wait 0.5
+menu Settings…
+wait 0.8
+use Settings
+folders $F/Profiles/b2.Work
+click Add Firefox profiles
+wait 0.5
+use picker
+link https://work.example/new
+wait 0.4
+info reused
+S
+says "reused: visible=1"; file_has rules.json "(deleted)"
+chmod 700 "$F" "$F/Profiles" "$F/Profile Groups"
+end
+}
+
+scene_53() {
+begin "two Slack workspaces have rules of their own, and a rule for Slack covers the rest"; six
+rules '{"pattern":"figma.com","app":"com.tinyspeck.slackmacgap/Acme","target":"com.google.Chrome/Default"},{"pattern":"figma.com","app":"com.tinyspeck.slackmacgap","target":"com.google.Chrome/Profile 1"}'
+again <<S
+look light
+from com.tinyspeck.slackmacgap
+slack
+link https://figma.com/not-allowed
+slack general (Channel) - Acme - 2 new items - Slack
+link https://figma.com/acme
+slack Jo - Lee (DM) - Birch & Co - Slack
+link https://figma.com/birch
+slack Huddle
+link https://figma.com/huddle
+slack general (Channel) - Acme/Design - Slack
+link https://figma.com/longer-name
+slack general (Channel) - Sales - Acme - 1 new item - Slack
+link https://figma.com/dash
+slack Sales - Acme - Design - Slack
+link https://figma.com/unclear
+slack general (Channel) - Acme - 7 Seas - Slack
+link https://figma.com/seas
+slack plans (Channel) - Birch & Co - Slack
+link https://docs.google.com/document/d/1
+wait 0.4
+shot $SHOTS/slack-light.png
+ax
+cmd 3
+wait 0.3
+slack general (Channel) - Acme - Slack
+link https://docs.google.com/document/d/2
+wait 0.4
+key 1
+S
+says "from Birch & Co in Slack"
+opened "com.google.Chrome/Profile 1 https://figma.com/not-allowed
+com.google.Chrome/Default https://figma.com/acme
+com.google.Chrome/Profile 1 https://figma.com/birch
+com.google.Chrome/Profile 1 https://figma.com/huddle
+com.google.Chrome/Profile 1 https://figma.com/longer-name
+com.google.Chrome/Profile 1 https://figma.com/dash
+com.google.Chrome/Profile 1 https://figma.com/unclear
+com.google.Chrome/Profile 1 https://figma.com/seas
+com.google.Chrome/Profile 2 https://docs.google.com/document/d/1
+com.google.Chrome/Default https://docs.google.com/document/d/2"
+file_has rules.json 'slackmacgap/Birch & Co'
+end
+}
+
+scene_54() {
+begin "settings ask macOS for the title of Slack only when told to"; six
+again <<S
+look light
+slack
+icon
+wait 0.5
+menu Settings…
+wait 0.8
+use Settings
+scroll 500
+wait 0.4
+shot $SHOTS/slack-off.png
+ax
+click Turn on
+wait 0.4
+shot $SHOTS/slack-on.png
+ax
+S
+says "Tell Slack workspaces apart"; says "macOS is asked for Accessibility"; says "On. To stop"; [ "$(grep -c 'asked for Accessibility' <<< "$OUT")" -eq 1 ] && [ -z "$BAD" ] && echo "ok   $NAME"
+end
+}
+
+scene_55() {
+begin "trackers come off when that is turned on, and a signed link or any other part stays as it came"; six
+rules '{"pattern":"shop.example","target":"com.google.Chrome/Default"}'
+again <<S
+link https://shop.example/a?utm_source=x&id=7
+icon
+wait 0.5
+menu Settings…
+wait 0.8
+use Settings
+scroll 300
+wait 0.4
+shot $SHOTS/clean.png
+click Remove trackers
+wait 0.4
+ax
+link https://shop.example/b?utm_source=x&id=7&q=a%20b%26c&fbclid=z#part?utm_source=x
+link https://shop.example/c?UTM_Medium=x&gclid=1
+link https://shop.example/d?utm_source=x&X-Amz-Signature=9
+link https://shop.example/e#a?utm_source=x
+link https://shop.example/g?utm_source=x&%73ig=9
+link https://shop.example/f?ref=x&&source=y&utm=1
+S
+says 'Remove trackers from links'
+opened "com.google.Chrome/Default https://shop.example/a?utm_source=x&id=7
+com.google.Chrome/Default https://shop.example/b?id=7&q=a%20b%26c#part?utm_source=x
+com.google.Chrome/Default https://shop.example/c
+com.google.Chrome/Default https://shop.example/d?utm_source=x&X-Amz-Signature=9
+com.google.Chrome/Default https://shop.example/e#a?utm_source=x
+com.google.Chrome/Default https://shop.example/g?utm_source=x&%73ig=9
+com.google.Chrome/Default https://shop.example/f?ref=x&&source=y&utm=1"
+end
+}
+
+scene_56() {
+begin "the third same choice in a row offers a rule, once, and one click makes it"; six
+pick() { printf 'use picker\nlink %s\nwait 0.3\nkey %s\nwait 0.4\nuse notice\ninfo %s\n' "$1" "$2" "$3"; }
+again < <(
+  echo "look light"
+  pick https://a.example/1 1 one; pick https://a.example/2 1 two; pick https://a.example/3 2 other
+  pick https://a.example/4 1 again-one; pick https://a.example/5 1 again-two; pick https://b.example/1 1 elsewhere
+  pick https://a.example/6 1 third
+  printf 'shot %s\nax\nclick Always\nwait 0.5\nax\n' "$SHOTS/offer.png"
+  printf 'use picker\nlink https://a.example/7\ninfo ruled\nwait 6\n'
+  pick https://b.example/2 1 b-two; pick https://b.example/3 1 b-three
+  printf 'wait 12.5\ninfo gone\n'; pick https://b.example/4 1 b-four
+)
+for n in one two other again-one again-two elsewhere b-two gone b-four; do says "$n: visible=0"; done
+says "third: visible=1"; says 'Always open a.example in Fernhill?'; says 'a.example now opens in Fernhill'; says "ruled: visible=0"; says "b-three: visible=1"
+file_has rules.json '"pattern":"a.example","target":"com.google.Chrome/Default"'; file_lacks rules.json b.example
+file_lacks settings.json example; [ -n "$BAD" ] || echo "ok   $NAME"
+end
+}
+
+scene_57() {
+begin "settings look for a new version only when asked, and say what came of it"; six
+local R; R="$(mktemp -d)"; mkdir "$R/none" "$R/same" "$R/new" "$R/odd"
+echo 0.0.1 > "$R/same/version"; echo 99.0.0 > "$R/new/version"; echo '99.0.0-$(x)' > "$R/odd/version"
+python3 -I e2e/releases.py "$R" & local SERVER=$!
+while [ ! -s "$R/port" ]; do sleep 0.1; done
+local AT; AT="http://127.0.0.1:$(cat "$R/port")"
+look() { printf 'releases %s\nclick Look for updates\nwait 1\nax\n' "$AT/$1"; }
+again < <(
+  printf 'look light\nicon\nwait 0.5\nmenu Settings…\nwait 0.8\nuse Settings\nscroll 2000\nwait 0.4\nshot %s\n' "$SHOTS/update.png"
+  look none; look odd; look same; look new; printf 'shot %s\nclick Look for updates every day\nwait 0.4\nicon\nwait 0.5\nmenu Nothing\n' "$SHOTS/update-out.png"
+)
+kill "$SERVER"
+says "GitHub did not answer"; says "This is the newest version"; says "Version 99.0.0 is out"; says "menu Update to 99.0.0"
+[ "$(grep -c latest "$R/asked")" -eq 4 ] || { echo "FAIL $NAME: it asked $(grep -c latest "$R/asked") times"; BAD=1; touch "$LOGS/failed"; }
+[ "$(grep -o 'did not answer' <<< "$OUT" | wc -l)" -ge 2 ] || { echo "FAIL $NAME: an odd version was believed"; BAD=1; touch "$LOGS/failed"; }
+file_has settings.json '"updates":true'; [ -n "$BAD" ] || echo "ok   $NAME"
+rm -rf "$R"
+end
+}
+
 # Not a check: "ONLY=speed e2e/run.sh" prints how long 30 pickers took to appear, fastest first.
 speed() {
 begin "speed"; six

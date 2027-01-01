@@ -5,6 +5,8 @@ priv const NOTICE_SIZE: ui.Size = ui.Size { w: 460.0, h: 60.0 }
 priv const NAME_SIZE: ui.Size = ui.Size { w: 460.0, h: 108.0 }
 /// Long enough to look at the browser first.
 pub const NAME_MS: u64 = 30_000
+/// The person looks at the page first here too.
+pub const OFFER_MS: u64 = 12_000
 priv const NOTICE_MS: u64 = 6000
 
 /// One line that says what just happened, with one way back. It never takes the keyboard.
@@ -24,6 +26,8 @@ pub enum NoticeAct {
     Undo
     SaveRule { key: RuleKey, target: str }
     Repair { why: AskWhy, target: str }
+    Update
+    GetByHand
     /// What the person calls this profile.
     Name { id: str }
 }

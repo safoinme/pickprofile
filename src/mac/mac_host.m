@@ -2,8 +2,11 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <Security/Security.h>
 #import <ServiceManagement/ServiceManagement.h>
+#include <sqlite3.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 // Wakes the window loop, which otherwise sleeps until the next event.
@@ -30,7 +33,7 @@ bool (*pickprofile_is_key)(NSWindow *) = pp_is_key;
 
 // Shared with MacAction in mac.blood.
 enum { HP_LOOK_CHANGED = 1, HP_WOKE = 2, HP_QUIT = 3, HP_SCREENS_CHANGED = 4, HP_TOGGLE_PANEL = 5,
-       HP_PANEL_LOST_KEYS = 7, HP_ROLE_ANSWERED = 8, HP_LINKS_CAME = 9, HP_ICON_CLICKED = 10 };
+       HP_PANEL_LOST_KEYS = 7, HP_ROLE_ANSWERED = 8, HP_LINKS_CAME = 9, HP_ICON_CLICKED = 10, HP_UPDATE_SAID = 11 };
 
 static NSMenu *pp_icon_menu;  // while it is open
 
@@ -120,6 +123,29 @@ static NSWindow *pp_window(const uint8_t *title, size_t len) {
     return nil;
 }
 
+// Only with the permission macOS calls Accessibility, which is optional. Waits no more than a moment for the app.
+static bool pp_reads_titles(bool ask) { return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{ (__bridge id)kAXTrustedCheckOptionPrompt: @(ask) }); }
+static NSString *pp_title(pid_t pid) {
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    AXUIElementSetMessagingTimeout(app, 0.1f);
+    CFTypeRef window = NULL, title = NULL;
+    if (AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute, &window) == kAXErrorSuccess && window) {
+        AXUIElementSetMessagingTimeout((AXUIElementRef)window, 0.1f);
+        AXUIElementCopyAttributeValue((AXUIElementRef)window, kAXTitleAttribute, &title);
+        CFRelease(window);
+    }
+    CFRelease(app);
+    id text = CFBridgingRelease(title);
+    return [text isKindOfClass:NSString.class] ? text : @"";
+}
+bool (*pickprofile_title_access)(bool) = pp_reads_titles;
+NSString *(*pickprofile_title)(pid_t) = pp_title;
+int32_t pickprofile_reads_titles(int32_t ask) { @autoreleasepool { return pickprofile_title_access(ask != 0) ? 1 : 0; } }
+
+static NSString *pp_one_line(NSString *text) {
+    return [[text componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet] componentsJoinedByString:@" "];
+}
+
 @implementation PPHost
 - (void)link:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
     (void)reply;
@@ -132,6 +158,9 @@ static NSWindow *pp_window(const uint8_t *title, size_t len) {
         && [app.bundleURL.path rangeOfString:@".app/Contents/"].location == NSNotFound;
     BOOL fn = (pickprofile_flags(kCGEventSourceStateCombinedSessionState) & kCGEventFlagMaskSecondaryFn) != 0;
     NSString *source = real ? (app.bundleIdentifier ?: @"") : @"";
+    // Its workspaces share one app; `link_source` in Blood reads the title.
+    if ([source isEqualToString:@"com.tinyspeck.slackmacgap"] && pickprofile_title_access(false))
+        source = [NSString stringWithFormat:@"%@/%@", source, pp_one_line(pickprofile_title(pid))];
     // Another copy of PickProfile passes a link on with what it knew about it.
     NSString *passed = [event paramDescriptorForKeyword:'PPfr'].stringValue;
     if (passed && [app.bundleIdentifier isEqual:NSBundle.mainBundle.bundleIdentifier]) {
@@ -192,6 +221,12 @@ void pickprofile_install(void) {
         }];
         [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
             object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; pp_push(HP_LOOK_CHANGED); }];
+        // Someone allowed it in System Settings, or took that back. macOS says so a moment before it is true.
+        [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.accessibility.api" object:nil queue:NSOperationQueue.mainQueue
+            usingBlock:^(NSNotification *note) {
+                (void)note;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ pp_push(HP_LOOK_CHANGED); });
+            }];
         [NSApp addObserver:pp_host forKeyPath:@"effectiveAppearance" options:0 context:NULL];
     }
 }
@@ -338,7 +373,7 @@ static NSURL *pp_app(const uint8_t *id, size_t len) {
 static NSString *pp_name(NSURL *app) {
     NSString *name = [NSFileManager.defaultManager displayNameAtPath:app.path];
     if ([name.pathExtension isEqualToString:@"app"]) name = name.stringByDeletingPathExtension;
-    return [[name componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet] componentsJoinedByString:@" "];
+    return pp_one_line(name);
 }
 
 int32_t pickprofile_app_installed(const uint8_t *id, size_t len) {
@@ -686,6 +721,52 @@ int64_t pickprofile_choose_app(const uint8_t *title, size_t len, uint8_t *buf, s
     }
 }
 
+// As above, for folders. Only their paths are used, so this works for folders macOS keeps from other apps.
+static NSArray<NSURL *> *pp_choose(NSOpenPanel *open) { return [open runModal] == NSModalResponseOK ? open.URLs : @[]; }
+NSArray<NSURL *> *(*pickprofile_choose)(NSOpenPanel *) = pp_choose;
+int64_t pickprofile_choose_folders(const uint8_t *title, size_t len, const uint8_t *start, size_t start_len, const uint8_t *message, size_t message_len, uint8_t *buf, size_t cap) {
+    @autoreleasepool {
+        static NSString *chosen;
+        if (chosen.length == 0) {
+            NSOpenPanel *open = [NSOpenPanel openPanel];
+            open.canChooseDirectories = YES;
+            open.canChooseFiles = NO;
+            open.allowsMultipleSelection = YES;
+            open.directoryURL = [NSURL fileURLWithPath:pp_text(start, start_len)];
+            open.message = pp_text(message, message_len);
+            open.prompt = @"Add";
+            pp_choosing = true;
+            [NSApp activateIgnoringOtherApps:YES];
+            NSArray<NSURL *> *urls = pickprofile_choose(open);
+            [pp_window(title, len) makeKeyAndOrderFront:nil];
+            pp_choosing = false;
+            chosen = [[urls valueForKey:@"path"] componentsJoinedByString:@"\n"];
+        }
+        int64_t n = pp_copy(chosen, buf, cap);
+        if (n >= 0) chosen = nil;
+        return n;
+    }
+}
+
+// "folder<TAB>name" lines. Firefox may have the file open and busy; then there are none this time.
+int64_t pickprofile_firefox_group(const uint8_t *path, size_t len, uint8_t *buf, size_t cap) {
+    @autoreleasepool {
+        sqlite3 *db = NULL;
+        sqlite3_stmt *rows = NULL;
+        NSMutableArray<NSString *> *lines = [NSMutableArray new];
+        if (sqlite3_open_v2(pp_text(path, len).fileSystemRepresentation, &db, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(db, "SELECT path, name FROM Profiles ORDER BY id", -1, &rows, NULL) == SQLITE_OK)
+                while (sqlite3_step(rows) == SQLITE_ROW) {
+                    const char *folder = (const char *)sqlite3_column_text(rows, 0), *name = (const char *)sqlite3_column_text(rows, 1);
+                    if (folder && name) [lines addObject:[NSString stringWithFormat:@"%@\t%@", pp_one_line(@(folder) ?: @""), pp_one_line(@(name) ?: @"")]];
+                }
+            sqlite3_finalize(rows);
+        }
+        sqlite3_close(db);
+        return pp_copy([lines componentsJoinedByString:@"\n"], buf, cap);
+    }
+}
+
 int32_t pickprofile_command_down(void) {
     @autoreleasepool { return (NSEvent.modifierFlags & NSEventModifierFlagCommand) ? 1 : 0; }
 }
@@ -819,3 +900,115 @@ int64_t pickprofile_open_menu(const uint8_t *title, size_t title_len, const uint
         return pp_host.chosen;
     }
 }
+
+// New versions. `update.sh` runs as a program of its own; only putting the new app in place happens here, because
+// macOS lets an app change itself but not let others do it.
+NSString *pickprofile_releases = @"https://github.com/safoinme/pickprofile/releases";
+static NSString *pp_update_text;
+NSURL *pickprofile_update_dir;
+static NSTask *pp_updater;
+
+static void pp_forget_update(void) {
+    if (pickprofile_update_dir) [NSFileManager.defaultManager removeItemAtURL:pickprofile_update_dir error:nil];
+    pickprofile_update_dir = nil;
+}
+
+static bool pp_run_update(NSArray<NSString *> *arguments) {
+    NSString *script = [NSBundle.mainBundle pathForResource:@"update" ofType:@"sh"];
+    if (!script || pp_updater) return false;
+    NSTask *task = [NSTask new];
+    NSPipe *out = [NSPipe pipe];
+    task.executableURL = [NSURL fileURLWithPath:@"/bin/sh"];
+    task.arguments = [@[script] arrayByAddingObjectsFromArray:arguments];
+    task.standardInput = NSFileHandle.fileHandleWithNullDevice;
+    task.standardOutput = out;
+    task.standardError = NSFileHandle.fileHandleWithNullDevice;
+    task.qualityOfService = NSQualityOfServiceUtility;
+    task.terminationHandler = ^(NSTask *t) {
+        // It prints a few letters, so they are all in the pipe by now.
+        NSData *said = t.terminationStatus == 0 ? out.fileHandleForReading.availableData : nil;
+        NSString *text = said ? [[NSString alloc] initWithData:said encoding:NSUTF8StringEncoding] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            pp_updater = nil;
+            pp_update_text = text ?: @"";
+            if (![text isEqualToString:@"ready"]) pp_forget_update();
+            pp_push(HP_UPDATE_SAID);
+        });
+    };
+    pp_updater = task;
+    if ([task launchAndReturnError:nil]) return true;
+    pp_updater = nil;
+    return false;
+}
+
+void pickprofile_look_for_update(void) {
+    @autoreleasepool { if (!pp_run_update(@[@"look", pickprofile_releases])) { pp_update_text = @""; pp_push(HP_UPDATE_SAID); } }
+}
+
+int64_t pickprofile_update_answer(uint8_t *buf, size_t cap) { @autoreleasepool { return pp_copy(pp_update_text ?: @"", buf, cap); } }
+
+// The signature this app has, as a rule for the next one. None for an app without a certificate: it could be anyone's.
+static NSString *pp_requirement(void) {
+    SecCodeRef me = NULL; SecStaticCodeRef file = NULL; SecRequirementRef rule = NULL; CFStringRef text = NULL; CFDictionaryRef facts = NULL;
+    if (SecCodeCopySelf(kSecCSDefaultFlags, &me) == errSecSuccess && SecCodeCopyStaticCode(me, kSecCSDefaultFlags, &file) == errSecSuccess
+        && SecCodeCopySigningInformation(file, kSecCSSigningInformation, &facts) == errSecSuccess && CFDictionaryGetValue(facts, kSecCodeInfoTeamIdentifier)
+        && SecCodeCopyDesignatedRequirement(file, kSecCSDefaultFlags, &rule) == errSecSuccess)
+        SecRequirementCopyString(rule, kSecCSDefaultFlags, &text);
+    if (me) CFRelease(me);
+    if (file) CFRelease(file);
+    if (rule) CFRelease(rule);
+    if (facts) CFRelease(facts);
+    return CFBridgingRelease(text);
+}
+
+// 0 when this copy cannot be replaced. Otherwise the answer comes later.
+int32_t pickprofile_get_update(const uint8_t *version, size_t len) {
+    @autoreleasepool {
+        NSURL *app = NSBundle.mainBundle.bundleURL;
+        NSString *rule = pp_requirement();
+        if (!rule || access(app.URLByDeletingLastPathComponent.fileSystemRepresentation, W_OK) != 0 || access(app.fileSystemRepresentation, W_OK) != 0) return 0;
+        // A folder on the same disk, so the two apps can change places in one step.
+        NSURL *dir = [NSFileManager.defaultManager URLForDirectory:NSItemReplacementDirectory inDomain:NSUserDomainMask appropriateForURL:app create:YES error:nil];
+        if (!dir) return 0;
+        pp_forget_update();
+        pickprofile_update_dir = dir;
+        return pp_run_update(@[@"get", pickprofile_releases, pp_text(version, len), dir.path, rule]) ? 1 : 0;
+    }
+}
+
+// Puts the new app where this one is. Either it is there or nothing changed. It starts once this one has ended.
+int32_t pickprofile_put_update(void) {
+    @autoreleasepool {
+        NSURL *app = NSBundle.mainBundle.bundleURL, *fresh = [pickprofile_update_dir URLByAppendingPathComponent:@"PickProfile.app"];
+        if (!fresh || renamex_np(fresh.fileSystemRepresentation, app.fileSystemRepresentation, RENAME_SWAP) != 0) return 0;
+        NSTask *next = [NSTask new];
+        next.executableURL = [NSURL fileURLWithPath:@"/bin/sh"];
+        next.arguments = @[@"-c", @"while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done\n"
+                            // A busy Mac can refuse once, so it asks twice.
+                            "start() { pgrep -U \"$(id -u)\" -xf \"$1/Contents/MacOS/PickProfile\" >/dev/null || open -g \"$1\" || { sleep 1; open -g \"$1\"; }; }\n"
+                            // macOS will not start it: the old one comes back. The other one goes only once one of them runs.
+                            "start \"$3\" || { mv \"$3\" \"$2/refused\" && { mv \"$2/PickProfile.app\" \"$3\" || mv \"$2/refused\" \"$3\"; }; start \"$3\"; } && rm -rf \"$2\"", @"sh",
+                           [NSString stringWithFormat:@"%d", getpid()], pickprofile_update_dir.path, app.path];
+        if ([next launchAndReturnError:nil]) { pickprofile_update_dir = nil; return 1; }
+        renamex_np(fresh.fileSystemRepresentation, app.fileSystemRepresentation, RENAME_SWAP);
+        return 0;
+    }
+}
+
+// Links macOS has handed over but nobody has looked at yet.
+void pickprofile_last_links(void) {
+    @autoreleasepool {
+        NSEvent *e;
+        while ((e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES]))
+            if (e.windowNumber == 0) [NSApp sendEvent:e];
+    }
+}
+
+// Ends at once: a link that comes while an app puts its things away is lost.
+void pickprofile_end(void) {
+    fflush(NULL);
+    _exit(0);
+}
+
+// A download nobody waits for any more.
+void pickprofile_drop_update(void) { @autoreleasepool { [pp_updater terminate]; pp_forget_update(); } }

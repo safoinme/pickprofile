@@ -17,6 +17,7 @@ enum Does {
     AddRule { target: str }
     /// A line of the menu that the panel has for this rule or for the default.
     Panel { menu: MenuId, line: u64 }
+    Update
     Settings
     Quit
 }
@@ -49,6 +50,10 @@ pub fn App.icon_menu(a: App) -> Vec<IconRow> {
     let deep_line = row("-", .Nothing, "", 1u64)
     if !a.panel.problem.text.is_empty() {
         out.push(row("PickProfile Needs Your Help…", .ShowPanel, "*exclamationmark.triangle"))
+        out.push(line.clone())
+    }
+    if a.update.step is .Out {
+        out.push(row("Update to ${a.update.version}", .Update, "*arrow.down.circle"))
         out.push(line.clone())
     }
     let waiting = a.desk.waiting.filter { w => w.later }
@@ -179,7 +184,7 @@ pub fn App.icon_chose(mut a: App, line: u64, mut cmds: ui.Cmds<Msg>) needs { std
             a.desk.receive([Arrival { link: move link, app: o.link.app.clone(), ask: true }], now_seconds())
             a.ask(mut cmds)
         }
-        .ClearRecent => { a.desk.recent = [] }
+        .ClearRecent => a.desk.clear_recent()
         .AddRule { target } => {
             a.panel.form = Form { target }
             a.show_form(mut cmds)
@@ -190,6 +195,7 @@ pub fn App.icon_chose(mut a: App, line: u64, mut cmds: ui.Cmds<Msg>) needs { std
                 a.show_form(mut cmds)
             }
         }
+        .Update => a.get_update(mut cmds)
         .Settings => a.home_update(.ShowSettings, mut cmds)
         .Quit => { a.quit_pending = true }
     }

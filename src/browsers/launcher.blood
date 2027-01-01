@@ -6,6 +6,8 @@ pub struct LaunchError {}
 pub service BrowserHost {
     /// Installed browsers: the installed ones from `chromium` first, then every other web browser.
     fn installed(chromium: [Browser]) -> Vec<Browser>
+    /// Folder and name of each profile in a group of Firefox, from its database. Empty when that cannot be read.
+    fn firefox_group(path: str) -> Vec<(str, str)>
     fn launch(profile: BrowserProfile, link: WebLink) fails { LaunchError }
 }
 
@@ -52,6 +54,16 @@ pub fn open_command(profile: BrowserProfile, link: WebLink) -> std.sys.Command {
             for a in chromium_arguments(profile, link) {
                 std.sys.arg(mut cmd, a)
             }
+        }
+        .Firefox => {
+            // Firefox passes the link on when this profile is already open.
+            std.sys.arg(mut cmd, "-n")
+            std.sys.arg(mut cmd, "-b")
+            std.sys.arg(mut cmd, profile.browser.id)
+            std.sys.arg(mut cmd, "--args")
+            std.sys.arg(mut cmd, "--profile")
+            std.sys.arg(mut cmd, firefox_path(profile.browser, profile.directory))
+            std.sys.arg(mut cmd, link.url)
         }
         .App => {
             std.sys.arg(mut cmd, "-b")

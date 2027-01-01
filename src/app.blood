@@ -58,6 +58,7 @@ pub enum Msg {
     Settle { round: u64 }
     /// Drops links kept for a day.
     Tick
+    Started
 }
 
 /// The question on screen: where does the first waiting link go?
@@ -122,7 +123,10 @@ pub struct App {
     pub panel: Panel = Panel {}
     pub setup: Setup = Setup {}
     pub prefs: Prefs = Prefs {}
+    pub update: Update = Update {}
     pub quit_pending: bool = false
+    /// PickProfile is about to end. A few messages can still come.
+    pub leaving: bool = false
     /// A window to bring to the front, by title.
     pub raise: str = ""
     /// Delete everything on the way out.
@@ -137,7 +141,12 @@ pub struct App {
     /// The browser to go back to.
     pub before: str = ""
     pub login: bool = false
+    /// Slack is installed, and whether macOS lets PickProfile tell its workspaces apart.
+    pub slack: bool = false
+    pub reads_titles: bool = false
     pub setup_done: bool = false
+    pub clean_links: bool = false
+    pub looks_daily: bool = false
     pub shortcut: str = "L"
     /// Seconds since 1970, for "2 min ago".
     pub now: i64 = 0i64
@@ -344,6 +353,11 @@ pub fn suggested(w: WaitingLink) -> Vec<RuleKey> {
     suggested_rules(link, w.source())
 }
 
+priv fn first_rule(w: WaitingLink) -> Option<RuleKey> {
+    let all = suggested(w)
+    if all.is_empty() { .None } else { .Some(all[0].clone()) }
+}
+
 /// The same for the link on screen. A rule that already decides it comes first: a wider one would change nothing.
 priv fn App.offers(a: App, w: WaitingLink) -> Vec<RuleKey> {
     let all = suggested(w)
@@ -372,10 +386,32 @@ pub fn App.second_click(mut a: App) -> bool needs { std.sys.Clock } {
 priv fn App.pick(mut a: App, id: str, always: bool, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, BrowserHost, MacSys } {
     let round = a.notice.round
     let last = a.newest()
+    // Only an ordinary answer is a habit: not one for all links, and not one against a rule.
+    let plain = a.picker.why is .NoRule && a.picker.all.is_empty() && !always && !a.picker.always
+    let front = a.front()
     a.open_front(id, always, mut cmds)
-    if a.newest() != last {
-        a.ask_name(id, round, mut cmds)
+    if a.newest() == last {
+        return
     }
+    let habit: Option<RuleKey> = match front { .Some(w) => if plain && !is_unsure(w) { first_rule(w) } else { .None }, .None => .None }
+    if habit is .Some(key) {
+        a.desk.count_choice(key, id)
+    }
+    a.ask_name(id, round, mut cmds)
+    if habit is .Some(key) {
+        a.offer_rule(key, id, round, mut cmds)
+    }
+}
+
+/// Offers to remember what the person keeps choosing. Like `ask_name`, it gives way to anything else.
+priv fn App.offer_rule(mut a: App, key: RuleKey, id: str, round: u64, mut cmds: ui.Cmds<Msg>) needs { MacSys } {
+    if !a.notice.text.is_empty() || a.notice.round != round || a.picker.visible || !a.desk.offers_rule(key, id) {
+        return
+    }
+    let into = a.profile_name(id)
+    let what = if key.site.is_none() { "links from ${a.app_label(key.app)}" } else { a.rule_words(key) }
+    a.notify("Always open ${what} in ${into}?", "Always", .SaveRule { key: key.clone(), target: id.clone() }, mut cmds)
+    a.notice.left_ms = OFFER_MS
 }
 
 /// Asks what the person calls the profile that just opened, now that they can see which one it is. Anything
@@ -677,10 +713,16 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std
     if a.setup.visible && a.setup.page is .Ready && a.newest() != opened {
         a.setup.visible = false
     }
+    a.finish_update(mut cmds)
     if a.setup.visible || a.prefs.visible {
         a.before = a.before_name()
         a.shortcut = a.shortcut_letter()
     }
+}
+
+pub fn App.leave(mut a: App, mut cmds: ui.Cmds<Msg>) {
+    a.leaving = true
+    cmds.quit()
 }
 
 /// The number of the link opened last, or 0.
@@ -719,6 +761,7 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
             .LookChanged => {
                 a.dark = MacSys.is_dark() == 1i32
                 a.contrast = MacSys.more_contrast() == 1i32
+                a.reads_titles = MacSys.reads_titles(0i32) == 1i32
             }
             .Woke => {
                 a.check_role()
@@ -732,6 +775,7 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
             }
             .Quit => { a.quit_pending = true }
             .RoleAnswered => a.home_update(.RoleAnswered, mut cmds)
+            .UpdateSaid => a.update_said(update_answer(), mut cmds)
             .IconClicked => a.icon_clicked()
             .TogglePanel => a.panel_update(.Toggle, mut cmds)
             .PanelLostKeys => a.panel_update(.LostKeys, mut cmds)
@@ -760,7 +804,7 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
             // A link can come in the same moment.
             a.handle(.Mac { action: .LinksCame }, mut cmds)
             if a.may_lose_links() {
-                cmds.quit()
+                a.leave(mut cmds)
             }
         }
         .Home { msg: one } => a.home_update(one, mut cmds)
@@ -816,6 +860,8 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
             a.notice.text = ""
             match act {
                 .Undo => a.undo(mut cmds)
+                .Update => a.get_update(mut cmds)
+                .GetByHand => a.home_update(.GetByHand, mut cmds)
                 // The person types it in settings, where there is room and a keyboard.
                 .Name { id } => {
                     a.home_update(.ShowSettings, mut cmds)
@@ -845,11 +891,13 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
         .NoticeHold { over } => { a.notice.held = over }
         .NoticeAge { round } => a.age_notice(round, mut cmds)
         .Settle { round } => a.settle(round, mut cmds)
+        .Started => a.welcome_update(mut cmds)
         .Tick => {
             let front = a.front()
             a.desk.expire(now_seconds())
             a.keep_front(front, mut cmds)
             a.check_role()
+            a.maybe_look(now_seconds())
             cmds.after(std.time.millis(60_000i64), .Tick)
         }
     }

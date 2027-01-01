@@ -158,7 +158,7 @@ pub const WHOLE: str = "Browser"
 pub fn browser_line(p: BrowserProfile) -> str {
     match p.browser.kind {
         .App => WHOLE
-        .Chromium => short_browser(p.browser.name)
+        .Chromium | .Firefox => short_browser(p.browser.name)
     }
 }
 

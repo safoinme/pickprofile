@@ -44,11 +44,6 @@ priv fn holds(slots: [Slot], id: str) -> bool {
     std.slice.any(slots) { s => s.profile.id() == id }
 }
 
-/// A blocked browser whose profiles were never seen: one choice that opens its last used profile.
-priv fn whole(browser: Browser) -> BrowserProfile {
-    BrowserProfile { browser: Browser.app(browser.id, browser.name), directory: "", name: browser.name.clone() }
-}
-
 /// A new profile's slot. Without a name it gets the next free number of its browser, which it keeps.
 priv fn newcomer(slots: [Slot], saved: [SavedProfile], p: BrowserProfile, alone: bool) -> Slot {
     let slot = Slot { profile: p.clone() }
@@ -84,7 +79,7 @@ pub fn Catalog.merge(saved: [SavedProfile], installed: [Browser], found: Profile
     for i in 0..saved.len() {
         let s = saved[i]
         let id = saved_ids[i].clone()
-        if holds(slots.view_of(), id) || (!s.directory.is_empty() && !is_profile_directory(s.directory)) {
+        if holds(slots.view_of(), id) || (!s.directory.is_empty() && !s.names_a_folder()) {
             continue
         }
         let now: Option<BrowserProfile> = .None
@@ -116,7 +111,7 @@ pub fn Catalog.merge(saved: [SavedProfile], installed: [Browser], found: Profile
             slots.push(move slot)
             continue
         }
-        let kind: BrowserKind = if s.directory.is_empty() { .App } else { .Chromium }
+        let kind: BrowserKind = if s.directory.is_empty() { .App } else if s.browser_id == FIREFOX_ID { .Firefox } else { .Chromium }
         let browser = Browser { id: s.browser_id.clone(), name: s.browser.clone(), root: "", kind }
         let here = std.slice.any(installed) { b => b.id == s.browser_id }
         let deleted = !s.directory.is_empty() && (s.deleted || (here && !blocked))

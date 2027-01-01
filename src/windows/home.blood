@@ -4,7 +4,7 @@ namespace pickprofile
 
 pub const SETUP_TITLE: str = "Welcome to PickProfile"
 pub const SETTINGS_TITLE: str = "PickProfile Settings"
-pub const VERSION: str = "0.3.3"
+pub const VERSION: str = "0.4.0"
 pub const SETTINGS_SIZE: ui.Size = ui.Size { w: 560.0, h: 680.0 }
 priv const SETUP_W: f32 = 784.0
 priv const SETUP_EDGE: f32 = 47.0
@@ -42,6 +42,8 @@ pub struct Prefs {
     pub naming: str = ""
     pub draft: str = ""
     pub privacy: bool = false
+    /// macOS keeps Firefox's list of profiles from PickProfile.
+    pub firefox_hidden: bool = false
     /// The browser that gets the links back.
     pub heir: str = ""
     /// Every app that can take them, by bundle ID and name.
@@ -74,6 +76,13 @@ pub enum HomeMsg {
     Place { id: str }
     Show { id: str }
     Shortcut
+    AddFirefox
+    TellSlack
+    Clean
+    LookForUpdate
+    LookDaily
+    Update
+    GetByHand
     Look { theme: ThemeId }
     Privacy
     Leave
@@ -91,10 +100,16 @@ pub fn App.check_role(mut a: App) needs { std.sys.Fs, MacSys } {
     a.role = held == 2i32
     a.some_role = held > 0i32
     a.login = MacSys.starts_at_login() == 1i32
+    let slack = std.bytes.of_str(SLACK_ID)
+    a.slack = MacSys.app_installed(slack.view_of()) == 1i32
+    a.reads_titles = MacSys.reads_titles(0i32) == 1i32
     let (id, name) = link_holder()
     a.holder = move id
     a.holder_name = if name.is_empty() { "another app" } else { name.clone() }
-    a.setup_done = match load_settings(a.desk.dir) { .Some(s) => s.setup_done, .None => true }
+    let saved = load_settings(a.desk.dir)
+    a.setup_done = match saved { .Some(s) => s.setup_done, .None => true }
+    a.looks_daily = match saved { .Some(s) => s.updates, .None => false }
+    a.clean_links = match saved { .Some(s) => s.clean_links, .None => false }
 }
 
 /// The browser that opened links before PickProfile, by name.
@@ -151,6 +166,7 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
         .ShowSettings => {
             a.desk.refresh_profiles(now_seconds())
             a.check_role()
+            a.prefs.firefox_hidden = a.desk.firefox_hidden()
             a.prefs.visible = true
             // Someone in the middle of leaving finds the page again.
             if !(a.prefs.page is .Leaving) && !(a.prefs.page is .Left && !a.some_role) {
@@ -242,6 +258,29 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
         .Place { id } => { a.menu = .Some(.Place { id: id.clone() }) }
         .Show { id } => if a.desk.catalog.find(id) is .Some(slot) { a.desk.hide(id, !slot.hidden) }
         .Shortcut => { a.menu = .Some(.Shortcut) }
+        .AddFirefox => {
+            let paths = choose_folders(SETTINGS_TITLE, std.path.join(a.desk.support_dir(), "Firefox/Profiles"), "Choose your Firefox profiles. Each folder ends with the name of its profile. Hold ⌘ to choose more than one.")
+            if !paths.is_empty() {
+                a.prefs.note = if a.desk.add_firefox(paths.view_of(), now_seconds()) { "" } else { "That folder is not a Firefox profile. Choose one inside the folder “Profiles”." }
+            }
+        }
+        .TellSlack => { a.reads_titles = MacSys.reads_titles(1i32) == 1i32 }
+        .Clean => {
+            let on = !a.clean_links
+            a.prefs.note = if a.desk.change_settings({ mut s => s.clean_links = on }) { "" } else { UNSAVED }
+            a.check_role()
+        }
+        .LookForUpdate => a.look_for_update(true)
+        .LookDaily => {
+            let on = !a.looks_daily
+            a.prefs.note = if a.desk.change_settings({ mut s => s.updates = on }) { "" } else { UNSAVED }
+            a.check_role()
+        }
+        .Update => a.get_update(mut cmds)
+        .GetByHand => if WebLink.parse(RELEASES) is .Some(link) {
+            a.desk.receive([Arrival { link: link.clone() }], now_seconds())
+            a.ask(mut cmds)
+        }
         .Look { theme } => {
             let id = theme.theme().id.clone()
             if !a.desk.change_settings({ mut s => s.theme = id.clone() }) {
@@ -272,7 +311,7 @@ pub fn App.home_update(mut a: App, msg: HomeMsg, mut cmds: ui.Cmds<Msg>) needs {
             if a.prefs.erase || a.may_lose_links() {
                 show_file(own_path())
                 a.erase = a.prefs.erase
-                cmds.quit()
+                a.leave(mut cmds)
             }
         }
         .BackToMain => { a.prefs.page = .Main }
@@ -299,7 +338,7 @@ priv fn App.confirm_quit(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs,
     a.check_role()
     if quiet || !a.some_role {
         if a.may_lose_links() {
-            cmds.quit()
+            a.leave(mut cmds)
         }
         return
     }
@@ -308,7 +347,7 @@ priv fn App.confirm_quit(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs,
         let _ = a.desk.change_settings({ mut s => s.quit_quietly = true })
     }
     match answer % 10i32 {
-        1i32 => if a.may_lose_links() { cmds.quit() }
+        1i32 => if a.may_lose_links() { a.leave(mut cmds) }
         2i32 => {
             // The picker would cover the settings.
             if a.picker.visible {
@@ -489,7 +528,7 @@ pub fn draw_setup(a: App, mut v: ui.View<Msg>) {
         } else if !ready && (a.setup_places().any { s => s.unnamed && s.profile.name != browser_line(s.profile) }) {
             "macOS keeps the names of your profiles private. The first time you use one, tell PickProfile what you call it."
         } else {
-            "PickProfile sees your profiles and when you last used them, not your history, passwords or pages. It sends nothing."
+            "PickProfile sees your profiles and when you last used them, not your history, passwords or pages. None of it leaves your Mac."
         }
         let said = paragraph(mut v, promise, font(Type { pt: 14.0 }), plan.size.w - 2.0 * SETUP_EDGE)
         for i in 0u64..said.len() {
@@ -524,6 +563,8 @@ priv fn setup_profiles(a: App, mut v: ui.View<Msg>, plan: Plan) {
 priv fn setup_buttons(a: App, mut v: ui.View<Msg>, n: Pen) {
     if a.setup.page is .Ready {
         big_button(mut v, "done", "Done", n, true, .Home { msg: .CloseSetup })
+        v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+        switch_row(mut v, "daily", "Look for updates every day", a.looks_daily, n, .Home { msg: .LookDaily })
         return
     }
     if a.setup.page is .Waiting {
@@ -729,6 +770,19 @@ priv fn settings_page(a: App, mut v: ui.View<Msg>, n: Pen) {
             v.text("key", "Fn", n.bold)
             space(mut v, "edge", 8.0)
         }
+        rule_off(mut v, "l5", n)
+        setting(mut v, "clean", "Remove trackers from links", "Such as utm_source and fbclid, before a link opens.", n) { mut v => bare_switch(mut v, "Remove trackers from links", a.clean_links, n, .Home { msg: .Clean }) }
+        if a.slack {
+            rule_off(mut v, "l4", n)
+            setting(mut v, "slack", "Tell Slack workspaces apart", if a.reads_titles { "On. To stop: System Settings > Privacy & Security > Accessibility." } else { "Reads the title of Slack's window. macOS asks you to allow it." }, n) { mut v =>
+                if a.reads_titles {
+                    v.text("on", "On", n.bold)
+                    space(mut v, "edge", 8.0)
+                } else {
+                    text_button(mut v, "allow", "Turn on…", n, .Soft, .Home { msg: .TellSlack })
+                }
+            }
+        }
     }
 
     heading(mut v, "look", "Look", big)
@@ -736,7 +790,22 @@ priv fn settings_page(a: App, mut v: ui.View<Msg>, n: Pen) {
 
     heading(mut v, "about", "About", big)
     group(mut v, "about-lines", n) { mut v =>
-        setting(mut v, "version", "PickProfile ${VERSION}", "", n) { mut v => text_button(mut v, "privacy", "Privacy", n, .Soft, .Home { msg: .Privacy }) }
+        setting(mut v, "version", "PickProfile ${VERSION}", a.update_words(), n) { mut v =>
+            match a.update.step {
+                .Looking | .Getting | .Ready => {}
+                .Out => text_button(mut v, "update", "Update", n, .Main, .Home { msg: .Update })
+                .Failed => {
+                    text_button(mut v, "by-hand", "Get it by hand", n, .Soft, .Home { msg: .GetByHand })
+                    space(mut v, "s", 8.0)
+                    text_button(mut v, "again", "Try again", n, .Main, .Home { msg: .Update })
+                }
+                _ => text_button(mut v, "look", "Look for updates", n, .Soft, .Home { msg: .LookForUpdate })
+            }
+        }
+        rule_off(mut v, "l6", n)
+        setting(mut v, "daily", "Look for updates every day", "Asks GitHub for the newest version. Sends nothing about you.", n) { mut v => bare_switch(mut v, "Look for updates every day", a.looks_daily, n, .Home { msg: .LookDaily }) }
+        rule_off(mut v, "l7", n)
+        setting(mut v, "private-line", "What PickProfile knows about you", "", n) { mut v => text_button(mut v, "privacy", "Privacy", n, .Soft, .Home { msg: .Privacy }) }
         if a.prefs.privacy {
             said_lines(mut v, "private", PRIVACY, n.quiet)
             low_gap(mut v, "private-gap", 12.0)
@@ -883,6 +952,10 @@ priv fn profile_row(a: App, mut v: ui.View<Msg>, s: Slot, number: u64, line: boo
                 v.row("new", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center, style: st }) { mut v => v.text("t", "New", ink(mut v, Type { pt: 12.0, weight: .Semibold }, n.p.on_tick)) }
             }
             v.row("gap", ui.Box { w: .Fill, h: .Hug }) { mut v => v.decorative() }
+            if !gone && whole && a.prefs.firefox_hidden && id == FIREFOX_ID {
+                press(mut v, "add", "Add Firefox profiles", n, .Soft, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 } }, .Home { msg: .AddFirefox }) { mut v => quiet_text(mut v, "t", "Add profiles…", ink(mut v, Type { pt: 12.0 }, n.p.text)) }
+                space(mut v, "s4", 8.0)
+            }
             if !gone && !whole {
                 press(mut v, "rename", "Rename ${s.profile.name}", n, .Soft, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 } }, .Home { msg: .Rename { id: id.clone() } }) { mut v => quiet_text(mut v, "t", "Rename", ink(mut v, Type { pt: 12.0 }, n.p.text)) }
                 space(mut v, "s4", 8.0)
@@ -947,8 +1020,11 @@ priv fn App.heir_name(a: App) -> str {
 }
 
 /// Cut by hand, because a window only guesses widths the first time it draws a text.
-priv const PRIVACY: [str; 5] = [
-    "PickProfile has no code that uses the network."
+priv const PRIVACY: [str; 8] = [
+    "Your links, rules and settings never leave this Mac."
+    "PickProfile goes online only to look for a new version: when"
+    "you click, or once a day if you turn that on. It asks GitHub,"
+    "which sees your Mac's internet address, as any website does."
     "Rules, settings and waiting links are files on this Mac."
     "A link you do not open is deleted after a day, or at the next"
     "start if PickProfile was not running then."
