@@ -99,6 +99,8 @@ pub struct Picker {
 
 @derive(Eq, Show)
 pub enum MenuId {
+    /// Under the menu bar icon.
+    Icon
     Scope
     More
     // The rest open from the panel.
@@ -597,6 +599,9 @@ pub fn App.last_good(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std
 /// The lines of a menu, and which one is ticked.
 pub fn App.menu_lines(a: App, menu: MenuId) -> Vec<MenuLine> needs { std.sys.Fs } {
     let out: Vec<MenuLine> = []
+    if menu is .Icon {
+        return a.icon_menu().map { row => row.line.clone() }
+    }
     if !(menu is .Scope | .More) {
         return if menu is .Place | .Shortcut | .Heir { a.home_menu(menu) } else { a.panel_menu(menu) }
     }
@@ -727,6 +732,7 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
             }
             .Quit => { a.quit_pending = true }
             .RoleAnswered => a.home_update(.RoleAnswered, mut cmds)
+            .IconClicked => a.icon_clicked()
             .TogglePanel => a.panel_update(.Toggle, mut cmds)
             .ShowPanel => a.panel_update(.Show, mut cmds)
             .PanelLostKeys => a.panel_update(.LostKeys, mut cmds)
@@ -802,7 +808,7 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
         .More => a.to_panel(mut cmds)
         .Chose { line } => {
             if a.menu.clone() is .Some(menu) {
-                if menu is .Scope | .More { a.chose(menu, line, mut cmds) } else if menu is .Place | .Shortcut | .Heir { a.home_chose(menu, line, mut cmds) } else { a.panel_chose(menu, line, mut cmds) }
+                if menu is .Icon { a.icon_chose(line, mut cmds) } else if menu is .Scope | .More { a.chose(menu, line, mut cmds) } else if menu is .Place | .Shortcut | .Heir { a.home_chose(menu, line, mut cmds) } else { a.panel_chose(menu, line, mut cmds) }
             }
         }
         .NoticeAct => {

@@ -56,6 +56,8 @@ pub struct Panel {
     pub asking: bool = false
     pub filter: str = ""
     pub form: Form = Form {}
+    /// Opened from the menu for this form alone, so it closes with it.
+    pub only_form: bool = false
     pub problem: Trouble = Trouble {}
     /// Read again after every change, newest first.
     pub rules: Vec<Rule> = []
@@ -404,7 +406,7 @@ pub fn App.panel_update(mut a: App, msg: PanelMsg, mut cmds: ui.Cmds<Msg>) needs
         .Undo => a.undo(mut cmds)
         .LostKeys => if !has_keys(PANEL_TITLE) { a.close_panel() }
         .Escape => {
-            if a.panel.page is .Main && a.panel.typed.is_empty() && !a.panel.asking {
+            if a.panel.only_form || a.panel.page is .Main && a.panel.typed.is_empty() && !a.panel.asking {
                 a.close_panel()
             }
             a.panel.page = .Main
@@ -454,6 +456,10 @@ pub fn App.panel_update(mut a: App, msg: PanelMsg, mut cmds: ui.Cmds<Msg>) needs
             a.panel.page = .Main
         }
         .Go { page } => {
+            if a.panel.only_form {
+                a.close_panel()
+                return
+            }
             a.panel.page = page
             a.panel.chosen = .None
             a.panel.note = Note {}
@@ -500,6 +506,9 @@ pub fn App.panel_update(mut a: App, msg: PanelMsg, mut cmds: ui.Cmds<Msg>) needs
                 a.notify("Could not save the rule.", "", .Undo, mut cmds)
                 return
             }
+            if a.panel.only_form {
+                a.close_panel()
+            }
             a.panel.page = .Main
             a.say_rule(key, a.profile_name(target), "", mut cmds)
         }
@@ -512,6 +521,7 @@ priv fn App.show_panel(mut a: App) needs { std.sys.Fs, std.sys.Clock, BrowserHos
     a.place_panel()
     a.panel.visible = true
     a.panel.fresh = true
+    a.panel.only_form = false
     a.panel.page = .Main
     a.panel.typed = ""
     a.panel.asking = false

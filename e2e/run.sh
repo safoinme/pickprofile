@@ -400,7 +400,7 @@ rules '{"pattern":"localhost","target":"com.microsoft.edgemac/Profile 1"},{"patt
 again <<S
 look dark
 link https://github.com/fernhill-studio/site/pull/12
-icon
+panel
 use panel
 info panel
 shot $SHOTS/panel-plain-dark.png
@@ -423,7 +423,7 @@ scene_21() {
 begin "the panel on the first day"; six
 again <<S
 look dark
-icon
+panel
 use panel
 shot $SHOTS/panel-new-dark.png
 ax
@@ -438,7 +438,7 @@ again <<S
 look dark
 link https://figma.com/wrong
 key 2
-icon
+panel
 use panel
 click Recent links
 click figma.com
@@ -462,7 +462,7 @@ rules '{"pattern":"figma.com","target":"com.google.Chrome/Profile 2"}'
 again <<S
 look dark
 clipboard https://www.figma.com/file/abc?x=1
-icon
+panel
 use panel
 cmd v
 shot $SHOTS/panel-pasted-dark.png
@@ -482,7 +482,7 @@ scene_24() {
 begin "numbers typed into the field are text, and a link that must ask waits quietly"; six
 again <<S
 look dark
-icon
+panel
 use panel
 click Open a link
 type 192.168.1.2/x
@@ -504,7 +504,7 @@ again <<S
 look dark
 link https://one.example.com/a https://two.example.com/b https://three.example.com/c
 key esc
-icon
+panel
 use panel
 shot $SHOTS/panel-waiting-dark.png
 key 1
@@ -534,7 +534,7 @@ begin "rules are changed, removed, brought back, added and replaced in the panel
 rules '{"pattern":"tidewater.example","target":"com.microsoft.edgemac/Default"},{"pattern":"figma.com","target":"com.google.Chrome/Default"}'
 again <<S
 look dark
-icon
+panel
 use panel
 click tidewater.example
 wait 0.5
@@ -593,7 +593,7 @@ rules '{"pattern":"good.example","target":"com.google.Chrome/Default"}'
 again <<S
 look light
 link https://good.example/first
-icon
+panel
 use panel
 click Recent
 shot $SHOTS/panel-recent-light.png
@@ -601,7 +601,7 @@ S
 printf '{"rules":[oops]}' > "$BASE/PickProfile/rules.json"
 again <<S
 look light
-icon
+panel
 use panel
 shot $SHOTS/panel-broken-light.png
 ax
@@ -703,7 +703,7 @@ scene_32() {
 begin "settings: order, hide, shortcut, privacy"; six
 again <<S
 look dark
-icon
+panel
 use panel
 click Settings
 use Settings
@@ -741,7 +741,7 @@ begin "links that go elsewhere are said so, and come back"; six
 again <<S
 look dark
 away
-icon
+panel
 use panel
 shot $SHOTS/panel-away-dark.png
 ax
@@ -760,7 +760,7 @@ begin "Quit explains itself, and leaving gives the links back and deletes on req
 rules '{"pattern":"figma.com","target":"com.google.Chrome/Default"}'
 again <<S
 look dark
-icon
+panel
 use panel
 click Quit
 wait 0.6
@@ -790,7 +790,7 @@ S
 says "macOS is asked to use Safari.app"; says "Your links still open in PickProfile."; says "Only some of your links open in Safari now."; says "Done. Your links open in Safari."; says "kept: visible=0"; file_has rules.json figma.com
 echo mine > "$BASE/PickProfile/rules-personal.json"
 again <<S
-icon
+panel
 use panel
 click Settings
 use Settings
@@ -818,7 +818,7 @@ crash" "$APP" 2>&1)"
 # Not even with a rule for it, because nobody clicked it now.
 rules '{"pattern":"one.example.com","target":"com.google.Chrome/Default"}'
 again <<S
-icon
+panel
 use panel
 click Links not opened
 wait 0.3
@@ -925,7 +925,7 @@ wait 0.3
 shot $SHOTS/$THEME-several-dark.png
 key a
 click Tidewater
-icon
+panel
 use panel
 wait 0.4
 shot $SHOTS/$THEME-odd-panel-dark.png
@@ -957,7 +957,7 @@ rules '{"pattern":"figma.com","target":"com.google.Chrome/Default"},{"pattern":"
 again <<S
 look dark
 link https://www.figma.com/design/Qm4tR8
-icon
+panel
 use panel
 wait 0.4
 shot $SHOTS/$THEME-panel-dark.png
@@ -990,7 +990,7 @@ link https://four.example.com/
 link https://five.example.com/
 link https://six.example.com/
 key esc
-icon
+panel
 use panel
 clipboard ftp://files.example.com
 cmd v
@@ -1018,7 +1018,7 @@ scene_37() {
 begin "looking for a rule is typing too: a link waits quietly"; six
 rules "$(for n in $(seq 12); do printf '%s{"pattern":"r%s.example.com","target":"com.google.Chrome/Default"}' "$([ "$n" = 1 ] || echo ,)" "$n"; done)"
 again <<S
-icon
+panel
 use panel
 click Find a rule
 type r1
@@ -1042,7 +1042,7 @@ fn no
 use picker
 cmd 1
 wait 0.6
-icon
+panel
 use panel
 click Recent links
 click figma.com
@@ -1064,7 +1064,7 @@ again <<S
 look dark
 link https://keep.example.com/
 key esc
-icon
+panel
 use panel
 click Quit
 wait 0.6
@@ -1084,7 +1084,7 @@ begin "a rule made in the panel opens the link in the picker, and ⌘Z takes the
 again <<S
 look dark
 link https://github.com/a/b
-icon
+panel
 use panel
 click + Add
 click github.com or
@@ -1111,7 +1111,7 @@ scene_41() {
 begin "a hidden profile comes back with the last number, and the others keep theirs"; six
 again <<S
 look dark
-icon
+panel
 use panel
 click Settings
 use Settings
@@ -1130,7 +1130,7 @@ scene_42() {
 begin "waiting for macOS can be stopped, and half of the links still counts when quitting"; six
 again <<S
 look dark
-icon
+panel
 use panel
 click Settings
 use Settings
@@ -1148,7 +1148,7 @@ wait 0.3
 click Cancel
 wait 0.3
 ax
-icon
+panel
 use panel
 wait 0.3
 shot $SHOTS/panel-half-dark.png
@@ -1199,7 +1199,7 @@ again <<S
 screen 480
 link https://one.example.com/
 key esc
-icon
+panel
 use panel
 wait 0.4
 info panel
@@ -1312,7 +1312,7 @@ end
 scene_47() {
 begin "a question left open keeps no link and no click waiting"; six
 again <<S
-icon
+panel
 use panel
 click Quit
 wait 0.6
@@ -1331,6 +1331,86 @@ alert Cancel
 S
 says "link: visible=1"; says "no alert with Cancel"
 opened "com.google.Chrome/Default https://one.example.com/"
+end
+}
+
+scene_48() {
+begin "the menu bar icon opens a menu: a link that waited and one opened before are asked about again"; six
+again <<S
+link https://one.example.com/a https://two.example.com/b
+key esc
+icon
+wait 0.6
+shot-menu $SHOTS/menu.png
+menu 2 Links Not Opened › two.example.com/b
+wait 0.5
+use picker
+info waited
+key 1
+wait 0.4
+icon
+wait 0.5
+menu Recent Links › two.example.com/b
+wait 0.5
+info again
+key 2
+wait 0.4
+icon
+wait 0.5
+menu 1 Link Not Opened › Clear
+clipboard https://copied.example.com/
+icon
+wait 0.5
+menu Open Copied Link
+wait 0.5
+info copied
+key 3
+wait 0.4
+icon
+wait 0.5
+menu Quit
+wait 0.5
+alert Cancel
+S
+says "waited: visible=1"; says "again: visible=1"; says "copied: visible=1"
+file_lacks waiting.json example.com
+opened "com.google.Chrome/Default https://two.example.com/b
+com.google.Chrome/Profile 1 https://two.example.com/b
+com.google.Chrome/Profile 2 https://copied.example.com/"
+end
+}
+
+scene_49() {
+begin "rules are added and changed from the menu, and a link closes an open menu"; six
+rules '{"pattern":"figma.com","target":"com.google.Chrome/Default"}'
+again <<S
+icon
+wait 0.5
+menu Rules › figma.com → Fernhill › Personal
+wait 0.4
+icon
+wait 0.5
+menu Everything Else: Ask Me › Studio
+wait 0.4
+icon
+wait 0.5
+menu Rules › Add Rule
+wait 0.5
+use panel
+info form
+shot $SHOTS/menu-add-rule.png
+click Cancel
+wait 0.3
+info gone
+icon
+wait 0.5
+link https://figma.com/x https://else.example.com/
+wait 0.5
+menu none
+S
+says "form: visible=1"; says "gone: visible=0"; says "menu: none open"
+opened "com.google.Chrome/Profile 1 https://figma.com/x
+com.google.Chrome/Profile 2 https://else.example.com/"
 end
 }
 

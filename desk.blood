@@ -741,6 +741,17 @@ pub fn Desk.put_off(mut d: Desk, id: u64) needs { std.sys.Fs } {
     d.save_waiting()
 }
 
+/// Asks about a put-off link again, even when a rule would open it by now.
+pub fn Desk.take_up(mut d: Desk, id: u64) needs { std.sys.Fs } {
+    for i in 0..d.waiting.len() {
+        if d.waiting[i].id == id {
+            d.waiting[i].later = false
+            d.waiting[i].ask = true
+        }
+    }
+    d.save_waiting()
+}
+
 /// "Clear" in the panel: forgets the put-off links for good.
 pub fn Desk.clear_put_off(mut d: Desk) needs { std.sys.Fs } {
     d.waiting = d.waiting.filter { w => !w.later }

@@ -30,12 +30,15 @@ bool (*pickprofile_is_key)(NSWindow *) = pp_is_key;
 
 // Shared with MacAction in mac.blood.
 enum { HP_LOOK_CHANGED = 1, HP_WOKE = 2, HP_QUIT = 3, HP_SCREENS_CHANGED = 4, HP_TOGGLE_PANEL = 5, HP_SHOW_PANEL = 6,
-       HP_PANEL_LOST_KEYS = 7, HP_ROLE_ANSWERED = 8, HP_LINKS_CAME = 9 };
+       HP_PANEL_LOST_KEYS = 7, HP_ROLE_ANSWERED = 8, HP_LINKS_CAME = 9, HP_ICON_CLICKED = 10 };
+
+static NSMenu *pp_icon_menu;  // while it is open
 
 static void pp_push(int32_t action) {
     [pp_actions addObject:@(action)];
     // A question left open, perhaps on another desktop, would keep a link or a click waiting. It counts as cancelled.
-    if (action == HP_LINKS_CAME || action == HP_TOGGLE_PANEL || action == HP_SHOW_PANEL) {
+    if (action == HP_LINKS_CAME || action == HP_TOGGLE_PANEL || action == HP_SHOW_PANEL || action == HP_ICON_CLICKED) {
+        [pp_icon_menu cancelTracking];
         if ([NSApp.modalWindow isKindOfClass:NSSavePanel.class]) [(NSSavePanel *)NSApp.modalWindow cancel:nil];
         else if (NSApp.modalWindow) [NSApp stopModalWithCode:NSModalResponseAbort];
     }
@@ -140,7 +143,7 @@ static NSWindow *pp_window(const uint8_t *title, size_t len) {
     pp_push(HP_LOOK_CHANGED);
 }
 // Clicking the icon takes the keyboard from the open panel, which closes it. That click must not open it again.
-- (void)icon:(id)sender { (void)sender; if (NSProcessInfo.processInfo.systemUptime - pp_panel_lost > 0.3) pp_push(HP_TOGGLE_PANEL); }
+- (void)icon:(id)sender { (void)sender; if (NSProcessInfo.processInfo.systemUptime - pp_panel_lost > 0.3) pp_push(HP_ICON_CLICKED); }
 - (void)reopen:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply { (void)event; (void)reply; pp_push(HP_SHOW_PANEL); }
 - (void)choose:(NSMenuItem *)item { self.chosen = item.tag; }
 @end
@@ -674,28 +677,50 @@ void pickprofile_show_file(const uint8_t *path, size_t len) {
     @autoreleasepool { pickprofile_reveal([NSURL fileURLWithPath:pp_text(path, len)]); }
 }
 
-// Each line is "state<TAB>key<TAB>text"; state is x for ticked and - for not selectable. Returns the
-// chosen line, or -1. macOS runs the menu, so arrows, typing a name, Esc and VoiceOver work as everywhere.
+// Each line is "state<TAB>key<TAB>text"; state is x for ticked and - for not selectable. A + for each level puts
+// a line in the submenu of the line before. An empty title opens the menu at the menu bar icon. Returns the chosen line, or -1. macOS runs the menu, so arrows, typing a name, Esc and VoiceOver work as everywhere.
 int64_t pickprofile_open_menu(const uint8_t *title, size_t title_len, const uint8_t *lines, size_t lines_len) {
     @autoreleasepool {
         NSWindow *window = pp_window(title, title_len);
-        if (!window) return -1;
-        NSMenu *menu = [NSMenu new];
-        menu.autoenablesItems = NO;
+        if (!window && title_len > 0) return -1;
+        NSMenu *root = [NSMenu new];
+        root.autoenablesItems = NO;
+        NSInteger number = -1;
         for (NSString *line in [pp_text(lines, lines_len) componentsSeparatedByString:@"\n"]) {
             NSArray<NSString *> *cells = [line componentsSeparatedByString:@"\t"];
             if (cells.count < 3) continue;
+            number++;
+            NSMenu *menu = root;
+            NSString *state = cells[0];
+            for (; [state hasPrefix:@"+"]; state = [state substringFromIndex:1]) {
+                NSMenuItem *above = menu.itemArray.lastObject;
+                if (!above.submenu) { above.submenu = [NSMenu new]; above.submenu.autoenablesItems = NO; }
+                menu = above.submenu;
+            }
             if ([cells[2] isEqualToString:@"-"]) { [menu addItem:NSMenuItem.separatorItem]; continue; }
-            NSMenuItem *item = [menu addItemWithTitle:cells[2] action:@selector(choose:) keyEquivalent:cells[1]];
+            // Only an address can be this long.
+            NSString *words = cells[2];
+            if (words.length > 70) words = [NSString stringWithFormat:@"%@…%@",
+                [words substringToIndex:[words rangeOfComposedCharacterSequenceAtIndex:40].location],
+                [words substringFromIndex:[words rangeOfComposedCharacterSequenceAtIndex:words.length - 28].location]];
+            NSMenuItem *item = [menu addItemWithTitle:words action:@selector(choose:) keyEquivalent:cells[1]];
             item.target = pp_host;
-            item.tag = menu.numberOfItems - 1;
-            item.enabled = ![cells[0] isEqualToString:@"-"];
-            item.state = [cells[0] isEqualToString:@"x"] ? NSControlStateValueOn : NSControlStateValueOff;
+            item.tag = number;
+            item.enabled = ![state isEqualToString:@"-"];
+            item.state = [state isEqualToString:@"x"] ? NSControlStateValueOn : NSControlStateValueOff;
         }
         pp_host.chosen = -1;
+        if (title_len == 0) {
+            pp_icon_menu = root;
+            pp_host.item.menu = root;
+            [pp_host.item.button performClick:nil];
+            pp_host.item.menu = nil;
+            pp_icon_menu = nil;
+            return pp_host.chosen;
+        }
         NSPoint at = NSEvent.mouseLocation;
         if (!NSPointInRect(at, window.frame)) at = NSMakePoint(NSMidX(window.frame), NSMidY(window.frame));
-        [menu popUpMenuPositioningItem:nil atLocation:at inView:nil];
+        [root popUpMenuPositioningItem:nil atLocation:at inView:nil];
         return pp_host.chosen;
     }
 }

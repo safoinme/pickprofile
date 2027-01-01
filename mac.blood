@@ -58,6 +58,7 @@ pub enum MacAction {
     /// macOS answered who opens links.
     RoleAnswered
     LinksCame
+    IconClicked
 }
 
 @derive(Eq, Show)
@@ -69,6 +70,8 @@ pub struct MenuLine {
     pub off: bool = false
     /// Shown with ⌘.
     pub key: str = ""
+    /// In the submenu of the line before: 1, and 2 for one inside that.
+    pub deep: u64 = 0
 }
 
 @derive(Copy, Eq, Show)
@@ -89,6 +92,7 @@ pub fn take_action() -> Option<MacAction> needs { MacSys } {
         7i32 => .Some(.PanelLostKeys)
         8i32 => .Some(.RoleAnswered)
         9i32 => .Some(.LinksCame)
+        10i32 => .Some(.IconClicked)
         _ => .None
     }
 }
@@ -170,10 +174,13 @@ pub fn show_file(path: str) needs { MacSys } {
     MacSys.show_file(bytes.view_of())
 }
 
-/// Opens a menu at the pointer or, from the keyboard, at the bottom of the window. Waits for the choice.
+/// Opens a menu at the pointer or, from the keyboard, at the bottom of the window. Without a title: at the menu bar icon. Waits for the choice.
 pub fn open_menu(title: str, lines: [MenuLine]) -> Option<u64> needs { MacSys } {
     let text = ""
     for l in lines {
+        for _level in 0u64..l.deep {
+            text.push("+")
+        }
         text.push("${if l.off { "-" } else if l.ticked { "x" } else { " " }}\t${l.key}\t${l.text.replace("\t", " ").replace("\n", " ").replace("\r", " ")}\n")
     }
     let window = std.bytes.of_str(title)

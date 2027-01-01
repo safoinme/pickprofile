@@ -269,7 +269,7 @@ pub fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSy
         }
         if a.menu.clone() is .Some(menu) {
             let lines = a.menu_lines(menu)
-            if open_menu(if menu is .Scope | .More { PICKER_TITLE } else if menu is .Place | .Shortcut | .Heir { SETTINGS_TITLE } else { PANEL_TITLE }, lines.view_of()) is .Some(line) {
+            if open_menu(if menu is .Icon { "" } else if menu is .Scope | .More { PICKER_TITLE } else if menu is .Place | .Shortcut | .Heir { SETTINGS_TITLE } else { PANEL_TITLE }, lines.view_of()) is .Some(line) {
                 let _ = r.send(mut a, 0u64, .Chose { line }, { mut a, move m, mut c => a.update(move m, mut c) })
             }
             a.menu = .None

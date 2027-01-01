@@ -1,0 +1,158 @@
+namespace pickprofile
+
+// The menu under the menu bar icon.
+
+/// What a line of the menu does.
+@derive(Eq, Show)
+enum Does {
+    Nothing
+    ShowPanel
+    /// Asks in the picker where a link that was not opened goes.
+    Ask { id: u64 }
+    ClearWaiting
+    OpenCopied
+    /// Asks where a link opened before should open now.
+    Again { id: u64 }
+    ClearRecent
+    AddRule
+    /// A line of the menu that the panel has for this rule or for the default.
+    Panel { menu: MenuId, line: u64 }
+    Settings
+    Quit
+}
+
+pub struct IconRow {
+    pub line: MenuLine
+    does: Does = .Nothing
+}
+
+priv fn row(text: str, does: Does, deep: u64 = 0, key: str = "") -> IconRow {
+    IconRow { line: MenuLine { text: text.clone(), deep, key: key.clone() }, does: does.clone() }
+}
+
+/// The site and the start of the path, so two links of one site can be told apart.
+priv fn short(url: str) -> str {
+    let .Some(link) = WebLink.parse(url) else { return url.clone() }
+    if link.path == "/" { shown_host(link) } else { "${shown_host(link)}${link.path}" }
+}
+
+pub fn App.icon_menu(a: App) -> Vec<IconRow> {
+    let out: Vec<IconRow> = []
+    if !a.panel.problem.text.is_empty() {
+        out.push(row("PickProfile needs your help…", .ShowPanel))
+        out.push(row("-", .Nothing))
+    }
+    let waiting = a.desk.waiting.filter { w => w.later }
+    if !waiting.is_empty() {
+        out.push(row(if waiting.len() == 1u64 { "1 Link Not Opened" } else { "${waiting.len()} Links Not Opened" }, .Nothing))
+        for w in waiting {
+            out.push(row("${short(w.url)}  (${ago(w.arrived, a.now)})", .Ask { id: w.id }, 1u64))
+        }
+        out.push(row("-", .Nothing, 1u64))
+        out.push(row("Clear", .ClearWaiting, 1u64))
+        out.push(row("-", .Nothing))
+    }
+    out.push(row("Open Copied Link", .OpenCopied, 0u64, "v"))
+    out.push(row("Recent Links", .Nothing))
+    if a.desk.recent.is_empty() {
+        out.push(IconRow { line: MenuLine { text: "Nothing opened yet", off: true, deep: 1u64 } })
+    } else {
+        for o in a.desk.recent {
+            out.push(row("${short(o.link.url)} → ${a.profile_name(o.target)}", .Again { id: o.link.id }, 1u64))
+        }
+        out.push(row("-", .Nothing, 1u64))
+        out.push(row("Clear", .ClearRecent, 1u64))
+    }
+    out.push(row("-", .Nothing))
+    out.push(row("Rules", .Nothing))
+    for r in a.panel.rules {
+        let .Some(key) = r.key() else { continue }
+        out.push(row("${a.rule_words(key)} → ${a.profile_name(r.target)}", .Nothing, 1u64))
+        a.panel_lines(mut out, .Rule { key: key.clone() }, 2u64)
+    }
+    if a.panel.unreadable {
+        out.push(IconRow { line: MenuLine { text: "Your rules cannot be read", off: true, deep: 1u64 } })
+    } else {
+        if !a.panel.rules.is_empty() {
+            out.push(row("-", .Nothing, 1u64))
+        }
+        out.push(row("Add Rule…", .AddRule, 1u64))
+    }
+    out.push(row("${if a.panel.rules.is_empty() { "Every Link" } else { "Everything Else" }}: ${if a.panel.default_target.is_empty() { "Ask Me" } else { a.profile_name(a.panel.default_target) }}", .Nothing))
+    a.panel_lines(mut out, .Default, 1u64)
+    out.push(row("-", .Nothing))
+    out.push(row("Settings…", .Settings, 0u64, ","))
+    out.push(row("Quit PickProfile", .Quit, 0u64, "q"))
+    out
+}
+
+priv fn App.panel_lines(a: App, mut out: Vec<IconRow>, menu: MenuId, deep: u64) {
+    let lines = a.panel_menu(menu)
+    for i in 0u64..lines.len() {
+        let line = lines[i].clone()
+        line.deep = deep
+        out.push(IconRow { line: move line, does: .Panel { menu: menu.clone(), line: i } })
+    }
+}
+
+pub fn App.icon_clicked(mut a: App) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    if a.panel.visible {
+        a.close_panel()
+        return
+    }
+    a.check_role()
+    a.desk.refresh_profiles(now_seconds())
+    a.load_panel()
+    a.menu = .Some(.Icon)
+}
+
+/// Shows the form for a rule by itself.
+priv fn App.show_form(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    a.panel_update(.Show, mut cmds)
+    a.panel.page = .Edit
+    a.panel.only_form = true
+}
+
+pub fn App.icon_chose(mut a: App, line: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+    let rows = a.icon_menu()
+    if line >= rows.len() {
+        return
+    }
+    match rows[line].does.clone() {
+        .Nothing => {}
+        .ShowPanel => a.panel_update(.Show, mut cmds)
+        .Ask { id } => {
+            a.desk.take_up(id)
+            a.picker.first = id
+            a.ask(mut cmds)
+        }
+        .ClearWaiting => a.desk.clear_put_off()
+        .OpenCopied => {
+            let .Some(link) = typed_link(pasted_text()) else {
+                a.notify("The last thing you copied is not a link.", "", .Undo, mut cmds)
+                return
+            }
+            a.desk.receive([Arrival { link: move link }], now_seconds())
+            a.ask(mut cmds)
+        }
+        .Again { id } => {
+            let .Some(o) = a.desk.recent.find({ o => o.link.id == id }) else { return }
+            let .Some(link) = WebLink.parse(o.link.url) else { return }
+            a.desk.receive([Arrival { link: move link, app: o.link.app.clone(), ask: true }], now_seconds())
+            a.ask(mut cmds)
+        }
+        .ClearRecent => { a.desk.recent = [] }
+        .AddRule => {
+            a.panel.form = Form {}
+            a.show_form(mut cmds)
+        }
+        .Panel { menu, line: at } => {
+            a.panel_chose(menu, at, mut cmds)
+            if a.panel.page is .Edit {
+                a.show_form(mut cmds)
+            }
+        }
+        .Settings => a.home_update(.ShowSettings, mut cmds)
+        .Quit => { a.quit_pending = true }
+    }
+}

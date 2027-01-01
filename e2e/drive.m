@@ -1,6 +1,7 @@
 // Runs the steps in PICKPROFILE_SCRIPT inside this copy of PickProfile and prints what happened. It only touches
 // its own windows, so it needs no permission.
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #import <dlfcn.h>
 #import <objc/runtime.h>
 
@@ -97,12 +98,19 @@ static void shot_menu(NSString *path) {
     say(@"shot: no menu");
 }
 
-static void choose(NSString *title) {
+// "A › B" is the line B in the submenu of A.
+static void choose(NSString *path) {
     if (!menu) { say(@"menu: none open"); return; }
-    for (NSMenuItem *i in menu.itemArray)
-        say([NSString stringWithFormat:@"menu %@%@%@", i.state ? @"[x] " : @"", i.title, i.enabled ? @"" : @" (off)"]);
-    NSInteger at = [menu indexOfItemWithTitle:title];
-    if (at >= 0) [menu performActionForItemAtIndex:at]; else say(@"menu: no such line");
+    NSMenu *at = menu;
+    NSArray<NSString *> *names = [path componentsSeparatedByString:@" › "];
+    for (NSUInteger k = 0; k < names.count; k++) {
+        for (NSMenuItem *i in at.itemArray)
+            say([NSString stringWithFormat:@"menu %@%@%@", i.state ? @"[x] " : @"", i.title, i.enabled ? @"" : @" (off)"]);
+        NSInteger n = -1;
+        for (NSMenuItem *i in at.itemArray) if (n < 0 && [i.title hasPrefix:names[k]]) n = [at indexOfItem:i];
+        if (n < 0) { say(@"menu: no such line"); break; }
+        if (k + 1 < names.count) at = [at itemAtIndex:n].submenu; else [at performActionForItemAtIndex:n];
+    }
     [menu cancelTrackingWithoutAnimation];
 }
 
@@ -207,6 +215,13 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
     else if ([op isEqual:@"click"]) click(arg, 1);
     else if ([op isEqual:@"double-click"]) click(arg, 2);
     else if ([op isEqual:@"icon"]) click_icon();
+    // The shortcut that opens the panel.
+    else if ([op isEqual:@"panel"]) {
+        EventRef pressed;
+        CreateEvent(NULL, kEventClassKeyboard, kEventHotKeyPressed, 0, kEventAttributeNone, &pressed);
+        SendEventToEventTarget(pressed, GetApplicationEventTarget());
+        ReleaseEvent(pressed);
+    }
     else if ([op isEqual:@"type"]) for (NSUInteger c = 0; c < arg.length; c++) key([arg substringWithRange:NSMakeRange(c, 1)], 0);
     else if ([op isEqual:@"clipboard"]) { [NSPasteboard.generalPasteboard clearContents]; [NSPasteboard.generalPasteboard setString:arg forType:NSPasteboardTypeString]; }
     else if ([op isEqual:@"use"]) used = [arg isEqual:@"setup"] ? @"Welcome to PickProfile" : [@"PickProfile " stringByAppendingString:arg];
