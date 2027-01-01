@@ -53,7 +53,6 @@ pub enum MacAction {
     Quit
     ScreensChanged
     TogglePanel
-    ShowPanel
     PanelLostKeys
     /// macOS answered who opens links.
     RoleAnswered
@@ -96,7 +95,6 @@ pub fn take_action() -> Option<MacAction> needs { MacSys } {
         3i32 => .Some(.Quit)
         4i32 => .Some(.ScreensChanged)
         5i32 => .Some(.TogglePanel)
-        6i32 => .Some(.ShowPanel)
         7i32 => .Some(.PanelLostKeys)
         8i32 => .Some(.RoleAnswered)
         9i32 => .Some(.LinksCame)

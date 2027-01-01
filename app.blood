@@ -619,7 +619,7 @@ pub fn App.menu_lines(a: App, menu: MenuId) -> Vec<MenuLine> needs { std.sys.Fs 
         .More => {
             out.push(MenuLine { text: "Copy link", key: "c" })
             out.push(MenuLine { text: if a.picker.full { "Hide full address" } else { "Show full address" } })
-            out.push(MenuLine { text: "Rules and settings…", key: "," })
+            out.push(MenuLine { text: "Settings…", key: "," })
             if (a.desk.catalog.slots.any { s => s.hidden }) {
                 out.push(MenuLine { text: "Show hidden profiles", ticked: a.picker.hidden })
             }
@@ -629,11 +629,11 @@ pub fn App.menu_lines(a: App, menu: MenuId) -> Vec<MenuLine> needs { std.sys.Fs 
     out
 }
 
-/// Opens the panel. The links being asked wait there meanwhile.
-priv fn App.to_panel(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
+/// Opens the settings. The links being asked wait in the menu meanwhile.
+priv fn App.to_settings(mut a: App, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
     a.desk.put_off_all()
     a.ask(mut cmds)
-    a.panel_update(.Show, mut cmds)
+    a.home_update(.ShowSettings, mut cmds)
 }
 
 priv fn App.chose(mut a: App, menu: MenuId, line: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, BrowserHost, MacSys } {
@@ -645,7 +645,7 @@ priv fn App.chose(mut a: App, menu: MenuId, line: u64, mut cmds: ui.Cmds<Msg>) n
         .More => match line {
             0u64 => a.copy_link()
             1u64 => { a.show_address() }
-            2u64 => a.to_panel(mut cmds)
+            2u64 => a.to_settings(mut cmds)
             _ => { a.picker.hidden = !a.picker.hidden }
         }
         _ => {}
@@ -734,7 +734,6 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
             .RoleAnswered => a.home_update(.RoleAnswered, mut cmds)
             .IconClicked => a.icon_clicked()
             .TogglePanel => a.panel_update(.Toggle, mut cmds)
-            .ShowPanel => a.panel_update(.Show, mut cmds)
             .PanelLostKeys => a.panel_update(.LostKeys, mut cmds)
             .LinksCame => {
                 let front = a.front()
@@ -805,7 +804,7 @@ priv fn App.handle(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { st
             }
         }
         .Copy => a.copy_link()
-        .More => a.to_panel(mut cmds)
+        .More => a.to_settings(mut cmds)
         .Chose { line } => {
             if a.menu.clone() is .Some(menu) {
                 if menu is .Icon { a.icon_chose(line, mut cmds) } else if menu is .Scope | .More { a.chose(menu, line, mut cmds) } else if menu is .Place | .Shortcut | .Heir { a.home_chose(menu, line, mut cmds) } else { a.panel_chose(menu, line, mut cmds) }

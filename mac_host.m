@@ -29,7 +29,7 @@ static bool pp_is_key(NSWindow *w) { return w.keyWindow; }
 bool (*pickprofile_is_key)(NSWindow *) = pp_is_key;
 
 // Shared with MacAction in mac.blood.
-enum { HP_LOOK_CHANGED = 1, HP_WOKE = 2, HP_QUIT = 3, HP_SCREENS_CHANGED = 4, HP_TOGGLE_PANEL = 5, HP_SHOW_PANEL = 6,
+enum { HP_LOOK_CHANGED = 1, HP_WOKE = 2, HP_QUIT = 3, HP_SCREENS_CHANGED = 4, HP_TOGGLE_PANEL = 5,
        HP_PANEL_LOST_KEYS = 7, HP_ROLE_ANSWERED = 8, HP_LINKS_CAME = 9, HP_ICON_CLICKED = 10 };
 
 static NSMenu *pp_icon_menu;  // while it is open
@@ -37,7 +37,7 @@ static NSMenu *pp_icon_menu;  // while it is open
 static void pp_push(int32_t action) {
     [pp_actions addObject:@(action)];
     // A question left open, perhaps on another desktop, would keep a link or a click waiting. It counts as cancelled.
-    if (action == HP_LINKS_CAME || action == HP_TOGGLE_PANEL || action == HP_SHOW_PANEL || action == HP_ICON_CLICKED) {
+    if (action == HP_LINKS_CAME || action == HP_TOGGLE_PANEL || action == HP_ICON_CLICKED) {
         [pp_icon_menu cancelTracking];
         if ([NSApp.modalWindow isKindOfClass:NSSavePanel.class]) [(NSSavePanel *)NSApp.modalWindow cancel:nil];
         else if (NSApp.modalWindow) [NSApp stopModalWithCode:NSModalResponseAbort];
@@ -112,6 +112,9 @@ void (*pickprofile_reveal)(NSURL *) = pp_reveal;
 static double pp_panel_lost = -1;
 static double pp_command_click = -1;
 
+// Only the test copy opens the panel without a problem to solve.
+void pickprofile_toggle_panel(void) { pp_push(HP_TOGGLE_PANEL); }
+
 static NSWindow *pp_window(const uint8_t *title, size_t len) {
     for (NSWindow *w in NSApp.windows) if ([w.title isEqualToString:pp_text(title, len)]) return w;
     return nil;
@@ -144,7 +147,7 @@ static NSWindow *pp_window(const uint8_t *title, size_t len) {
 }
 // Clicking the icon takes the keyboard from the open panel, which closes it. That click must not open it again.
 - (void)icon:(id)sender { (void)sender; if (NSProcessInfo.processInfo.systemUptime - pp_panel_lost > 0.3) pp_push(HP_ICON_CLICKED); }
-- (void)reopen:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply { (void)event; (void)reply; pp_push(HP_SHOW_PANEL); }
+- (void)reopen:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply { (void)event; (void)reply; pp_push(HP_ICON_CLICKED); }
 - (void)choose:(NSMenuItem *)item { self.chosen = item.tag; }
 @end
 
@@ -244,7 +247,7 @@ int32_t pickprofile_hand_over(void) {
 
 static OSStatus pp_key_pressed(EventHandlerCallRef next, EventRef event, void *context) {
     (void)next; (void)event; (void)context;
-    pp_push(HP_TOGGLE_PANEL);
+    pp_push(HP_ICON_CLICKED);
     return noErr;
 }
 
@@ -608,13 +611,19 @@ int32_t pickprofile_has_keys(const uint8_t *title, size_t len) {
     @autoreleasepool { return pickprofile_is_key(pp_window(title, len)) ? 1 : 0; }
 }
 
-// Middle and top of the panel's card, and the space below that. macOS moves an icon that does not fit off the screen or behind the notch.
+// macOS moves an icon that does not fit off the screen or behind the notch.
+static bool pp_icon_shows(void) {
+    NSWindow *icon = pp_host.item.button.window;
+    return icon.screen && icon.frame.size.width >= 1 && (icon.occlusionState & NSWindowOcclusionStateVisible);
+}
+
+// Middle and top of the panel's card, and the space below that.
 void pickprofile_panel_place(float width, float *x, float *y, float *room) {
     @autoreleasepool {
         NSWindow *icon = pp_host.item.button.window;
         NSScreen *screen = icon.screen;
         NSRect at = icon.frame;
-        if (!screen || at.size.width < 1 || !(icon.occlusionState & NSWindowOcclusionStateVisible)) {
+        if (!pp_icon_shows()) {
             float floor;
             pickprofile_picker_place(x, y, &floor);
             *room = *y - floor;
@@ -757,9 +766,28 @@ int64_t pickprofile_open_menu(const uint8_t *title, size_t title_len, const uint
         pp_host.chosen = -1;
         if (title_len == 0) {
             pp_icon_menu = root;
-            pp_host.item.menu = root;
-            [pp_host.item.button performClick:nil];
-            pp_host.item.menu = nil;
+            // While a menu is open, macOS keeps links from other apps waiting. So close it as soon as one waits.
+            NSTimer *doors = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *t) {
+                (void)t;
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+                // Looks for that one kind of event, so the menu still gets every click and key.
+                const EventTypeSpec link = { kEventClassAppleEvent, kEventAppleEvent };
+                EventRef waits = AcquireFirstMatchingEventInQueue(GetMainEventQueue(), 1, &link, kEventQueueOptionsNone);
+                if (!waits) return;
+                ReleaseEvent(waits);
+                [pp_icon_menu cancelTracking];
+            }];
+            [NSRunLoop.currentRunLoop addTimer:doors forMode:NSEventTrackingRunLoopMode];
+            if (pp_icon_shows()) {
+                pp_host.item.menu = root;
+                [pp_host.item.button performClick:nil];
+                pp_host.item.menu = nil;
+            } else {
+                float x, y, floor;
+                pickprofile_picker_place(&x, &y, &floor);
+                [root popUpMenuPositioningItem:nil atLocation:NSMakePoint(x - root.size.width / 2, y) inView:nil];
+            }
+            [doors invalidate];
             pp_icon_menu = nil;
             return pp_host.chosen;
         }

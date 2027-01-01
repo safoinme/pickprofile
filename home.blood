@@ -720,8 +720,8 @@ priv fn settings_page(a: App, mut v: ui.View<Msg>, n: Pen) {
         rule_off(mut v, "l1", n)
         let letter = a.shortcut.clone()
         let keys = if letter == "off" { "No shortcut" } else { "⌃⌘${letter}" }
-        setting(mut v, "shortcut", "Open the panel with", "From any app, without the mouse.", n) { mut v =>
-            menu_button(mut v, "Open the panel with: ${keys}", keys, n, .Home { msg: .Shortcut })
+        setting(mut v, "shortcut", "Open the menu with", "From any app, without the mouse.", n) { mut v =>
+            menu_button(mut v, "Open the menu with: ${keys}", keys, n, .Home { msg: .Shortcut })
             space(mut v, "edge", 6.0)
         }
         rule_off(mut v, "l2", n)

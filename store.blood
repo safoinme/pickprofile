@@ -87,7 +87,7 @@ pub struct Settings {
     pub setup_done: bool = false
     /// Bundle ID of the browser that opened links before.
     pub before: str = ""
-    /// The letter that opens the panel with ⌃⌘, or `off`. Empty means L.
+    /// The letter that opens the menu with ⌃⌘, or `off`. Empty means L.
     pub shortcut: str = ""
     pub quit_quietly: bool = false
     /// `Theme.id`. Empty means Logos.

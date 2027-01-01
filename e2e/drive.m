@@ -17,6 +17,7 @@ extern bool (*pickprofile_key_down)(CGEventSourceStateID, CGKeyCode);
 extern CGEventFlags (*pickprofile_flags)(CGEventSourceStateID);
 // A locked Mac gives no window the keyboard.
 extern bool (*pickprofile_is_key)(NSWindow *);
+extern void pickprofile_toggle_panel(void);
 static bool is_key(NSWindow *w) { return w.visible; }
 static double last_key, last_click;
 static BOOL key_held, fn_held;
@@ -215,13 +216,17 @@ static void step(NSArray<NSString *> *todo, NSUInteger i) {
     else if ([op isEqual:@"click"]) click(arg, 1);
     else if ([op isEqual:@"double-click"]) click(arg, 2);
     else if ([op isEqual:@"icon"]) click_icon();
-    // The shortcut that opens the panel.
-    else if ([op isEqual:@"panel"]) {
+    else if ([op isEqual:@"panel"]) pickprofile_toggle_panel();
+    // ⌃⌘L, and opening the app again.
+    else if ([op isEqual:@"shortcut"]) {
         EventRef pressed;
         CreateEvent(NULL, kEventClassKeyboard, kEventHotKeyPressed, 0, kEventAttributeNone, &pressed);
         SendEventToEventTarget(pressed, GetApplicationEventTarget());
         ReleaseEvent(pressed);
     }
+    else if ([op isEqual:@"reopen"]) [[NSAppleEventDescriptor appleEventWithEventClass:kCoreEventClass eventID:kAEReopenApplication
+        targetDescriptor:NSAppleEventDescriptor.currentProcessDescriptor returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID]
+        sendEventWithOptions:NSAppleEventSendNoReply timeout:1 error:nil];
     else if ([op isEqual:@"type"]) for (NSUInteger c = 0; c < arg.length; c++) key([arg substringWithRange:NSMakeRange(c, 1)], 0);
     else if ([op isEqual:@"clipboard"]) { [NSPasteboard.generalPasteboard clearContents]; [NSPasteboard.generalPasteboard setString:arg forType:NSPasteboardTypeString]; }
     else if ([op isEqual:@"use"]) used = [arg isEqual:@"setup"] ? @"Welcome to PickProfile" : [@"PickProfile " stringByAppendingString:arg];

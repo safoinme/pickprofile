@@ -714,7 +714,7 @@ drag Move Fernhill 90
 wait 0.4
 click Show Tidewater
 shot $SHOTS/settings-changed-dark.png
-click Open the panel with
+click Open the menu with
 wait 0.5
 menu ⌃⌘J
 scroll 900
@@ -1381,7 +1381,7 @@ end
 }
 
 scene_49() {
-begin "rules are added and changed from the menu, and a link closes an open menu"; six
+begin "rules are added and changed from the menu, the shortcut and opening the app again show it, and a link closes it"; six
 rules '{"pattern":"figma.com","target":"com.google.Chrome/Default"}'
 again <<S
 icon
@@ -1389,11 +1389,11 @@ wait 0.5
 shot-menu $SHOTS/menu-rules.png
 menu Fernhill › figma.com › Personal
 wait 0.4
-icon
+shortcut
 wait 0.5
 menu Everything Else › Studio
 wait 0.4
-icon
+reopen
 wait 0.5
 menu Tidewater › Add Site
 wait 0.5
