@@ -1342,7 +1342,7 @@ key esc
 icon
 wait 0.6
 shot-menu $SHOTS/menu.png
-menu 2 Links Not Opened › two.example.com/b
+menu Links Not Opened › two.example.com/b
 wait 0.5
 use picker
 info waited
@@ -1357,7 +1357,7 @@ key 2
 wait 0.4
 icon
 wait 0.5
-menu 1 Link Not Opened › Clear
+menu Links Not Opened › Clear
 clipboard https://copied.example.com/
 icon
 wait 0.5
@@ -1386,15 +1386,16 @@ rules '{"pattern":"figma.com","target":"com.google.Chrome/Default"}'
 again <<S
 icon
 wait 0.5
-menu Rules › figma.com → Fernhill › Personal
+shot-menu $SHOTS/menu-rules.png
+menu Fernhill › figma.com › Personal
 wait 0.4
 icon
 wait 0.5
-menu Everything Else: Ask Me › Studio
+menu Everything Else › Studio
 wait 0.4
 icon
 wait 0.5
-menu Rules › Add Rule
+menu Tidewater › Add Site
 wait 0.5
 use panel
 info form

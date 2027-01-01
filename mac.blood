@@ -72,6 +72,14 @@ pub struct MenuLine {
     pub key: str = ""
     /// In the submenu of the line before: 1, and 2 for one inside that.
     pub deep: u64 = 0
+    /// A heading between groups.
+    pub head: bool = false
+    /// A second line, smaller.
+    pub note: str = ""
+    /// `*name` is a symbol of macOS. Else see `App.menu_picture`.
+    pub picture: str = ""
+    /// Shown at the end of the line.
+    pub count: u64 = 0
 }
 
 @derive(Copy, Eq, Show)
@@ -174,6 +182,8 @@ pub fn show_file(path: str) needs { MacSys } {
     MacSys.show_file(bytes.view_of())
 }
 
+priv fn one_line(text: str) -> str { text.replace("\t", " ").replace("\n", " ").replace("\r", " ") }
+
 /// Opens a menu at the pointer or, from the keyboard, at the bottom of the window. Without a title: at the menu bar icon. Waits for the choice.
 pub fn open_menu(title: str, lines: [MenuLine]) -> Option<u64> needs { MacSys } {
     let text = ""
@@ -181,7 +191,7 @@ pub fn open_menu(title: str, lines: [MenuLine]) -> Option<u64> needs { MacSys } 
         for _level in 0u64..l.deep {
             text.push("+")
         }
-        text.push("${if l.off { "-" } else if l.ticked { "x" } else { " " }}\t${l.key}\t${l.text.replace("\t", " ").replace("\n", " ").replace("\r", " ")}\n")
+        text.push("${if l.head { "h" } else if l.off { "-" } else if l.ticked { "x" } else { " " }}\t${l.key}\t${one_line(l.text)}\t${one_line(l.note)}\t${l.picture}\t${l.count}\n")
     }
     let window = std.bytes.of_str(title)
     let bytes = std.bytes.of_str(text)

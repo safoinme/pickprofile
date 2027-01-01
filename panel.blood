@@ -270,7 +270,7 @@ pub fn App.would_words(a: App, link: WebLink) -> Vec<(str, bool)> needs { std.sy
     out
 }
 
-priv fn ago(then: i64, now: i64) -> str {
+fn ago(then: i64, now: i64) -> str {
     let s = now - then
     if s < 60i64 { "Just now" } else if s < 3600i64 { "${s / 60i64} min ago" } else { "${s / 3600i64} h ago" }
 }
@@ -581,7 +581,7 @@ pub fn App.panel_menu(a: App, menu: MenuId) -> Vec<MenuLine> {
 priv fn App.profile_lines(a: App, mut out: Vec<MenuLine>, target: str) {
     for s in a.shown_places() {
         let note = if s.profile.browser.kind is .App { "opens its last used profile" } else { browser_line(s.profile) }
-        out.push(MenuLine { text: "${s.profile.name}  (${note})", ticked: s.profile.id() == target, off: !s.opens() })
+        out.push(MenuLine { text: "${s.profile.name}  (${note})", ticked: s.profile.id() == target, off: !s.opens(), picture: a.menu_picture(s.profile.id()) })
     }
 }
 
@@ -1091,7 +1091,7 @@ priv fn question(mut v: ui.View<Msg>, n: Pen) {
     }
 }
 
-priv fn App.place_of(a: App, target: str) -> Option<u64> {
+fn App.place_of(a: App, target: str) -> Option<u64> {
     a.shown_places().find_index { s => s.profile.id() == target && s.opens() }
 }
 

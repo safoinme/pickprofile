@@ -677,7 +677,46 @@ void pickprofile_show_file(const uint8_t *path, size_t len) {
     @autoreleasepool { pickprofile_reveal([NSURL fileURLWithPath:pp_text(path, len)]); }
 }
 
-// Each line is "state<TAB>key<TAB>text"; state is x for ticked and - for not selectable. A + for each level puts
+// A picture for a menu: "*name" is a symbol of macOS; "app<VT>letter<VT>RRGGBB" is an app's icon with a letter on its corner.
+static NSImage *pp_menu_picture(NSString *what, CGFloat side) {
+    if (what.length == 0) return nil;
+    if ([what hasPrefix:@"*"]) {
+        NSImage *symbol = [NSImage imageWithSystemSymbolName:[what substringFromIndex:1] accessibilityDescription:nil];
+        if (side < 28) return symbol;
+        // As wide as the icons above it.
+        symbol = [symbol imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:19 weight:NSFontWeightRegular]];
+        NSImage *wide = [NSImage imageWithSize:NSMakeSize(side + 4, side) flipped:NO drawingHandler:^BOOL(NSRect box) {
+            [symbol drawInRect:NSMakeRect((side - symbol.size.width) / 2, NSMidY(box) - symbol.size.height / 2, symbol.size.width, symbol.size.height)];
+            return YES;
+        }];
+        wide.template = YES;
+        return wide;
+    }
+    NSArray<NSString *> *parts = [what componentsSeparatedByString:@"\v"];
+    if (parts.count < 3) return nil;
+    const char *id = parts[0].UTF8String;
+    NSURL *app = pp_app((const uint8_t *)id, strlen(id)).URLByResolvingSymlinksInPath;
+    NSImage *icon = app ? [NSWorkspace.sharedWorkspace iconForFile:app.path] : [NSWorkspace.sharedWorkspace iconForContentType:UTTypeApplicationBundle];
+    unsigned rgb = (unsigned)strtoul(parts[2].UTF8String, NULL, 16);
+    return [NSImage imageWithSize:NSMakeSize(side + 4, side) flipped:NO drawingHandler:^BOOL(NSRect box) {
+        (void)box;
+        [icon drawInRect:NSMakeRect(0, 0, side, side) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+        if (parts[1].length == 0) return YES;
+        CGFloat d = side * 0.52;
+        NSRect disc = NSMakeRect(side + 3 - d, 0, d, d);
+        NSGraphicsContext.currentContext.compositingOperation = NSCompositingOperationClear;
+        [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(disc, -1.2, -1.2)] fill];
+        NSGraphicsContext.currentContext.compositingOperation = NSCompositingOperationSourceOver;
+        [[NSColor colorWithSRGBRed:(rgb >> 16 & 255) / 255.0 green:(rgb >> 8 & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:1] set];
+        [[NSBezierPath bezierPathWithOvalInRect:disc] fill];
+        NSDictionary *look = @{ NSFontAttributeName: [NSFont boldSystemFontOfSize:d * 0.64], NSForegroundColorAttributeName: NSColor.whiteColor };
+        NSSize size = [parts[1] sizeWithAttributes:look];
+        [parts[1] drawAtPoint:NSMakePoint(NSMidX(disc) - size.width / 2, NSMidY(disc) - size.height / 2) withAttributes:look];
+        return YES;
+    }];
+}
+
+// Each line is "state<TAB>key<TAB>text<TAB>second line<TAB>picture<TAB>count"; state is x for ticked, - for not selectable and h for a heading. A + for each level puts
 // a line in the submenu of the line before. An empty title opens the menu at the menu bar icon. Returns the chosen line, or -1. macOS runs the menu, so arrows, typing a name, Esc and VoiceOver work as everywhere.
 int64_t pickprofile_open_menu(const uint8_t *title, size_t title_len, const uint8_t *lines, size_t lines_len) {
     @autoreleasepool {
@@ -688,7 +727,7 @@ int64_t pickprofile_open_menu(const uint8_t *title, size_t title_len, const uint
         NSInteger number = -1;
         for (NSString *line in [pp_text(lines, lines_len) componentsSeparatedByString:@"\n"]) {
             NSArray<NSString *> *cells = [line componentsSeparatedByString:@"\t"];
-            if (cells.count < 3) continue;
+            if (cells.count < 6) continue;
             number++;
             NSMenu *menu = root;
             NSString *state = cells[0];
@@ -698,6 +737,7 @@ int64_t pickprofile_open_menu(const uint8_t *title, size_t title_len, const uint
                 menu = above.submenu;
             }
             if ([cells[2] isEqualToString:@"-"]) { [menu addItem:NSMenuItem.separatorItem]; continue; }
+            if ([state isEqualToString:@"h"]) { [menu addItem:[NSMenuItem sectionHeaderWithTitle:cells[2]]]; continue; }
             // Only an address can be this long.
             NSString *words = cells[2];
             if (words.length > 70) words = [NSString stringWithFormat:@"%@…%@",
@@ -705,6 +745,11 @@ int64_t pickprofile_open_menu(const uint8_t *title, size_t title_len, const uint
                 [words substringFromIndex:[words rangeOfComposedCharacterSequenceAtIndex:words.length - 28].location]];
             NSMenuItem *item = [menu addItemWithTitle:words action:@selector(choose:) keyEquivalent:cells[1]];
             item.target = pp_host;
+            if (cells[3].length) item.subtitle = cells[3];
+            item.image = pp_menu_picture(cells[4], cells[3].length && menu == root ? 28 : 18);
+            // From macOS 27 on, menus hide pictures unless asked.
+            if (@available(macOS 27, *)) item.preferredImageVisibility = NSMenuItemImageVisibilityVisible;
+            if (cells[5].intValue > 0) item.badge = [[NSMenuItemBadge alloc] initWithCount:cells[5].intValue];
             item.tag = number;
             item.enabled = ![state isEqualToString:@"-"];
             item.state = [state isEqualToString:@"x"] ? NSControlStateValueOn : NSControlStateValueOff;

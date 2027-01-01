@@ -77,7 +77,7 @@ priv fn logos_card(plan: Plan, light: bool) -> svg.Surface {
 }
 
 /// Dark enough for a white letter. A profile keeps its colour in every row length.
-priv fn disc_colour(i: u64) -> str {
+fn disc_colour(i: u64) -> str {
     match i {
         0u64 => "#18794F"
         1u64 => "#B25E00"

@@ -14,7 +14,7 @@ enum Does {
     /// Asks where a link opened before should open now.
     Again { id: u64 }
     ClearRecent
-    AddRule
+    AddRule { target: str }
     /// A line of the menu that the panel has for this rule or for the default.
     Panel { menu: MenuId, line: u64 }
     Settings
@@ -26,8 +26,15 @@ pub struct IconRow {
     does: Does = .Nothing
 }
 
-priv fn row(text: str, does: Does, deep: u64 = 0, key: str = "") -> IconRow {
-    IconRow { line: MenuLine { text: text.clone(), deep, key: key.clone() }, does: does.clone() }
+priv fn row(text: str, does: Does, picture: str = "", deep: u64 = 0, key: str = "", note: str = "", count: u64 = 0) -> IconRow {
+    IconRow { line: MenuLine { text: text.clone(), deep, key: key.clone(), note: note.clone(), picture: picture.clone(), count }, does: does.clone() }
+}
+
+/// The browser's icon with the letter of the profile, as in the picker.
+pub fn App.menu_picture(a: App, id: str) -> str {
+    let (.Some(k), .Some(slot)) = (a.place_of(id), a.desk.catalog.find(id)) else { return "*questionmark.circle" }
+    let t = bare_tile(slot, k, a.logo_ids().view_of())
+    "${slot.profile.browser.id}\u{b}${if t.whole { "" } else { t.letter }}\u{b}${disc_colour(mark_at(k)).replace("#", "")}"
 }
 
 /// The site and the start of the path, so two links of one site can be told apart.
@@ -38,52 +45,83 @@ priv fn short(url: str) -> str {
 
 pub fn App.icon_menu(a: App) -> Vec<IconRow> {
     let out: Vec<IconRow> = []
+    let line = row("-", .Nothing)
+    let deep_line = row("-", .Nothing, "", 1u64)
     if !a.panel.problem.text.is_empty() {
-        out.push(row("PickProfile needs your help…", .ShowPanel))
-        out.push(row("-", .Nothing))
+        out.push(row("PickProfile Needs Your Help…", .ShowPanel, "*exclamationmark.triangle"))
+        out.push(line.clone())
     }
     let waiting = a.desk.waiting.filter { w => w.later }
     if !waiting.is_empty() {
-        out.push(row(if waiting.len() == 1u64 { "1 Link Not Opened" } else { "${waiting.len()} Links Not Opened" }, .Nothing))
+        out.push(row("Links Not Opened", .Nothing, "*tray.full", 0u64, "", "", waiting.len()))
         for w in waiting {
-            out.push(row("${short(w.url)}  (${ago(w.arrived, a.now)})", .Ask { id: w.id }, 1u64))
+            out.push(row(short(w.url), .Ask { id: w.id }, "", 1u64, "", ago(w.arrived, a.now)))
         }
-        out.push(row("-", .Nothing, 1u64))
-        out.push(row("Clear", .ClearWaiting, 1u64))
-        out.push(row("-", .Nothing))
+        out.push(deep_line.clone())
+        out.push(row("Clear", .ClearWaiting, "", 1u64))
+        out.push(line.clone())
     }
-    out.push(row("Open Copied Link", .OpenCopied, 0u64, "v"))
-    out.push(row("Recent Links", .Nothing))
+    out.push(IconRow { line: MenuLine { text: "Your Profiles", head: true } })
+    let rules = a.panel.rules.filter { r => r.key().is_some() }
+    let shown = a.shown_places()
+    for s in shown {
+        let id = s.profile.id()
+        let own = rules.filter { r => r.target == id }
+        out.push(row(s.profile.name, .Nothing, a.menu_picture(id), 0u64, "", if own.is_empty() { browser_line(s.profile) } else { a.sites_line(own.view_of()) }))
+        a.rule_rows(mut out, own.view_of())
+        out.push(row("Add Site…", .AddRule { target: id.clone() }, "*plus", 1u64))
+    }
+    let other = rules.filter { r => !shown.any({ s => s.profile.id() == r.target }) }
+    if !other.is_empty() {
+        out.push(row("Other Rules", .Nothing, "*questionmark.circle", 0u64, "", a.sites_line(other.view_of())))
+        a.rule_rows(mut out, other.view_of())
+    }
+    let to = a.panel.default_target.clone()
+    out.push(row(if rules.is_empty() { "Every Link" } else { "Everything Else" }, .Nothing, if to.is_empty() { "*questionmark.circle" } else { a.menu_picture(to) }, 0u64, "", if to.is_empty() { "Asks you each time" } else { "Opens in ${a.profile_name(to)}" }))
+    a.panel_lines(mut out, .Default, 1u64)
+    out.push(line.clone())
+    out.push(row("Open Copied Link", .OpenCopied, "*link", 0u64, "v"))
+    out.push(row("Recent Links", .Nothing, "*clock"))
     if a.desk.recent.is_empty() {
         out.push(IconRow { line: MenuLine { text: "Nothing opened yet", off: true, deep: 1u64 } })
     } else {
         for o in a.desk.recent {
-            out.push(row("${short(o.link.url)} → ${a.profile_name(o.target)}", .Again { id: o.link.id }, 1u64))
+            out.push(row(short(o.link.url), .Again { id: o.link.id }, a.menu_picture(o.target), 1u64, "", "${a.profile_name(o.target)} · ${ago(o.link.arrived, a.now)}"))
         }
-        out.push(row("-", .Nothing, 1u64))
-        out.push(row("Clear", .ClearRecent, 1u64))
+        out.push(deep_line.clone())
+        out.push(row("Clear", .ClearRecent, "", 1u64))
     }
-    out.push(row("-", .Nothing))
-    out.push(row("Rules", .Nothing))
-    for r in a.panel.rules {
+    out.push(line.clone())
+    out.push(row("Settings…", .Settings, "*gearshape", 0u64, ","))
+    out.push(row("Quit PickProfile", .Quit, "*power", 0u64, "q"))
+    out
+}
+
+/// The first sites of these rules, and how many more there are.
+priv fn App.sites_line(a: App, rules: [Rule]) -> str {
+    let out = ""
+    for i in 0u64..rules.len() {
+        let .Some(key) = rules[i].key() else { continue }
+        let words = a.rule_words(key)
+        if i > 0u64 && out.len() + words.len() > 36u64 {
+            out.push(" +${rules.len() - i}")
+            break
+        }
+        out.push("${if i == 0u64 { "" } else { ", " }}${words}")
+    }
+    out
+}
+
+/// A line for each rule, with the profiles it could lead to.
+priv fn App.rule_rows(a: App, mut out: Vec<IconRow>, rules: [Rule]) {
+    for r in rules {
         let .Some(key) = r.key() else { continue }
-        out.push(row("${a.rule_words(key)} → ${a.profile_name(r.target)}", .Nothing, 1u64))
+        out.push(row(a.rule_words(key), .Nothing, "", 1u64))
         a.panel_lines(mut out, .Rule { key: key.clone() }, 2u64)
     }
-    if a.panel.unreadable {
-        out.push(IconRow { line: MenuLine { text: "Your rules cannot be read", off: true, deep: 1u64 } })
-    } else {
-        if !a.panel.rules.is_empty() {
-            out.push(row("-", .Nothing, 1u64))
-        }
-        out.push(row("Add Rule…", .AddRule, 1u64))
+    if !rules.is_empty() {
+        out.push(row("-", .Nothing, "", 1u64))
     }
-    out.push(row("${if a.panel.rules.is_empty() { "Every Link" } else { "Everything Else" }}: ${if a.panel.default_target.is_empty() { "Ask Me" } else { a.profile_name(a.panel.default_target) }}", .Nothing))
-    a.panel_lines(mut out, .Default, 1u64)
-    out.push(row("-", .Nothing))
-    out.push(row("Settings…", .Settings, 0u64, ","))
-    out.push(row("Quit PickProfile", .Quit, 0u64, "q"))
-    out
 }
 
 priv fn App.panel_lines(a: App, mut out: Vec<IconRow>, menu: MenuId, deep: u64) {
@@ -142,8 +180,8 @@ pub fn App.icon_chose(mut a: App, line: u64, mut cmds: ui.Cmds<Msg>) needs { std
             a.ask(mut cmds)
         }
         .ClearRecent => { a.desk.recent = [] }
-        .AddRule => {
-            a.panel.form = Form {}
+        .AddRule { target } => {
+            a.panel.form = Form { target }
             a.show_form(mut cmds)
         }
         .Panel { menu, line: at } => {
